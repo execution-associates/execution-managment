@@ -1,0 +1,210 @@
+.workflows-page .wf-toolbar,
+.workflows-page .wf-delivery-state,
+.workflows-page .wf-list-header,
+.wf-editor-tools,
+.wf-preview-action {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.workflows-page .wf-toolbar {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin-bottom: 0.8rem;
+}
+
+.workflows-page .wf-toolbar .tabs {
+  margin-bottom: 0;
+}
+
+.workflows-page .wf-list {
+  overflow: hidden;
+}
+
+.workflows-page .wf-list-header {
+  min-height: 4rem;
+  padding: 0.75rem 1.2rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.workflows-page .wf-list-header h2 {
+  flex: 1;
+  margin: 0;
+  font-size: 1rem;
+  font-family: inherit;
+  font-weight: 650;
+}
+
+.workflows-page .wf-list-header .muted {
+  font-size: 0.82rem;
+}
+
+.workflows-page .wf-rule-row {
+  display: grid;
+  grid-template-columns: minmax(12rem, 1.25fr) minmax(10rem, 1fr) auto;
+  gap: 1rem;
+  align-items: center;
+  padding: 0.85rem 1.2rem;
+}
+
+.workflows-page .wf-rule-row + .wf-rule-row {
+  border-top: 1px solid var(--line);
+}
+
+.workflows-page .wf-rule-name,
+.workflows-page .wf-rule-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.workflows-page .wf-rule-name {
+  gap: 0.75rem;
+}
+
+.workflows-page .wf-rule-name > div,
+.workflows-page .wf-rule-trigger {
+  display: grid;
+  gap: 0.2rem;
+}
+
+.workflows-page .wf-rule-trigger strong {
+  font-weight: 520;
+}
+
+.workflows-page .wf-rule-name span:not(.wf-channel-icon),
+.workflows-page .wf-rule-trigger span,
+.workflows-page .wf-list td small {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.workflows-page .wf-list td small {
+  display: block;
+  margin-top: 0.25rem;
+  white-space: normal;
+}
+
+.workflows-page .wf-channel-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 2.35rem;
+  height: 2.35rem;
+  color: var(--gold);
+  background: var(--accent-bg);
+  border-radius: 0.65rem;
+}
+
+.workflows-page .wf-state {
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.65rem;
+  padding: 0.15rem 0.55rem;
+  border: 1px solid var(--accent-line);
+  border-radius: 100px;
+  color: var(--gold);
+  background: var(--accent-bg);
+  font-size: 0.75rem;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.workflows-page .wf-state-green {
+  color: var(--success);
+  background: var(--success-bg);
+  border-color: color-mix(in srgb, var(--success) 35%, transparent);
+}
+
+.workflows-page .wf-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 12rem;
+  color: var(--muted);
+}
+
+.workflows-page .wf-empty svg {
+  color: var(--gold);
+}
+.workflows-page .wf-empty p {
+  margin-bottom: 0;
+}
+
+.workflows-page .wf-load-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.7rem 1rem;
+  margin-bottom: 0.75rem;
+  color: var(--danger);
+}
+
+.wf-editor-tools {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.wf-editor-tools > select,
+.workflows-page .wf-list-header > select {
+  width: auto;
+}
+
+.wf-preview {
+  border: 1px solid var(--line);
+  background: var(--paper);
+  border-radius: 0.75rem;
+  padding: 0.8rem;
+  margin-top: 1rem;
+}
+
+.wf-preview-action {
+  flex-wrap: wrap;
+  margin-top: 0.7rem;
+}
+
+.wf-preview-result {
+  padding-top: 0.65rem;
+  margin-top: 0.65rem;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.wf-preview-result p {
+  margin: 0.2rem 0;
+}
+.wf-preview-result p strong {
+  margin-right: 0.35rem;
+}
+.wf-preview-body {
+  margin: 0.55rem 0;
+  white-space: pre-wrap;
+}
+.wf-error {
+  color: var(--danger);
+}
+
+@media (max-width: 700px) {
+  .workflows-page .wf-rule-row {
+    grid-template-columns: 1fr auto;
+    gap: 0.55rem;
+  }
+  .workflows-page .wf-rule-trigger {
+    grid-row: 2;
+    padding-left: 3.1rem;
+  }
+  .workflows-page .wf-rule-actions {
+    grid-row: span 2;
+  }
+}
+
+@media (max-width: 420px) {
+  .workflows-page .wf-rule-row {
+    grid-template-columns: 1fr;
+  }
+  .workflows-page .wf-rule-actions {
+    grid-row: auto;
+    padding-left: 3.1rem;
+  }
+}

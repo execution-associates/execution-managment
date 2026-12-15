@@ -1,0 +1,370 @@
+import type { Member, Section, Workspace } from '../src/model'
+import { HttpError, isObject } from './http'
+
+export const adminId = 'administrator'
+export const sections = [
+  'Overview',
+  'Pipeline',
+  'Contacts',
+  'Projects',
+  'Inbox',
+  'Calendar',
+  'Social',
+  'Files',
+  'Workflows',
+  'Payments',
+  'Team',
+  'Settings',
+] as const satisfies readonly Section[]
+
+export function canAccess(member: Member, section: Section) {
+  return (
+    member.active &&
+    (member.role === 'admin' ||
+      section === 'Overview' ||
+      (section !== 'Team' && section !== 'Settings' && member.access.includes(section)))
+  )
+}
+
+const text = (value: unknown) => typeof value === 'string' && value.length <= 50_000
+const identifier = (value: unknown) => typeof value === 'string' && /^[\w.-]{1,100}$/.test(value)
+const bool = (value: unknown) => typeof value === 'boolean'
+const number = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 0
+const option =
+  (...choices: readonly string[]) =>
+  (value: unknown) =>
+    typeof value === 'string' && choices.includes(value)
+const list = (item: Check) => (value: unknown) =>
+  Array.isArray(value) && value.length <= 10_000 && value.every(item)
+const optional = (item: Check) => (value: unknown) => value === undefined || item(value)
+
+type Check = (value: unknown) => boolean
+function shape(fields: Record<string, Check>): Check {
+  return (value) =>
+    isObject(value) &&
+    Object.keys(value).every((key) => Object.hasOwn(fields, key)) &&
+    Object.entries(fields).every(([key, check]) => check(value[key]))
+}
+
+const collections = {
+  members: shape({
+    id: identifier,
+    name: text,
+    email: text,
+    role: option('admin', 'manager', 'member'),
+    access: list(option(...sections)),
+    quotaGB: number,
+    active: bool,
+  }),
+  contacts: shape({
+    id: identifier,
+    name: text,
+    company: text,
+    email: text,
+    phone: text,
+    smsConsent: bool,
+    emailConsent: bool,
+    notes: text,
+  }),
+  pipelines: shape({ id: identifier, name: text }),
+  stages: shape({
+    id: identifier,
+    name: text,
+    pipelineId: text,
+    color: text,
+    outcome: option('open', 'won', 'lost'),
+  }),
+  deals: shape({
+    id: identifier,
+    title: text,
+    contactId: text,
+    stageId: text,
+    value: number,
+    ownerId: text,
+    updatedAt: text,
+    notes: text,
+  }),
+  projects: shape({ id: identifier, name: text, dealId: text, ownerId: text, due: text, description: text }),
+  tasks: shape({
+    id: identifier,
+    title: text,
+    projectId: text,
+    assigneeId: text,
+    due: text,
+    done: bool,
+    milestone: bool,
+  }),
+  events: shape({
+    id: identifier,
+    title: text,
+    start: text,
+    end: text,
+    memberId: identifier,
+    shared: bool,
+    notes: text,
+  }),
+  posts: shape({
+    id: identifier,
+    text,
+    platform: option('LinkedIn', 'Instagram', 'Facebook', 'X'),
+    scheduledAt: text,
+    status: option('draft', 'scheduled', 'published', 'failed', 'review'),
+    fileId: text,
+    url: optional(text),
+    error: optional(text),
+  }),
+  files: shape({
+    id: identifier,
+    name: text,
+    size: number,
+    type: text,
+    ownerId: identifier,
+    shared: bool,
+    createdAt: text,
+  }),
+  messages: shape({
+    id: identifier,
+    memberId: identifier,
+    from: text,
+    to: text,
+    subject: text,
+    body: text,
+    createdAt: text,
+    read: bool,
+    fileIds: list(identifier),
+    direction: optional(option('sent')),
+  }),
+  rules: shape({
+    id: identifier,
+    name: text,
+    trigger: option('deal.stage_changed', 'contact.created', 'payment.received', 'project.created'),
+    stageId: text,
+    channel: option('email', 'sms'),
+    provider: option('cloudflare', 'twilio', 'textlink', 'resend', 'gmail'),
+    subject: text,
+    body: text,
+    delayMinutes: number,
+    enabled: bool,
+  }),
+  payments: shape({
+    id: identifier,
+    dealId: text,
+    contactId: optional(identifier),
+    amount: number,
+    status: option('pending', 'paid', 'failed'),
+    url: text,
+    createdAt: text,
+  }),
+}
+
+type Collection = keyof typeof collections
+type Row = Workspace[Collection][number]
+const collectionKeys = Object.keys(collections) as Collection[]
+const workspaceShape = shape({
+  company: text,
+  setupComplete: bool,
+  proposal: optional(shape({ company: text, pipeline: text, stages: list(text), questions: list(text) })),
+  ...Object.fromEntries(collectionKeys.map((key) => [key, list(collections[key])])),
+})
+
+export function validateWorkspace(value: unknown): Workspace {
+  if (!workspaceShape(value)) throw new HttpError(400, 'The workspace contains invalid fields.')
+  const workspace = value as Workspace
+  for (const key of collectionKeys) {
+    const ids = new Set(workspace[key].map((row) => row.id))
+    if (ids.size !== workspace[key].length) throw new HttpError(400, `Duplicate ${key} IDs are unavailable.`)
+  }
+  return workspace
+}
+
+export function validateMembers(workspace: Workspace) {
+  const admin = workspace.members.find((member) => member.id === adminId)
+  if (!admin?.active || admin.role !== 'admin')
+    throw new HttpError(400, 'The bootstrap administrator must stay active.')
+  const emails = new Set<string>()
+  for (const member of workspace.members) {
+    const email = member.email.trim().toLowerCase()
+    if (!member.name.trim() || (member.id !== adminId && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
+      throw new HttpError(400, 'Each team member needs a name and a valid email address.')
+    }
+    if (email && emails.has(email)) throw new HttpError(400, 'Member email addresses must be unique.')
+    if (email) emails.add(email)
+  }
+}
+
+export function scopeWorkspace(workspace: Workspace, member: Member): Workspace {
+  const admin = member.role === 'admin'
+  const expanded = member.role !== 'member'
+  const can = (section: Section) => canAccess(member, section)
+  const deals = workspace.deals.filter((deal) => expanded || deal.ownerId === member.id)
+  const tasks = workspace.tasks.filter((task) => expanded || task.assigneeId === member.id)
+  const assignedProjectIds = new Set(tasks.map((task) => task.projectId))
+  const dealIds = new Set(deals.map((deal) => deal.id))
+  return {
+    company: workspace.company,
+    setupComplete: workspace.setupComplete,
+    ...(admin && workspace.proposal ? { proposal: workspace.proposal } : {}),
+    members: admin
+      ? workspace.members
+      : workspace.members
+          .filter((row) => row.active)
+          .map((row) => (row.id === member.id ? row : { ...row, email: '', access: [], quotaGB: 0 })),
+    contacts: can('Contacts') ? workspace.contacts : [],
+    pipelines: can('Pipeline') || can('Settings') ? workspace.pipelines : [],
+    stages: can('Pipeline') || can('Settings') ? workspace.stages : [],
+    deals: can('Pipeline') ? deals : [],
+    projects: can('Projects')
+      ? workspace.projects.filter(
+          (project) => expanded || project.ownerId === member.id || assignedProjectIds.has(project.id),
+        )
+      : [],
+    tasks: can('Projects') ? tasks : [],
+    events: can('Calendar')
+      ? workspace.events.filter((event) => event.shared || event.memberId === member.id)
+      : [],
+    posts: can('Social') ? workspace.posts : [],
+    files: can('Files') ? workspace.files.filter((file) => file.shared || file.ownerId === member.id) : [],
+    messages: can('Inbox') ? workspace.messages.filter((message) => message.memberId === member.id) : [],
+    rules: can('Workflows') ? workspace.rules : [],
+    payments: can('Payments')
+      ? workspace.payments.filter((payment) => expanded || dealIds.has(payment.dealId))
+      : [],
+  }
+}
+
+function equal(first: unknown, second: unknown): boolean {
+  if (first === second) return true
+  if (Array.isArray(first) && Array.isArray(second)) {
+    return first.length === second.length && first.every((item, index) => equal(item, second[index]))
+  }
+  return (
+    isObject(first) &&
+    isObject(second) &&
+    Object.keys(first).length === Object.keys(second).length &&
+    Object.keys(first).every((key) => Object.hasOwn(second, key) && equal(first[key], second[key]))
+  )
+}
+
+function canChange(key: Collection, before: Row | undefined, after: Row | undefined, member: Member) {
+  const admin = member.role === 'admin'
+  const elevated = member.role !== 'member'
+  const row = after ?? before
+  const owned = (section: Section, field: string) =>
+    canAccess(member, section) &&
+    Boolean(
+      row &&
+      (!before || (before as unknown as Record<string, unknown>)[field] === member.id) &&
+      (!after || (after as unknown as Record<string, unknown>)[field] === member.id),
+    )
+  switch (key) {
+    case 'members':
+    case 'pipelines':
+    case 'stages':
+      return admin
+    case 'contacts':
+      return canAccess(member, 'Contacts')
+    case 'deals':
+      return (elevated && canAccess(member, 'Pipeline')) || owned('Pipeline', 'ownerId')
+    case 'projects':
+      return (elevated && canAccess(member, 'Projects')) || owned('Projects', 'ownerId')
+    case 'tasks':
+      return (elevated && canAccess(member, 'Projects')) || owned('Projects', 'assigneeId')
+    case 'events':
+      return owned('Calendar', 'memberId')
+    case 'messages':
+      return Boolean(
+        before &&
+        after &&
+        owned('Inbox', 'memberId') &&
+        equal({ ...before, read: false }, { ...after, read: false }),
+      )
+    case 'files':
+      return Boolean(
+        before &&
+        after &&
+        owned('Files', 'ownerId') &&
+        equal({ ...before, shared: false }, { ...after, shared: false }),
+      )
+    case 'rules':
+      return elevated && canAccess(member, 'Workflows')
+    case 'posts':
+      return (
+        canAccess(member, 'Social') &&
+        safePostChange(
+          before as Workspace['posts'][number] | undefined,
+          after as Workspace['posts'][number] | undefined,
+        )
+      )
+    case 'payments':
+      return false
+  }
+}
+
+function safePostChange(before?: Workspace['posts'][number], after?: Workspace['posts'][number]) {
+  if (!after) return true
+  if (
+    after.status === 'published' ||
+    after.status === 'failed' ||
+    after.url !== undefined ||
+    after.error !== undefined
+  ) {
+    return Boolean(before && ['published', 'failed'].includes(before.status) && equal(before, after))
+  }
+  return before?.status !== 'published'
+}
+
+export function mergeScopedWorkspace(current: Workspace, incoming: Workspace, member: Member): Workspace {
+  const visible = scopeWorkspace(current, member)
+  const admin = member.role === 'admin'
+  if (
+    !admin &&
+    (incoming.company !== visible.company ||
+      incoming.setupComplete !== visible.setupComplete ||
+      incoming.proposal !== undefined)
+  ) {
+    throw new HttpError(403, 'Only administrators can update setup.')
+  }
+  const merged = {
+    ...current,
+    company: admin ? incoming.company : current.company,
+    setupComplete: admin ? incoming.setupComplete : current.setupComplete,
+    proposal: admin ? incoming.proposal : current.proposal,
+  }
+  for (const key of collectionKeys) {
+    const visibleById = new Map(visible[key].map((row) => [row.id, row]))
+    const incomingById = new Map(incoming[key].map((row) => [row.id, row]))
+    const storedById = new Map(current[key].map((row) => [row.id, row]))
+    const rows: Row[] = current[key].filter((row) => !visibleById.has(row.id))
+    for (const [id, before] of visibleById) {
+      if (!incomingById.has(id) && !canChange(key, before, undefined, member)) {
+        throw new HttpError(403, `You cannot remove this item from ${key}.`)
+      }
+    }
+    for (const [id, after] of incomingById) {
+      const before = visibleById.get(id)
+      if (equal(before, after)) {
+        rows.push(storedById.get(id)!)
+        continue
+      }
+      if ((!before && storedById.has(id)) || !canChange(key, before, after, member)) {
+        throw new HttpError(403, `You cannot change this item in ${key}.`)
+      }
+      if (
+        key === 'tasks' &&
+        member.role === 'member' &&
+        !incoming.projects.some((project) => project.id === (after as Workspace['tasks'][number]).projectId)
+      ) {
+        throw new HttpError(403, 'You cannot attach a task to this project.')
+      }
+      rows.push(after)
+    }
+    Object.assign(merged, { [key]: rows })
+  }
+  const remainingProjects = new Set(merged.projects.map((project) => project.id))
+  const removedProjects = new Set(
+    current.projects.filter((project) => !remainingProjects.has(project.id)).map((project) => project.id),
+  )
+  merged.tasks = merged.tasks.filter((task) => !removedProjects.has(task.projectId))
+  validateMembers(merged)
+  return merged
+}

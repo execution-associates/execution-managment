@@ -1,0 +1,248 @@
+import type { Message } from '../src/model'
+import { digest, HttpError, json, readJsonObject, requireSameOrigin, requiredText } from './http'
+import { canAccess, requireWorkspace, type AuthContext, type Env } from './platform'
+import { getProviderStatus, ProviderError, sendMessage } from './providers'
+
+const sendsPerHour = 20
+const hourMs = 60 * 60_000
+const sendingTimeoutMs = 2 * 60_000
+const uuid = /^[\da-f]{8}-[\da-f]{4}-[1-8][\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i
+const domainPattern = /^(?:[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?\.)+[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?$/i
+const localPattern = /^[a-z\d!#$%&'*+/=?^_\x60{|}~.-]+$/i
+
+interface Delivery {
+  messageId: string
+  payloadHash: string
+  status: 'sending' | 'accepted' | 'failed' | 'uncertain'
+  createdAt: number
+  confirmedAt: number | null
+  errorStatus: number | null
+  error: string | null
+}
+
+const deliveryColumns = `
+  message_id AS messageId, payload_hash AS payloadHash, status, created_at AS createdAt,
+  confirmed_at AS confirmedAt, error_status AS errorStatus, error
+`
+
+const senderAuthorized = `
+  EXISTS (
+    SELECT 1 FROM member_sessions AS session
+    JOIN workspace_state ON workspace_state.id = 1
+    JOIN json_each(workspace_state.document, '$.members') AS member
+      ON json_extract(member.value, '$.id') = session.member_id
+    WHERE session.token_hash = ? AND session.member_id = ? AND session.member_email = ?
+      AND session.revoked_at IS NULL AND session.expires_at > ?
+      AND json_extract(member.value, '$.active') = 1
+      AND lower(trim(json_extract(member.value, '$.email'))) = session.member_email
+      AND (
+        json_extract(member.value, '$.role') = 'admin'
+        OR EXISTS (SELECT 1 FROM json_each(member.value, '$.access') WHERE value = 'Inbox')
+      )
+  )
+`
+
+function mailbox(value: string): string | null {
+  if (value.length > 254) return null
+  const [local, domain, extra] = value.trim().split('@')
+  if (
+    !domain ||
+    extra !== undefined ||
+    local.length > 64 ||
+    !localPattern.test(local) ||
+    !domainPattern.test(domain) ||
+    local.startsWith('.') ||
+    local.endsWith('.') ||
+    local.includes('..')
+  )
+    return null
+  return `${local}@${domain.toLowerCase()}`
+}
+
+function authorizationArgs(
+  auth: AuthContext,
+  from: string,
+  now = Date.now(),
+): [string, string, string, string] {
+  return [auth.sessionHash, auth.member.id, from, new Date(now).toISOString()]
+}
+
+async function findDelivery(env: Env, memberId: string, requestId: string) {
+  return env.DB.prepare(
+    `
+    SELECT ${deliveryColumns} FROM inbox_mail_deliveries WHERE member_id = ? AND request_id = ?
+  `,
+  )
+    .bind(memberId, requestId)
+    .first<Delivery>()
+}
+
+async function requireCurrentSender(env: Env, auth: AuthContext, from: string) {
+  const sender = await env.DB.prepare(`SELECT 1 WHERE ${senderAuthorized}`)
+    .bind(...authorizationArgs(auth, from))
+    .first()
+  if (!sender) throw new HttpError(401, 'Your inbox session changed. Sign in again.')
+}
+
+function checkDelivery(delivery: Delivery, payloadHash: string) {
+  if (delivery.payloadHash !== payloadHash) {
+    throw new HttpError(409, 'This send request ID has already been used for a different message.')
+  }
+  if (delivery.status === 'accepted') return
+  if (delivery.status === 'failed') {
+    throw new HttpError(
+      delivery.errorStatus ?? 502,
+      delivery.error ?? 'Cloudflare did not accept the message.',
+    )
+  }
+  if (delivery.status === 'sending' && Date.now() - delivery.createdAt < sendingTimeoutMs) {
+    throw new HttpError(409, 'This email is already being sent. Wait briefly before checking again.')
+  }
+  throw new HttpError(
+    409,
+    'Email delivery could not be confirmed. Check Cloudflare Email Activity before sending again.',
+  )
+}
+
+async function saveSentMessage(env: Env, message: Message) {
+  try {
+    const { workspace } = await requireWorkspace(env)
+    if (
+      workspace.members
+        .find((m) => m.id === message.memberId)
+        ?.email.trim()
+        .toLowerCase() !== message.from
+    )
+      throw Error('Sender changed.')
+    await env.DB.prepare(
+      'INSERT INTO mailbox(id,member_id,sent,is_read,message) VALUES(?,?,1,1,?) ON CONFLICT(id) DO NOTHING',
+    )
+      .bind(message.id, message.memberId, JSON.stringify(message))
+      .run()
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 403) throw error
+    throw new HttpError(503, 'Cloudflare accepted this email. Retry this request to save its Sent copy.')
+  }
+}
+
+export async function sendMail(request: Request, env: Env, auth: AuthContext): Promise<Response> {
+  if (request.method !== 'POST') throw new HttpError(405, 'Use POST to send email.')
+  requireSameOrigin(request)
+  if (!canAccess(auth.member, 'Inbox')) throw new HttpError(403, 'Inbox access is required to send email.')
+
+  const domain = env.INBOX_SEND_DOMAIN?.trim().toLowerCase()
+  if (!domain || !domainPattern.test(domain)) throw new HttpError(503, 'An inbox sending domain is required.')
+  const from = mailbox(auth.member.email)?.toLowerCase()
+  if (!from || from.split('@')[1] !== domain) {
+    throw new HttpError(403, 'Your inbox email address must belong to the configured sending domain.')
+  }
+
+  const input = await readJsonObject(request, 65_536)
+  const requestId = requiredText(input.requestId, 'send request ID', 36).toLowerCase()
+  if (!uuid.test(requestId)) throw new HttpError(400, 'A UUID is required for the send request ID.')
+  const to = mailbox(requiredText(input.to, 'recipient email address', 254))
+  if (!to) throw new HttpError(400, 'Enter one valid recipient email address.')
+  const rawSubject = input.subject
+  if (typeof rawSubject !== 'string' || /[\x00-\x1f\x7f]/.test(rawSubject)) {
+    throw new HttpError(400, 'Use a single line for the subject.')
+  }
+  const subject = requiredText(rawSubject, 'subject', 250)
+  const body = input.body
+  if (
+    typeof body !== 'string' ||
+    !body.trim() ||
+    body.length > 10_000 ||
+    /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(body)
+  ) {
+    throw new HttpError(400, 'Enter an email message of up to 10,000 characters.')
+  }
+
+  const memberId = auth.member.id
+  const payloadHash = await digest(JSON.stringify([from, to, subject, body]))
+  const providerEnv = { ...env, EMAIL_FROM: from }
+  let delivery = await findDelivery(env, memberId, requestId)
+  let claimed = false
+  if (!delivery) {
+    if (!getProviderStatus(providerEnv).cloudflare) {
+      throw new HttpError(503, 'Configure Cloudflare Email Sending to send from the inbox.')
+    }
+    const now = Date.now()
+    delivery = await env.DB.prepare(
+      `
+      INSERT INTO inbox_mail_deliveries (member_id, request_id, message_id, payload_hash, status, created_at)
+      SELECT ?, ?, ?, ?, 'sending', ?
+      WHERE ${senderAuthorized}
+        AND (SELECT count(*) FROM inbox_mail_deliveries WHERE member_id = ? AND created_at > ?) < ?
+      ON CONFLICT (member_id, request_id) DO NOTHING RETURNING ${deliveryColumns}
+    `,
+    )
+      .bind(
+        memberId,
+        requestId,
+        crypto.randomUUID(),
+        payloadHash,
+        now,
+        ...authorizationArgs(auth, from, now),
+        memberId,
+        now - hourMs,
+        sendsPerHour,
+      )
+      .first<Delivery>()
+    claimed = delivery !== null
+  }
+
+  let confirmedAt: number | null
+  if (claimed && delivery) {
+    let accepted: Awaited<ReturnType<typeof sendMessage>>
+    try {
+      accepted = await sendMessage(providerEnv, 'cloudflare', { id: delivery.messageId, to, subject, body })
+    } catch (error) {
+      const knownFailure = error instanceof ProviderError && error.kind !== 'uncertain'
+      const status = knownFailure ? 'failed' : 'uncertain'
+      const code = knownFailure ? (error.kind === 'retry' ? 503 : 502) : 409
+      const message = knownFailure
+        ? error.message
+        : 'Email delivery could not be confirmed. Check Cloudflare Email Activity before sending again.'
+      await env.DB.prepare(
+        `
+        UPDATE inbox_mail_deliveries SET status = ?, error_status = ?, error = ?
+        WHERE member_id = ? AND request_id = ? AND status = 'sending'
+      `,
+      )
+        .bind(status, code, message, memberId, requestId)
+        .run()
+      throw new HttpError(code, message)
+    }
+    confirmedAt = Date.now()
+    await env.DB.prepare(
+      `
+      UPDATE inbox_mail_deliveries SET status = 'accepted', confirmed_at = ?, provider_id = ?
+      WHERE member_id = ? AND request_id = ? AND status = 'sending'
+    `,
+    )
+      .bind(confirmedAt, accepted.providerId, memberId, requestId)
+      .run()
+  } else {
+    await requireCurrentSender(env, auth, from)
+    delivery ??= await findDelivery(env, memberId, requestId)
+    if (!delivery) {
+      throw new HttpError(429, 'You can send up to 20 emails per hour. Try again later.')
+    }
+    checkDelivery(delivery, payloadHash)
+    confirmedAt = delivery.confirmedAt
+  }
+
+  await saveSentMessage(env, {
+    id: delivery.messageId,
+    memberId,
+    from,
+    to,
+    subject,
+    body,
+    read: true,
+    fileIds: [],
+    direction: 'sent',
+    createdAt: new Date(confirmedAt ?? delivery.createdAt).toISOString(),
+  })
+  return json({ ok: true })
+}

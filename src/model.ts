@@ -1,0 +1,197 @@
+export type Role = 'admin' | 'manager' | 'member'
+export type Section =
+  | 'Overview'
+  | 'Pipeline'
+  | 'Contacts'
+  | 'Projects'
+  | 'Inbox'
+  | 'Calendar'
+  | 'Social'
+  | 'Files'
+  | 'Workflows'
+  | 'Payments'
+  | 'Team'
+  | 'Settings'
+export interface Member {
+  id: string
+  name: string
+  email: string
+  role: Role
+  access: Section[]
+  quotaGB: number
+  active: boolean
+}
+export interface Contact {
+  id: string
+  name: string
+  company: string
+  email: string
+  phone: string
+  smsConsent: boolean
+  emailConsent: boolean
+  notes: string
+}
+export interface Pipeline {
+  id: string
+  name: string
+}
+export interface Stage {
+  id: string
+  name: string
+  pipelineId: string
+  color: string
+  outcome: 'open' | 'won' | 'lost'
+}
+export interface Deal {
+  id: string
+  title: string
+  contactId: string
+  stageId: string
+  value: number
+  ownerId: string
+  updatedAt: string
+  notes: string
+}
+export interface Project {
+  id: string
+  name: string
+  dealId: string
+  ownerId: string
+  due: string
+  description: string
+}
+export interface Task {
+  id: string
+  title: string
+  projectId: string
+  assigneeId: string
+  due: string
+  done: boolean
+  milestone: boolean
+}
+export interface CalendarEvent {
+  id: string
+  title: string
+  start: string
+  end: string
+  memberId: string
+  shared: boolean
+  notes: string
+}
+export interface SocialPost {
+  id: string
+  text: string
+  platform: 'LinkedIn' | 'Instagram' | 'Facebook' | 'X'
+  scheduledAt: string
+  status: 'draft' | 'scheduled' | 'published' | 'failed' | 'review'
+  fileId: string
+  url?: string
+  error?: string
+}
+export interface FileEntry {
+  id: string
+  name: string
+  size: number
+  type: string
+  ownerId: string
+  shared: boolean
+  createdAt: string
+}
+export interface Message {
+  id: string
+  memberId: string
+  channel?: 'email' | 'sms'
+  provider?: string
+  workflow?: string
+  from: string
+  replyTo?: string
+  to: string
+  subject: string
+  body: string
+  createdAt: string
+  read: boolean
+  fileIds: string[]
+  direction?: 'sent'
+}
+export interface Rule {
+  id: string
+  name: string
+  trigger: 'deal.stage_changed' | 'contact.created' | 'payment.received' | 'project.created'
+  stageId: string
+  channel: 'email' | 'sms'
+  provider: 'cloudflare' | 'resend' | 'gmail' | 'twilio' | 'textlink'
+  subject: string
+  body: string
+  delayMinutes: number
+  enabled: boolean
+}
+export interface Payment {
+  id: string
+  dealId: string
+  contactId?: string
+  amount: number
+  status: 'pending' | 'paid' | 'failed'
+  url: string
+  createdAt: string
+}
+export interface SetupProposal {
+  company: string
+  pipeline: string
+  stages: string[]
+  questions: string[]
+}
+export interface Workspace {
+  company: string
+  setupComplete: boolean
+  proposal?: SetupProposal
+  members: Member[]
+  contacts: Contact[]
+  pipelines: Pipeline[]
+  stages: Stage[]
+  deals: Deal[]
+  projects: Project[]
+  tasks: Task[]
+  events: CalendarEvent[]
+  posts: SocialPost[]
+  files: FileEntry[]
+  messages: Message[]
+  rules: Rule[]
+  payments: Payment[]
+}
+export interface Snapshot {
+  workspace: Workspace
+  revision: number
+  memberId: string
+}
+export interface PageProps {
+  data: Workspace
+  me: Member
+  save: (patch: Partial<Workspace>, message?: string) => Promise<boolean>
+  refresh: () => Promise<void>
+  go: (section: Section, id?: string) => void
+  notify: (message: string) => void
+  section: Section
+  demo: boolean
+}
+export function newId() {
+  return crypto.randomUUID()
+}
+export function emptyWorkspace(): Workspace {
+  return {
+    company: '',
+    setupComplete: false,
+    members: [],
+    contacts: [],
+    pipelines: [],
+    stages: [],
+    deals: [],
+    projects: [],
+    tasks: [],
+    events: [],
+    posts: [],
+    files: [],
+    messages: [],
+    rules: [],
+    payments: [],
+  }
+}

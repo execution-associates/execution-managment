@@ -1,0 +1,163 @@
+import { mailboxRoute } from './mailbox'
+import { mergeScopedWorkspace, scopeWorkspace, validateWorkspace } from './access'
+import {
+  authenticate,
+  createInvite,
+  listInvites,
+  login,
+  logout,
+  pruneAuth,
+  revokeInvite,
+  revokeSessions,
+} from './auth'
+import { dispatchAutomation } from './automation'
+import { credentialsRoute } from './credentials'
+import { deleteFile, downloadFile, listFiles, pruneFiles, receiveEmail, uploadFile } from './files'
+import { HttpError, json, readJsonObject, requireSameOrigin } from './http'
+import { inboundRoute } from './inbound'
+import { receivesSms, twilioInbound, twilioPath } from './sms-inbound'
+import { dispatchSocialPosts, handleIntegrations, type IntegrationDependencies } from './integrations'
+import { handleMcp } from './mcp'
+import { sendMail } from './mail'
+import { getProviderStatus } from './providers'
+import {
+  type AuthContext,
+  type Env,
+  integrationAccess,
+  mutateWorkspace,
+  readWorkspace,
+  requireWorkspace,
+  snapshot,
+  writeWorkspace,
+} from './platform'
+
+function integrationDependencies(env: Env, auth?: AuthContext): IntegrationDependencies {
+  const read = async () => (await requireWorkspace(env)).workspace
+  return {
+    readWorkspace: read,
+    readScopedWorkspace: auth ? async () => scopeWorkspace(auth.state.workspace, auth.member) : read,
+    updateWorkspace: (update) => mutateWorkspace(env, update),
+    canAccess: integrationAccess(auth?.member),
+    isAdmin: auth?.member.role === 'admin',
+    inboxSmsReceiving: Boolean(auth && receivesSms(env, auth.member)),
+    inboxSending: Boolean(
+      auth &&
+      integrationAccess(auth.member)('Inbox') &&
+      env.INBOX_SEND_DOMAIN &&
+      auth.member.email.toLowerCase().endsWith('@' + env.INBOX_SEND_DOMAIN.toLowerCase()) &&
+      getProviderStatus({ ...env, EMAIL_FROM: auth.member.email }).cloudflare,
+    ),
+  }
+}
+
+async function workspaceRoute(request: Request, env: Env, auth: AuthContext) {
+  if (request.method === 'GET') return json(snapshot(auth.state, auth.member))
+  if (request.method !== 'PUT') throw new HttpError(405, 'Use GET or PUT.')
+  const body = await readJsonObject(request, 1_600_000)
+  if (typeof body.revision !== 'number' || !Number.isSafeInteger(body.revision) || body.revision < 0) {
+    throw new HttpError(400, 'A workspace revision is required.')
+  }
+  if (body.revision !== auth.state.revision)
+    throw new HttpError(409, 'The workspace changed. Refresh and try again.')
+  const incoming = validateWorkspace(body.workspace)
+  const merged = mergeScopedWorkspace(auth.state.workspace, incoming, auth.member)
+  const next = await writeWorkspace(env, auth.state, merged, {
+    sessionHash: auth.sessionHash,
+    retainSessionFor: auth.member.id,
+  })
+  if (!next) throw new HttpError(409, 'The workspace changed. Refresh and try again.')
+  const member = merged.members.find((item) => item.id === auth.member.id && item.active)
+  return json(snapshot(next, member ?? auth.member))
+}
+
+async function api(request: Request, env: Env, pathname: string) {
+  if (pathname === '/api/inbound') return inboundRoute(request, env)
+  if (pathname === twilioPath) return twilioInbound(request, env)
+  if (pathname === '/api/stripe/webhook' || pathname === '/api/unsubscribe') {
+    return (
+      (await handleIntegrations(request, env, integrationDependencies(env))) ??
+      json({ error: 'Endpoint not found.' }, 404)
+    )
+  }
+  requireSameOrigin(request)
+  if (pathname === '/api/health') {
+    if (request.method !== 'GET') throw new HttpError(405, 'Use GET.')
+    if (!env.DB || !env.FILES) return json({ ok: false }, 503)
+    await env.DB.prepare('SELECT id FROM workspace_state WHERE id = 1').first()
+    return json({ ok: true })
+  }
+  if (pathname === '/api/login') {
+    if (request.method !== 'POST') throw new HttpError(405, 'Use POST.')
+    return login(request, env)
+  }
+  if (pathname === '/api/logout') {
+    if (request.method !== 'POST') throw new HttpError(405, 'Use POST.')
+    return logout(request, env)
+  }
+
+  const auth = await authenticate(request, env)
+  if (pathname === '/api/mail' || pathname === '/api/mail/count') return mailboxRoute(request, env, auth)
+  if (pathname === '/api/mail/send') {
+    if (request.method !== 'POST') throw new HttpError(405, 'Use POST.')
+    return sendMail(request, env, auth)
+  }
+  if (pathname === '/api/workspace') return workspaceRoute(request, env, auth)
+  if (pathname.startsWith('/api/providers/')) return credentialsRoute(request, env, auth)
+  if (pathname === '/api/files') {
+    if (request.method === 'GET') return listFiles(env, auth)
+    if (request.method === 'POST') return uploadFile(request, env, auth)
+    throw new HttpError(405, 'Use GET or POST.')
+  }
+  const file = pathname.match(/^\/api\/files\/([\w.-]{1,100})$/)
+  if (file) {
+    if (request.method === 'GET' || request.method === 'HEAD')
+      return downloadFile(request, env, auth, file[1])
+    if (request.method === 'DELETE') return deleteFile(env, auth, file[1])
+    throw new HttpError(405, 'Use GET, HEAD, or DELETE.')
+  }
+  if (pathname === '/api/invites') {
+    if (request.method === 'GET') return listInvites(env, auth)
+    if (request.method === 'POST') return createInvite(request, env, auth)
+    throw new HttpError(405, 'Use GET or POST.')
+  }
+  const invite = pathname.match(/^\/api\/invites\/([\w.-]{1,100})$/)
+  if (invite && request.method === 'DELETE') return revokeInvite(invite[1], env, auth)
+  const member = pathname.match(/^\/api\/members\/([\w.-]{1,100})\/sessions$/)
+  if (member && request.method === 'DELETE') return revokeSessions(member[1], env, auth)
+  return (
+    (await handleIntegrations(request, env, integrationDependencies(env, auth))) ??
+    json({ error: 'Endpoint not found.' }, 404)
+  )
+}
+
+export async function runScheduled(env: Env) {
+  const state = await readWorkspace(env)
+  const jobs = [pruneAuth(env), pruneFiles(env)]
+  if (state)
+    jobs.push(
+      dispatchAutomation(env, state.workspace, {
+        readWorkspace: async () => (await requireWorkspace(env)).workspace,
+      }).then(() => undefined),
+      dispatchSocialPosts(env, state.workspace, (update) => mutateWorkspace(env, update)),
+    )
+  await Promise.all(jobs)
+}
+
+export default {
+  async fetch(request: Request, env: Env, _context?: ExecutionContext) {
+    const pathname = new URL(request.url).pathname
+    try {
+      if (pathname === '/mcp') return await handleMcp(request, env)
+      if (pathname === '/api' || pathname.startsWith('/api/')) return await api(request, env, pathname)
+      return env.ASSETS ? await env.ASSETS.fetch(request) : new Response('Not found', { status: 404 })
+    } catch (error) {
+      if (error instanceof HttpError) return json({ error: error.message }, error.status)
+      console.error('Worker request failed.', error instanceof Error ? error.name : 'Unknown error')
+      return json({ error: 'The request could not be completed.' }, 500)
+    }
+  },
+  email: receiveEmail,
+  async scheduled(_event, env) {
+    await runScheduled(env)
+  },
+} satisfies ExportedHandler<Env>

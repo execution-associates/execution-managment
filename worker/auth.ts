@@ -1,0 +1,293 @@
+import type { Member } from '../src/model'
+import { adminId } from './access'
+import {
+  digest,
+  equalDigest,
+  HttpError,
+  json,
+  matchesSecret,
+  newToken,
+  readJsonObject,
+  requiredText,
+  toHex,
+} from './http'
+import { initializeWorkspace, type AuthContext, type Env, readWorkspace, snapshot } from './platform'
+
+const sessionCookie = 'execution_session'
+const sessionLifetime = 7 * 24 * 60 * 60
+const inviteLifetime = 72 * 60 * 60
+const tokenPattern = /^[A-Za-z0-9_-]{43}$/
+
+function localDev(request: Request, env: Env) {
+  return (
+    env.ENVIRONMENT === 'development' &&
+    ['localhost', '127.0.0.1', '[::1]'].includes(new URL(request.url).hostname)
+  )
+}
+
+function cookie(request: Request, env: Env, value: string, lifetime: number) {
+  const secure = !localDev(request, env) || new URL(request.url).protocol === 'https:'
+  return `${sessionCookie}=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${lifetime}${secure ? '; Secure' : ''}`
+}
+
+function presentedSession(request: Request) {
+  const pair = request.headers
+    .get('Cookie')
+    ?.split(';')
+    .map((value) => value.trim())
+    .find((value) => value.startsWith(`${sessionCookie}=`))
+  const token = pair?.slice(sessionCookie.length + 1)
+  return token && tokenPattern.test(token) ? digest(token) : undefined
+}
+
+export async function authenticate(request: Request, env: Env): Promise<AuthContext> {
+  const sessionHash = await presentedSession(request)
+  if (!sessionHash) throw new HttpError(401, 'Sign in to continue.')
+  const now = new Date().toISOString()
+  const [session, state] = await Promise.all([
+    env.DB.prepare(
+      `SELECT member_id, member_email FROM member_sessions
+      WHERE token_hash = ? AND expires_at > ? AND revoked_at IS NULL`,
+    )
+      .bind(sessionHash, now)
+      .first<{ member_id: string; member_email: string }>(),
+    readWorkspace(env),
+  ])
+  const member = state?.workspace.members.find(
+    (row) => row.id === session?.member_id && row.active && memberEmail(row) === session.member_email,
+  )
+  if (!state || !member) throw new HttpError(401, 'Your session has expired. Sign in again.')
+  return { member, state, sessionHash }
+}
+
+export function requireAdmin(auth: AuthContext) {
+  if (auth.member.role !== 'admin') throw new HttpError(403, 'Administrator access is required.')
+}
+
+function memberEmail(member: Member) {
+  return member.email.trim().toLowerCase()
+}
+
+function deadline(start: string, seconds: number) {
+  return new Date(Date.parse(start) + seconds * 1000).toISOString()
+}
+
+async function checkAttempts(env: Env, request: Request, email: string) {
+  const client = request.headers.get('CF-Connecting-IP') ?? 'unknown'
+  const bucket = Math.floor(Date.now() / (15 * 60 * 1000))
+  const key = await digest(email ? `${client}\n${email}` : client)
+  const attempt = await env.DB.prepare(
+    `INSERT INTO login_attempts (key, bucket) VALUES (?, ?)
+    ON CONFLICT(key) DO UPDATE SET attempts = CASE WHEN bucket = excluded.bucket THEN attempts + 1 ELSE 1 END,
+      bucket = excluded.bucket RETURNING attempts`,
+  )
+    .bind(key, bucket)
+    .first<{ attempts: number }>()
+  if ((attempt?.attempts ?? 0) > 24)
+    throw new HttpError(429, 'Too many sign-in attempts. Try again in 15 minutes.')
+}
+
+async function passphraseHash(passphrase: string, salt: string) {
+  const encoder = new TextEncoder()
+  const key = await crypto.subtle.importKey('raw', encoder.encode(passphrase), 'PBKDF2', false, [
+    'deriveBits',
+  ])
+  const hash = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', hash: 'SHA-256', salt: encoder.encode(salt), iterations: 100_000 },
+    key,
+    256,
+  )
+  return toHex(hash)
+}
+
+interface Credential {
+  salt: string
+  passphrase_hash: string
+}
+
+export async function login(request: Request, env: Env) {
+  const input = await readJsonObject(request)
+  const attempt = typeof input.token === 'string' ? input.token.trim() : ''
+  const email = typeof input.email === 'string' ? input.email.trim().toLowerCase().slice(0, 320) : ''
+  const passphrase = typeof input.passphrase === 'string' ? input.passphrase : ''
+  if (attempt.length > 256 || passphrase.length > 512) throw new HttpError(400, 'The credential is too long.')
+  if (!attempt && (!email || !passphrase))
+    throw new HttpError(400, 'Enter an access token or your email and passphrase.')
+  await checkAttempts(env, request, attempt ? '' : email)
+
+  const now = new Date().toISOString()
+  const expires = deadline(now, sessionLifetime)
+  const sessionToken = newToken()
+  const sessionHash = await digest(sessionToken)
+  const adminMatch =
+    attempt &&
+    (((env.ADMIN_TOKEN?.length ?? 0) >= 32 && (await matchesSecret(attempt, env.ADMIN_TOKEN))) ||
+      (localDev(request, env) && (await matchesSecret(attempt, env.DEV_TOKEN))))
+  if (adminMatch) {
+    const state = await initializeWorkspace(env)
+    const member = state.workspace.members.find(
+      (row) => row.id === adminId && row.active && row.role === 'admin',
+    )
+    if (!member) throw new HttpError(409, 'The administrator account is unavailable.')
+    await env.DB.prepare(
+      `INSERT INTO member_sessions (token_hash, member_id, member_email, created_at, expires_at)
+      VALUES (?, ?, ?, ?, ?)`,
+    )
+      .bind(sessionHash, member.id, memberEmail(member), now, expires)
+      .run()
+    return json(snapshot(state, member), 200, {
+      'Set-Cookie': cookie(request, env, sessionToken, sessionLifetime),
+    })
+  }
+
+  const state = await readWorkspace(env)
+  const invalid = () => new HttpError(401, 'The sign-in credential is invalid or has expired.')
+  if (!state) throw invalid()
+
+  if (attempt) {
+    if (!tokenPattern.test(attempt)) throw invalid()
+    const tokenHash = await digest(attempt)
+    const invitation = await env.DB.prepare(
+      `SELECT id, member_id, member_email FROM member_invites WHERE token_hash = ?
+      AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?`,
+    )
+      .bind(tokenHash, now)
+      .first<{ id: string; member_id: string; member_email: string }>()
+    const member = state.workspace.members.find(
+      (row) => row.id === invitation?.member_id && row.active && memberEmail(row) === invitation.member_email,
+    )
+    if (!member || !invitation) throw invalid()
+    if (passphrase && passphrase.length < 16)
+      throw new HttpError(400, 'Use a passphrase of at least 16 characters.')
+    const statements = [
+      env.DB.prepare(
+        `UPDATE member_invites SET used_at = ?, used_session_hash = ? WHERE id = ?
+      AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?
+      AND EXISTS (SELECT 1 FROM workspace_state WHERE id = 1 AND revision = ?)`,
+      ).bind(now, sessionHash, invitation.id, now, state.revision),
+    ]
+    if (passphrase) {
+      const salt = newToken()
+      const hash = await passphraseHash(passphrase, salt)
+      statements.push(
+        env.DB.prepare(
+          `INSERT INTO member_credentials (member_id, member_email, salt, passphrase_hash)
+        SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM member_invites WHERE id = ? AND used_session_hash = ?)
+        ON CONFLICT(member_id) DO UPDATE SET member_email = excluded.member_email, salt = excluded.salt,
+        passphrase_hash = excluded.passphrase_hash`,
+        ).bind(member.id, memberEmail(member), salt, hash, invitation.id, sessionHash),
+      )
+    }
+    statements.push(
+      env.DB.prepare(
+        `INSERT INTO member_sessions (token_hash, member_id, member_email, created_at, expires_at)
+      SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM member_invites WHERE id = ? AND used_session_hash = ?)`,
+      ).bind(sessionHash, member.id, memberEmail(member), now, expires, invitation.id, sessionHash),
+    )
+    const [result] = await env.DB.batch(statements)
+    if (result.meta.changes !== 1) throw invalid()
+    return json(snapshot(state, member), 200, {
+      'Set-Cookie': cookie(request, env, sessionToken, sessionLifetime),
+    })
+  }
+
+  const member = state.workspace.members.find((row) => row.active && memberEmail(row) === email)
+  const credential = member
+    ? await env.DB.prepare(
+        `SELECT salt, passphrase_hash FROM member_credentials WHERE member_id = ? AND member_email = ?`,
+      )
+        .bind(member.id, email)
+        .first<Credential>()
+    : null
+  const hash = await passphraseHash(passphrase, credential?.salt ?? 'unavailable-account')
+  if (!member || !credential || !equalDigest(hash, credential.passphrase_hash)) throw invalid()
+  const inserted = await env.DB.prepare(
+    `INSERT INTO member_sessions (token_hash, member_id, member_email, created_at, expires_at)
+    SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM member_credentials WHERE member_id = ? AND passphrase_hash = ?)
+      AND EXISTS (SELECT 1 FROM workspace_state WHERE id = 1 AND revision = ?)`,
+  )
+    .bind(sessionHash, member.id, email, now, expires, member.id, hash, state.revision)
+    .run()
+  if (inserted.meta.changes !== 1) throw invalid()
+  return json(snapshot(state, member), 200, {
+    'Set-Cookie': cookie(request, env, sessionToken, sessionLifetime),
+  })
+}
+
+export async function logout(request: Request, env: Env) {
+  const hash = await presentedSession(request)
+  if (hash)
+    await env.DB.prepare(
+      'UPDATE member_sessions SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL',
+    )
+      .bind(new Date().toISOString(), hash)
+      .run()
+  return new Response(null, {
+    status: 204,
+    headers: { 'Set-Cookie': cookie(request, env, '', 0), 'Cache-Control': 'no-store' },
+  })
+}
+
+export async function createInvite(request: Request, env: Env, auth: AuthContext) {
+  requireAdmin(auth)
+  const input = await readJsonObject(request)
+  const memberId = requiredText(input.memberId, 'member ID', 100)
+  const member = auth.state.workspace.members.find((row) => row.id === memberId && row.active)
+  if (!member || member.id === adminId || !memberEmail(member))
+    throw new HttpError(404, 'The active team member was not found.')
+
+  const id = crypto.randomUUID()
+  const token = newToken()
+  const now = new Date().toISOString()
+  const expiresAt = deadline(now, inviteLifetime)
+  const tokenHash = await digest(token)
+  const [, inserted] = await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE member_invites SET revoked_at = ? WHERE member_id = ? AND used_at IS NULL AND revoked_at IS NULL
+      AND EXISTS (SELECT 1 FROM workspace_state WHERE id = 1 AND revision = ?)`,
+    ).bind(now, memberId, auth.state.revision),
+    env.DB.prepare(
+      `INSERT INTO member_invites (id, token_hash, member_id, member_email, created_by, created_at, expires_at)
+      SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM workspace_state WHERE id = 1 AND revision = ?)`,
+    ).bind(id, tokenHash, memberId, memberEmail(member), auth.member.id, now, expiresAt, auth.state.revision),
+  ])
+  if (inserted.meta.changes !== 1) throw new HttpError(409, 'The workspace changed. Try again.')
+  return json({ id, token, expiresAt }, 201)
+}
+
+export async function listInvites(env: Env, auth: AuthContext) {
+  requireAdmin(auth)
+  const result = await env.DB.prepare(
+    `SELECT id, member_id AS memberId, created_by AS createdBy, created_at AS createdAt,
+    expires_at AS expiresAt, used_at AS usedAt, revoked_at AS revokedAt FROM member_invites ORDER BY created_at DESC LIMIT 250`,
+  ).all()
+  return json({ invites: result.results })
+}
+
+export async function revokeInvite(id: string, env: Env, auth: AuthContext) {
+  requireAdmin(auth)
+  await env.DB.prepare(
+    'UPDATE member_invites SET revoked_at = ? WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL',
+  )
+    .bind(new Date().toISOString(), id)
+    .run()
+  return new Response(null, { status: 204 })
+}
+
+export async function revokeSessions(memberId: string, env: Env, auth: AuthContext) {
+  requireAdmin(auth)
+  await env.DB.prepare('UPDATE member_sessions SET revoked_at = ? WHERE member_id = ? AND revoked_at IS NULL')
+    .bind(new Date().toISOString(), memberId)
+    .run()
+  return new Response(null, { status: 204 })
+}
+
+export async function pruneAuth(env: Env) {
+  const now = new Date().toISOString()
+  const cutoff = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString()
+  const bucket = Math.floor(Date.now() / (15 * 60 * 1000))
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM member_sessions WHERE expires_at < ? OR revoked_at < ?').bind(now, cutoff),
+    env.DB.prepare('DELETE FROM login_attempts WHERE bucket < ?').bind(bucket - 2),
+  ])
+}

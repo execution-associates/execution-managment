@@ -1,0 +1,300 @@
+import { providerFields, providerGuide, type Provider } from '../src/providers'
+import type { Contact, SetupProposal, Task } from '../src/model'
+import { HttpError, isObject, json, matchesSecret, readJson, requiredText } from './http'
+import { type Env, mutateWorkspace, requireWorkspace } from './platform'
+
+const versions = ['2025-11-25', '2025-06-18', '2025-03-26']
+const string = { type: 'string' }
+const stringArray = { type: 'array', items: string }
+
+function tool(
+  name: string,
+  description: string,
+  properties: Record<string, object> = {},
+  required: string[] = [],
+  scope?: string,
+) {
+  return {
+    name,
+    description,
+    inputSchema: { type: 'object', properties, required, additionalProperties: false },
+    scope,
+  }
+}
+
+const tools = [
+  tool('workspace_schema', 'Discover the types of records and integrations used by the workspace.'),
+  tool('workspace_context', 'Read company setup status, record totals, and pipeline names.'),
+  tool(
+    'propose_onboarding',
+    'Submit a workspace setup or pipeline proposal for an administrator to review.',
+    { company: string, pipeline: string, stages: stringArray, questions: stringArray },
+    ['company', 'pipeline', 'stages'],
+  ),
+  tool(
+    'integration_setup',
+    'Get setup instructions and callback URLs. Never send API keys or tokens to this tool.',
+    { provider: { type: 'string', enum: Object.keys(providerFields) } },
+    ['provider'],
+  ),
+  tool('list_contacts', 'Find CRM contacts by name or company.', { query: string }, [], 'contacts:read'),
+  tool(
+    'create_contact',
+    'Add a contact to the shared CRM. Communication consent starts disabled.',
+    { name: string, company: string, email: string, phone: string, notes: string },
+    ['name'],
+    'contacts:write',
+  ),
+  tool('list_projects', 'List project and team identifiers for task assignment.', {}, [], 'tasks:read'),
+  tool(
+    'list_tasks',
+    'List tasks, optionally filtered to one project.',
+    { projectId: string },
+    [],
+    'tasks:read',
+  ),
+  tool(
+    'create_task',
+    'Create a task in an existing project for an active team member.',
+    { title: string, projectId: string, assigneeId: string, due: string },
+    ['title', 'projectId', 'assigneeId'],
+    'tasks:write',
+  ),
+]
+
+function availableTools(env: Env) {
+  const scopes = new Set(env.MCP_SCOPES?.split(/[\s,]+/) ?? [])
+  return tools.filter((item) => !item.scope || scopes.has(item.scope))
+}
+
+function optionalText(input: unknown, label: string, limit = 500) {
+  if (input === undefined || input === '') return ''
+  return requiredText(input, label, limit)
+}
+
+function textItems(input: unknown, label: string, maxItems: number) {
+  if (!Array.isArray(input) || input.length > maxItems)
+    throw new HttpError(400, `Enter up to ${maxItems} ${label}.`)
+  return input.map((item) => requiredText(item, label, 200))
+}
+
+function callResult(result: unknown, isError = false) {
+  return { content: [{ type: 'text', text: JSON.stringify(result) }], ...(isError ? { isError: true } : {}) }
+}
+
+async function runTool(env: Env, name: string, args: Record<string, unknown>, origin: string) {
+  if (name === 'integration_setup') {
+    if (typeof args.provider !== 'string' || !Object.hasOwn(providerFields, args.provider))
+      throw new HttpError(400, 'Choose an available provider.')
+    return callResult(providerGuide(args.provider as Provider, origin))
+  }
+  if (name === 'workspace_schema')
+    return callResult({
+      records: {
+        contact: ['id', 'name', 'company', 'email', 'phone', 'notes', 'smsConsent', 'emailConsent'],
+        deal: ['id', 'title', 'contactId', 'stageId', 'value', 'ownerId', 'updatedAt', 'notes'],
+        project: ['id', 'name', 'dealId', 'ownerId', 'due', 'description'],
+        task: ['id', 'title', 'projectId', 'assigneeId', 'due', 'done', 'milestone'],
+        setup: ['company', 'pipeline', 'stages', 'questions'],
+      },
+      toolNames: availableTools(env).map((item) => item.name),
+    })
+
+  if (name === 'propose_onboarding') {
+    const stages = textItems(args.stages, 'stages', 20)
+    if (!stages.length) throw new HttpError(400, 'Include at least one stage.')
+    const proposal: SetupProposal = {
+      company: requiredText(args.company, 'company', 200),
+      pipeline: requiredText(args.pipeline, 'pipeline', 150),
+      stages,
+      questions: args.questions === undefined ? [] : textItems(args.questions, 'questions', 12),
+    }
+    await mutateWorkspace(env, (workspace) => {
+      if (workspace.proposal) throw new HttpError(409, 'An onboarding proposal is already awaiting review.')
+      return { proposal }
+    })
+    return callResult({ status: 'pending_review', proposal })
+  }
+
+  if (name === 'create_contact') {
+    const contact: Contact = {
+      id: crypto.randomUUID(),
+      name: requiredText(args.name, 'name', 200),
+      company: optionalText(args.company, 'company'),
+      email: optionalText(args.email, 'email', 320),
+      phone: optionalText(args.phone, 'phone', 60),
+      notes: optionalText(args.notes, 'notes', 3_000),
+      smsConsent: false,
+      emailConsent: false,
+    }
+    await mutateWorkspace(env, (workspace) => {
+      if (
+        contact.email &&
+        workspace.contacts.some((item) => item.email.toLowerCase() === contact.email.toLowerCase())
+      ) {
+        throw new HttpError(409, 'A contact with this email address already exists.')
+      }
+      return { contacts: [...workspace.contacts, contact] }
+    })
+    return callResult(contact)
+  }
+
+  if (name === 'create_task') {
+    const task: Task = {
+      id: crypto.randomUUID(),
+      title: requiredText(args.title, 'title', 200),
+      projectId: requiredText(args.projectId, 'project ID', 100),
+      assigneeId: requiredText(args.assigneeId, 'assignee ID', 100),
+      due: optionalText(args.due, 'due date', 32),
+      done: false,
+      milestone: false,
+    }
+    if (task.due && !/^\d{4}-\d{2}-\d{2}$/.test(task.due)) throw new HttpError(400, 'Dates use YYYY-MM-DD.')
+    await mutateWorkspace(env, (workspace) => {
+      if (!workspace.projects.some((item) => item.id === task.projectId))
+        throw new HttpError(404, 'Project not found.')
+      if (!workspace.members.some((item) => item.id === task.assigneeId && item.active))
+        throw new HttpError(404, 'Active assignee not found.')
+      return { tasks: [...workspace.tasks, task] }
+    })
+    return callResult(task)
+  }
+
+  const { workspace } = await requireWorkspace(env)
+  switch (name) {
+    case 'workspace_context':
+      return callResult({
+        company: workspace.company,
+        setupComplete: workspace.setupComplete,
+        proposalPending: Boolean(workspace.proposal),
+        totals: {
+          contacts: workspace.contacts.length,
+          deals: workspace.deals.length,
+          projects: workspace.projects.length,
+          tasks: workspace.tasks.length,
+        },
+        pipelines: workspace.pipelines.map(({ name, id }) => ({
+          name,
+          stages: workspace.stages.filter((stage) => stage.pipelineId === id).map((stage) => stage.name),
+        })),
+      })
+    case 'list_contacts': {
+      const query = optionalText(args.query, 'query').toLowerCase()
+      const contacts = workspace.contacts.filter((item) =>
+        `${item.name} ${item.company}`.toLowerCase().includes(query),
+      )
+      return callResult({ items: contacts.slice(0, 100), total: contacts.length })
+    }
+    case 'list_projects':
+      return callResult({
+        projects: workspace.projects.slice(0, 100).map(({ id, name }) => ({ id, name })),
+        members: workspace.members
+          .filter((item) => item.active)
+          .slice(0, 100)
+          .map(({ id, name }) => ({ id, name })),
+      })
+    case 'list_tasks': {
+      const projectId = optionalText(args.projectId, 'project ID', 100)
+      const tasks = workspace.tasks.filter((item) => !projectId || item.projectId === projectId)
+      return callResult({ items: tasks.slice(0, 100), total: tasks.length })
+    }
+    default:
+      throw new HttpError(400, 'Tool unavailable.')
+  }
+}
+
+type RpcId = string | number | null
+function rpcError(id: RpcId, code: number, message: string, status = 200) {
+  return json({ jsonrpc: '2.0', id, error: { code, message } }, status)
+}
+
+export async function handleMcp(request: Request, env: Env) {
+  const origin = request.headers.get('Origin')
+  if (origin !== null && origin !== new URL(request.url).origin && origin !== env.MCP_ORIGIN) {
+    return rpcError(null, -32000, 'Origin is unavailable.', 403)
+  }
+  if (
+    !env.MCP_TOKEN ||
+    env.MCP_TOKEN.length < 32 ||
+    env.MCP_TOKEN === env.ADMIN_TOKEN ||
+    env.MCP_TOKEN === env.DEV_TOKEN
+  ) {
+    return json({ error: 'The MCP endpoint is unavailable.' }, 404)
+  }
+  const token = request.headers.get('Authorization')?.match(/^Bearer ([^\s]+)$/i)?.[1] ?? ''
+  if (!(await matchesSecret(token, env.MCP_TOKEN))) {
+    return json({ error: 'MCP authentication is required.' }, 401, {
+      'WWW-Authenticate': 'Bearer realm="execution-mcp"',
+    })
+  }
+  if (request.method !== 'POST') return new Response(null, { status: 405, headers: { Allow: 'POST' } })
+  const requestedVersion = request.headers.get('MCP-Protocol-Version')
+  if (requestedVersion && !versions.includes(requestedVersion))
+    return rpcError(null, -32600, 'Unsupported MCP protocol version.', 400)
+
+  let message: unknown
+  try {
+    message = await readJson(request, 64_000)
+  } catch (error) {
+    if (error instanceof HttpError) return rpcError(null, -32700, error.message, error.status)
+    throw error
+  }
+  if (!isObject(message) || message.jsonrpc !== '2.0')
+    return rpcError(null, -32600, 'Invalid JSON-RPC message.', 400)
+  const id =
+    typeof message.id === 'string' || (typeof message.id === 'number' && Number.isSafeInteger(message.id))
+      ? message.id
+      : null
+  if (id === null) {
+    return message.id === undefined &&
+      typeof message.method === 'string' &&
+      message.method.startsWith('notifications/')
+      ? new Response(null, { status: 202 })
+      : rpcError(null, -32600, 'A request ID is required.', 400)
+  }
+  if (typeof message.method !== 'string') return rpcError(id, -32600, 'A method is required.', 400)
+  if (message.params !== undefined && !isObject(message.params))
+    return rpcError(id, -32602, 'Expected object parameters.')
+  const params = message.params ?? {}
+  const respond = (result: unknown) => json({ jsonrpc: '2.0', id, result })
+  switch (message.method) {
+    case 'initialize': {
+      const version =
+        typeof params.protocolVersion === 'string' && versions.includes(params.protocolVersion)
+          ? params.protocolVersion
+          : versions[0]
+      return respond({
+        protocolVersion: version,
+        capabilities: { tools: {} },
+        serverInfo: { name: 'execution-managment', version: '1.0.0' },
+      })
+    }
+    case 'ping':
+      return respond({})
+    case 'tools/list':
+      return respond({
+        tools: availableTools(env).map(({ name, description, inputSchema }) => ({
+          name,
+          description,
+          inputSchema,
+        })),
+      })
+    case 'tools/call': {
+      const chosen = availableTools(env).find((item) => item.name === params.name)
+      if (!chosen) return rpcError(id, -32602, 'Tool unavailable.')
+      if (params.arguments !== undefined && !isObject(params.arguments))
+        return rpcError(id, -32602, 'Expected tool arguments as an object.')
+      const args = params.arguments ?? {}
+      if (Object.keys(args).some((key) => !Object.hasOwn(chosen.inputSchema.properties, key)))
+        return rpcError(id, -32602, 'Unexpected tool argument.')
+      try {
+        return respond(await runTool(env, chosen.name, args, new URL(request.url).origin))
+      } catch (error) {
+        if (error instanceof HttpError) return respond(callResult({ error: error.message }, true))
+        return rpcError(id, -32603, 'The tool failed.')
+      }
+    }
+    default:
+      return rpcError(id, -32601, 'Method unavailable.')
+  }
+}

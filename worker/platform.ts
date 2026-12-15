@@ -1,0 +1,236 @@
+import { emptyWorkspace, type Member, type Section, type Snapshot, type Workspace } from '../src/model'
+import { adminId, canAccess, scopeWorkspace, sections, validateWorkspace } from './access'
+import { type AutomationEnv, type AutomationEvent, prepareAutomationStatements } from './automation'
+import { HttpError } from './http'
+
+export { canAccess } from './access'
+
+export interface Env extends AutomationEnv {
+  DB: D1Database
+  FILES: R2Bucket
+  ASSETS?: Fetcher
+  ENVIRONMENT?: string
+  ADMIN_TOKEN?: string
+  ADMIN_EMAIL?: string
+  DEV_TOKEN?: string
+  MCP_TOKEN?: string
+  MCP_SCOPES?: string
+  MCP_ORIGIN?: string
+  INBOUND_EMAIL_SECRET?: string
+  INBOX_SEND_DOMAIN?: string
+  PUBLIC_URL?: string
+  TWILIO_AUTH_TOKEN?: string
+  TWILIO_INBOX_EMAIL?: string
+}
+
+export interface WorkspaceState {
+  workspace: Workspace
+  revision: number
+}
+
+export interface AuthContext {
+  member: Member
+  state: WorkspaceState
+  sessionHash: string
+}
+
+export async function readWorkspace(env: Env): Promise<WorkspaceState | null> {
+  const row = await env.DB.prepare('SELECT document, revision FROM workspace_state WHERE id = 1').first<{
+    document: string
+    revision: number
+  }>()
+  return row ? { workspace: JSON.parse(row.document) as Workspace, revision: row.revision } : null
+}
+
+export async function requireWorkspace(env: Env) {
+  const state = await readWorkspace(env)
+  if (!state) throw new HttpError(409, 'Sign in as the administrator to initialize the workspace.')
+  return state
+}
+
+export async function initializeWorkspace(env: Env) {
+  const initial = emptyWorkspace()
+  initial.members.push({
+    id: adminId,
+    name: 'Administrator',
+    email: env.ADMIN_EMAIL?.trim().toLowerCase() ?? '',
+    role: 'admin',
+    access: [...sections],
+    quotaGB: 5,
+    active: true,
+  })
+  await env.DB.prepare(
+    `INSERT INTO workspace_state (id, document, revision, last_write, updated_at)
+    VALUES (1, ?, 0, ?, ?) ON CONFLICT(id) DO NOTHING`,
+  )
+    .bind(JSON.stringify(initial), crypto.randomUUID(), new Date().toISOString())
+    .run()
+  return requireWorkspace(env)
+}
+
+export function snapshot(state: WorkspaceState, member: Member): Snapshot {
+  return { workspace: scopeWorkspace(state.workspace, member), revision: state.revision, memberId: member.id }
+}
+
+function triggeredEvents(before: Workspace, after: Workspace, writeId: string): AutomationEvent[] {
+  if (!after.rules.some((rule) => rule.enabled)) return []
+  const oldContacts = new Set(before.contacts.map((row) => row.id))
+  const oldDeals = new Map(before.deals.map((row) => [row.id, row]))
+  const oldProjects = new Set(before.projects.map((row) => row.id))
+  const oldPayments = new Map(before.payments.map((row) => [row.id, row]))
+  const deals = new Map(after.deals.map((row) => [row.id, row]))
+  const events: AutomationEvent[] = []
+  for (const contact of after.contacts) {
+    if (!oldContacts.has(contact.id))
+      events.push({
+        id: `contact:${contact.id}:${writeId}`,
+        trigger: 'contact.created',
+        contactId: contact.id,
+      })
+  }
+  for (const deal of after.deals) {
+    const previous = oldDeals.get(deal.id)
+    if (previous && previous.stageId !== deal.stageId)
+      events.push({
+        id: `stage:${deal.id}:${writeId}`,
+        trigger: 'deal.stage_changed',
+        contactId: deal.contactId,
+        dealId: deal.id,
+        stageId: deal.stageId,
+      })
+  }
+  for (const project of after.projects) {
+    const deal = deals.get(project.dealId)
+    if (!oldProjects.has(project.id) && deal)
+      events.push({
+        id: `project:${project.id}:${writeId}`,
+        trigger: 'project.created',
+        contactId: deal.contactId,
+        dealId: deal.id,
+        projectName: project.name,
+      })
+  }
+  for (const payment of after.payments) {
+    const deal = deals.get(payment.dealId)
+    if (deal && payment.status === 'paid' && oldPayments.get(payment.id)?.status !== 'paid')
+      events.push({
+        id: `stripe:${payment.id}`,
+        trigger: 'payment.received',
+        contactId: payment.contactId ?? deal.contactId,
+        dealId: deal.id,
+        amount: payment.amount,
+      })
+  }
+  return events
+}
+
+function memberChanges(
+  env: Env,
+  previous: Member[],
+  next: Member[],
+  writeId: string,
+  now: string,
+  retained?: { memberId: string; hash: string },
+) {
+  const members = new Map(next.map((member) => [member.id, member]))
+  const identityChanged: string[] = []
+  const revoke: string[] = []
+  for (const before of previous) {
+    const after = members.get(before.id)
+    const changed = !after || after.email.trim().toLowerCase() !== before.email.trim().toLowerCase()
+    if (changed) identityChanged.push(before.id)
+    if (changed || (before.active && !after?.active)) revoke.push(before.id)
+  }
+  if (!revoke.length) return []
+  const guarded = 'AND EXISTS (SELECT 1 FROM workspace_state WHERE id = 1 AND last_write = ?)'
+  const revoked = JSON.stringify(revoke)
+  const retainedMember =
+    retained && identityChanged.includes(retained.memberId) ? members.get(retained.memberId) : undefined
+  const retainedHash = retained && retainedMember?.active ? retained.hash : ''
+  const writes = [
+    env.DB.prepare(
+      `UPDATE member_sessions SET revoked_at = ? WHERE revoked_at IS NULL
+      AND token_hash != ? AND member_id IN (SELECT value FROM json_each(?)) ${guarded}`,
+    ).bind(now, retainedHash, revoked, writeId),
+    env.DB.prepare(
+      `UPDATE member_invites SET revoked_at = ? WHERE revoked_at IS NULL AND used_at IS NULL
+      AND member_id IN (SELECT value FROM json_each(?)) ${guarded}`,
+    ).bind(now, revoked, writeId),
+  ]
+  if (retainedHash && retainedMember)
+    writes.push(
+      env.DB.prepare(
+        `UPDATE member_sessions SET member_email = ?
+    WHERE member_id = ? AND token_hash = ? AND revoked_at IS NULL ${guarded}`,
+      ).bind(retainedMember.email.trim().toLowerCase(), retainedMember.id, retainedHash, writeId),
+    )
+  if (identityChanged.length)
+    writes.push(
+      env.DB.prepare(
+        `DELETE FROM member_credentials
+    WHERE member_id IN (SELECT value FROM json_each(?)) ${guarded}`,
+      ).bind(JSON.stringify(identityChanged), writeId),
+    )
+  return writes
+}
+
+export async function writeWorkspace(
+  env: Env,
+  current: WorkspaceState,
+  workspace: Workspace,
+  options: {
+    sessionHash?: string
+    retainSessionFor?: string
+    writes?: (writeId: string) => D1PreparedStatement[]
+  } = {},
+): Promise<WorkspaceState | null> {
+  const document = JSON.stringify(validateWorkspace(workspace))
+  if (new TextEncoder().encode(document).byteLength > 1_500_000)
+    throw new HttpError(413, 'The workspace exceeds its document size limit.')
+  const now = new Date().toISOString()
+  const writeId = crypto.randomUUID()
+  const params = [document, writeId, now, current.revision]
+  const sessionCheck = options.sessionHash
+    ? ` AND EXISTS (
+    SELECT 1 FROM member_sessions WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > ?
+  )`
+    : ''
+  if (options.sessionHash) params.push(options.sessionHash, now)
+  const write = env.DB.prepare(
+    `UPDATE workspace_state SET document = ?, revision = revision + 1,
+    last_write = ?, updated_at = ? WHERE id = 1 AND revision = ?${sessionCheck}`,
+  ).bind(...params)
+  const automation = []
+  for (const event of triggeredEvents(current.workspace, workspace, writeId)) {
+    automation.push(...(await prepareAutomationStatements(env, workspace, event, writeId)))
+  }
+  const retained =
+    options.sessionHash && options.retainSessionFor
+      ? { memberId: options.retainSessionFor, hash: options.sessionHash }
+      : undefined
+  const additional = [
+    ...automation,
+    ...memberChanges(env, current.workspace.members, workspace.members, writeId, now, retained),
+    ...(options.writes?.(writeId) ?? []),
+  ]
+  const result = additional.length ? (await env.DB.batch([write, ...additional]))[0] : await write.run()
+  return result.meta.changes === 1 ? { workspace, revision: current.revision + 1 } : null
+}
+
+export async function mutateWorkspace(
+  env: Env,
+  update: (workspace: Workspace) => Partial<Workspace> | Promise<Partial<Workspace>>,
+): Promise<WorkspaceState> {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const current = await requireWorkspace(env)
+    const patch = await update(current.workspace)
+    if (!Object.keys(patch).length) return current
+    const written = await writeWorkspace(env, current, { ...current.workspace, ...patch })
+    if (written) return written
+  }
+  throw new HttpError(409, 'The workspace changed. Try again.')
+}
+
+export function integrationAccess(member?: Member) {
+  return (section: Section) => member !== undefined && canAccess(member, section)
+}

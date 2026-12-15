@@ -1,0 +1,327 @@
+import type { Rule, Workspace } from '../src/model'
+import { hasConsent, normalizeRecipient, previewAutomation, recipientFor } from '../src/workflow-template'
+import { ProviderError, getProviderStatus, sendMessage } from './providers'
+import type { ProviderEnv } from './providers'
+import { digest, toHex } from './http'
+
+export { normalizeRecipient, previewAutomation } from '../src/workflow-template'
+
+export interface AutomationEnv extends ProviderEnv {
+  DB: D1Database
+  AUTOMATION_SEND_ENABLED?: string
+  AUTOMATION_PUBLIC_URL?: string
+  AUTOMATION_UNSUBSCRIBE_SECRET?: string
+  SOCIAL_PUBLISH_ENABLED?: string
+}
+
+export interface AutomationEvent {
+  id: string
+  trigger: Rule['trigger']
+  contactId: string
+  dealId?: string
+  stageId?: string
+  stageName?: string
+  projectName?: string
+  amount?: number
+}
+
+type Channel = Rule['channel']
+type OutboxStatus = 'queued' | 'sending' | 'accepted' | 'skipped' | 'failed' | 'uncertain'
+
+interface OutboxItem {
+  id: string
+  eventId: string
+  ruleId: string
+  ruleName: string
+  contactId: string
+  channel: Channel
+  provider: Rule['provider']
+  recipient: string
+  subject: string
+  body: string
+  status: OutboxStatus
+  dueAt: number
+  createdAt: number
+  updatedAt: number
+  attempts: number
+  providerId: string | null
+  error: string | null
+}
+
+const outboxFields = `
+  id, event_id AS eventId, rule_id AS ruleId, rule_name AS ruleName, contact_id AS contactId, channel, provider,
+  recipient, subject, body, status, due_at AS dueAt, created_at AS createdAt,
+  updated_at AS updatedAt, attempts, provider_id AS providerId, error
+`
+const maxAttempts = 4
+const leaseTimeoutMs = 10 * 60_000
+const encoder = new TextEncoder()
+
+export function prepareAutomationStatements(
+  env: AutomationEnv,
+  workspace: Workspace,
+  event: AutomationEvent,
+  writeId?: string,
+): D1PreparedStatement[] {
+  const contact = workspace.contacts.find(({ id }) => id === event.contactId)
+  if (!contact) return []
+  const deal = workspace.deals.find(({ id }) => id === event.dealId)
+  const stageId = event.stageId ?? deal?.stageId
+  const stageName = event.stageName ?? workspace.stages.find(({ id }) => id === stageId)?.name
+  const matchingRules = workspace.rules.filter(
+    (rule) =>
+      rule.enabled === true && rule.trigger === event.trigger && (!rule.stageId || rule.stageId === stageId),
+  )
+  const now = Date.now()
+  return matchingRules.map((rule) => {
+    const preview = previewAutomation(rule, contact, deal, { ...event, stageName })
+    const delay = Number.isFinite(rule.delayMinutes)
+      ? Math.min(525_600, Math.max(0, Math.floor(rule.delayMinutes)))
+      : 0
+    const reason =
+      preview.reason ?? (env.AUTOMATION_SEND_ENABLED === 'true' ? null : 'Workflow delivery is disabled.')
+    const statement = env.DB.prepare(`
+      INSERT INTO automation_outbox (
+        id, event_id, rule_id, rule_name, contact_id, channel, provider, recipient, subject, body, status,
+        due_at, created_at, updated_at, error
+      )
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+      WHERE (? IS NULL OR EXISTS (SELECT 1 FROM workspace_state WHERE id = 1 AND last_write = ?))
+      ON CONFLICT (event_id, rule_id) DO NOTHING
+    `)
+    return statement.bind(
+      crypto.randomUUID(),
+      event.id,
+      rule.id,
+      rule.name,
+      contact.id,
+      rule.channel,
+      rule.provider,
+      preview.recipient ?? '',
+      preview.subject,
+      preview.body,
+      reason ? 'skipped' : 'queued',
+      now + delay * 60_000,
+      now,
+      now,
+      reason,
+      writeId ?? null,
+      writeId ?? null,
+    )
+  })
+}
+
+export async function enqueueAutomation(
+  env: AutomationEnv,
+  workspace: Workspace,
+  event: AutomationEvent,
+): Promise<number> {
+  const statements = prepareAutomationStatements(env, workspace, event)
+  if (!statements.length) return 0
+  const results = await env.DB.batch(statements)
+  return results.reduce((count, result) => count + (result.meta.changes ?? 0), 0)
+}
+
+export async function listAutomationOutbox(env: AutomationEnv, limit = 75) {
+  const { results } = await env.DB.prepare(
+    `
+    SELECT ${outboxFields} FROM automation_outbox ORDER BY created_at DESC, id DESC LIMIT ?
+  `,
+  )
+    .bind(Math.max(1, Math.min(Math.floor(limit) || 75, 100)))
+    .all<OutboxItem>()
+  return results.map(({ body: _body, ...item }) => item)
+}
+
+async function saveOptOut(env: AutomationEnv, channel: Channel, hash: string): Promise<void> {
+  await env.DB.prepare(
+    `
+    INSERT INTO automation_opt_out (channel, recipient_hash, created_at)
+    VALUES (?, ?, ?) ON CONFLICT (channel, recipient_hash) DO NOTHING
+  `,
+  )
+    .bind(channel, hash, Date.now())
+    .run()
+}
+
+export async function recordAutomationOptOut(
+  env: AutomationEnv,
+  channel: Channel,
+  recipient: string,
+): Promise<boolean> {
+  const normalized = normalizeRecipient(channel, recipient)
+  if (!normalized) return false
+  await saveOptOut(env, channel, await digest(normalized))
+  return true
+}
+
+export async function isAutomationOptedOut(
+  env: AutomationEnv,
+  channel: Channel,
+  recipient: string,
+): Promise<boolean> {
+  return (
+    (await env.DB.prepare(
+      `
+    SELECT 1 FROM automation_opt_out WHERE channel = ? AND recipient_hash = ?
+  `,
+    )
+      .bind(channel, await digest(recipient))
+      .first()) !== null
+  )
+}
+
+async function unsubscribeKey(secret: string): Promise<CryptoKey> {
+  return crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, [
+    'sign',
+    'verify',
+  ])
+}
+
+async function unsubscribeUrl(
+  env: AutomationEnv,
+  channel: Channel,
+  recipient: string,
+): Promise<string | undefined> {
+  if (!env.AUTOMATION_PUBLIC_URL || !env.AUTOMATION_UNSUBSCRIBE_SECRET) return undefined
+  const base = URL.parse(env.AUTOMATION_PUBLIC_URL)
+  if (!base || base.protocol !== 'https:')
+    throw new ProviderError('Workflow unsubscribe URL must use HTTPS.', 503)
+  const url = new URL('/api/unsubscribe', base)
+  const payload = `${channel}.${await digest(recipient)}`
+  const key = await unsubscribeKey(env.AUTOMATION_UNSUBSCRIBE_SECRET)
+  const hex = toHex(await crypto.subtle.sign('HMAC', key, encoder.encode(payload)))
+  url.searchParams.set('token', `${payload}.${hex}`)
+  return url.toString()
+}
+
+export async function acceptAutomationUnsubscribe(
+  env: AutomationEnv,
+  token: string,
+  confirm: boolean,
+): Promise<boolean> {
+  const parts = /^(email|sms)\.([0-9a-f]{64})\.([0-9a-f]{64})$/.exec(token)
+  if (!parts || !env.AUTOMATION_UNSUBSCRIBE_SECRET) return false
+  const [, channel, hash, signature] = parts
+  const bytes = Uint8Array.from(signature.match(/../g) ?? [], (byte) => Number.parseInt(byte, 16))
+  const key = await unsubscribeKey(env.AUTOMATION_UNSUBSCRIBE_SECRET)
+  const valid = await crypto.subtle.verify('HMAC', key, bytes, encoder.encode(`${channel}.${hash}`))
+  if (valid && confirm) await saveOptOut(env, channel as Channel, hash)
+  return valid
+}
+
+async function settle(
+  env: AutomationEnv,
+  item: OutboxItem,
+  status: OutboxStatus,
+  error: string | null,
+  providerId: string | null = null,
+  dueAt = item.dueAt,
+) {
+  await env.DB.prepare(
+    `
+    UPDATE automation_outbox SET status = ?, error = ?, provider_id = ?, due_at = ?, updated_at = ?
+    WHERE id = ? AND status = 'sending' AND attempts = ?
+  `,
+  )
+    .bind(status, error, providerId, dueAt, Date.now(), item.id, item.attempts)
+    .run()
+}
+
+export async function dispatchAutomation(
+  env: AutomationEnv,
+  workspace: Workspace,
+  options: { limit?: number; readWorkspace?: () => Promise<Workspace> } = {},
+) {
+  const count = { accepted: 0, skipped: 0, failed: 0, uncertain: 0, retried: 0 }
+  const now = Date.now()
+  await env.DB.prepare(
+    `
+    UPDATE automation_outbox SET status = 'uncertain', error = 'The previous attempt did not finish.', updated_at = ?
+    WHERE status = 'sending' AND updated_at < ?
+  `,
+  )
+    .bind(now, now - leaseTimeoutMs)
+    .run()
+  if (env.AUTOMATION_SEND_ENABLED !== 'true') return count
+  const configured = getProviderStatus(env)
+  const { results } = await env.DB.prepare(
+    `
+    SELECT ${outboxFields} FROM automation_outbox WHERE status = 'queued' AND due_at <= ?
+    ORDER BY due_at, created_at LIMIT ?
+  `,
+  )
+    .bind(now, Math.max(1, Math.min(Math.floor(options.limit ?? 5) || 5, 20)))
+    .all<OutboxItem>()
+
+  for (const item of results) {
+    const currentWorkspace = options.readWorkspace ? await options.readWorkspace() : workspace
+    const claimed = await env.DB.prepare(
+      `
+      UPDATE automation_outbox SET status = 'sending', attempts = attempts + 1, updated_at = ?
+      WHERE id = ? AND status = 'queued' AND due_at <= ?
+      RETURNING attempts
+    `,
+    )
+      .bind(now, item.id, now)
+      .first<{ attempts: number }>()
+    if (!claimed) continue
+    item.attempts = claimed.attempts
+
+    const rule = currentWorkspace.rules.find(({ id }) => id === item.ruleId)
+    const contact = currentWorkspace.contacts.find(({ id }) => id === item.contactId)
+    if (
+      !rule?.enabled ||
+      rule.channel !== item.channel ||
+      rule.provider !== item.provider ||
+      !contact ||
+      !hasConsent(item.channel, contact) ||
+      recipientFor(item.channel, contact) !== item.recipient ||
+      (await isAutomationOptedOut(env, item.channel, item.recipient))
+    ) {
+      await settle(env, item, 'skipped', 'The workflow or recipient no longer meets sending requirements.')
+      count.skipped++
+      continue
+    }
+    if (!configured[item.provider]) {
+      await settle(env, item, 'failed', 'The selected provider is missing its Worker configuration.')
+      count.failed++
+      continue
+    }
+
+    let result: Awaited<ReturnType<typeof sendMessage>>
+    try {
+      const unsubscribe = await unsubscribeUrl(env, item.channel, item.recipient)
+      const body = unsubscribe ? `${item.body}\n\nOpt out: ${unsubscribe}` : item.body
+      if (item.channel === 'sms' && body.length > 1_600) {
+        throw new ProviderError('The SMS with its unsubscribe link exceeds 1,600 characters.', 400)
+      }
+      result = await sendMessage(env, item.provider, {
+        id: item.id,
+        to: item.recipient,
+        body,
+        subject: item.subject,
+        ...(item.channel === 'email' && unsubscribe ? { unsubscribeUrl: unsubscribe } : {}),
+      })
+    } catch (error) {
+      if (error instanceof ProviderError && error.kind === 'retry' && item.attempts < maxAttempts) {
+        const retryAt = Date.now() + 60_000 * 2 ** (item.attempts - 1)
+        await settle(env, item, 'queued', error.message, null, retryAt)
+        count.retried++
+        continue
+      }
+      const status = error instanceof ProviderError && error.kind !== 'uncertain' ? 'failed' : 'uncertain'
+      await settle(
+        env,
+        item,
+        status,
+        error instanceof ProviderError ? error.message : 'Delivery outcome is unknown.',
+      )
+      count[status]++
+      continue
+    }
+    await settle(env, item, 'accepted', null, result.providerId)
+    count.accepted++
+  }
+  return count
+}

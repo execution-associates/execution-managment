@@ -1,0 +1,332 @@
+import { useState, type ReactNode } from 'react'
+import { ArrowLeft, ArrowRight, Bot, Check, ListChecks, RefreshCw, SquareDashed } from 'lucide-react'
+import { newId, type PageProps, type Snapshot } from './model'
+import { api, CopyButton, Field } from './ui'
+import { makeStages } from './CRM'
+
+function Frame({ children }: { children: ReactNode }) {
+  return (
+    <div className="entrance">
+      <div className="poster">
+        <img className="lockup" src="/lockup.png" alt="Execution Associates" />
+        <h1>
+          Execution
+          <br />
+          <em>Managment</em>
+        </h1>
+      </div>
+      <div className="entry-side">
+        <div className="entry-form">{children}</div>
+      </div>
+    </div>
+  )
+}
+export function Login({ onLogin, tryDemo }: { onLogin: (s: Snapshot) => void; tryDemo: () => void }) {
+  const [token, setToken] = useState(() =>
+    location.hash.startsWith('#invite=') ? location.hash.slice(8) : '',
+  )
+  const [mode, setMode] = useState(token ? 'invite' : 'email')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [email, setEmail] = useState('')
+  const [passphrase, setPass] = useState('')
+  return (
+    <Frame>
+      <span className="kicker">Workspace access</span>
+      <h2>
+        {mode === 'invite' ? 'Join your team' : mode === 'token' ? 'Administrator access' : 'Welcome back'}
+      </h2>
+      <p>
+        {mode === 'invite'
+          ? 'Choose a passphrase of at least 16 characters.'
+          : mode === 'token'
+            ? 'Enter the administrator token set during installation.'
+            : 'Sign in with your work email and passphrase.'}
+      </p>
+      <form
+        className="stack"
+        onSubmit={async (e) => {
+          e.preventDefault()
+          setBusy(true)
+          setError('')
+          try {
+            const result = await api<Snapshot>(
+              'login',
+              mode === 'email' ? { email, passphrase } : mode === 'token' ? { token } : { token, passphrase },
+            )
+            history.replaceState(null, '', location.pathname)
+            onLogin(result)
+          } catch (e) {
+            setError((e as Error).message)
+          } finally {
+            setBusy(false)
+          }
+        }}
+      >
+        {mode === 'email' ? (
+          <Field label="Email address">
+            <input
+              required
+              type="email"
+              autoComplete="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+            />
+          </Field>
+        ) : (
+          <Field label={mode === 'token' ? 'Admin token' : 'Invitation code'}>
+            <input
+              required
+              type="password"
+              autoComplete="off"
+              value={token}
+              onChange={(e) => setToken(e.target.value.trim())}
+            />
+          </Field>
+        )}
+        {mode !== 'token' && (
+          <Field label="Passphrase">
+            <input
+              required
+              type="password"
+              minLength={mode === 'invite' ? 16 : undefined}
+              autoComplete={mode === 'email' ? 'current-password' : 'new-password'}
+              value={passphrase}
+              onChange={(e) => setPass(e.target.value)}
+            />
+          </Field>
+        )}
+        {error && <div role="alert">{error}</div>}
+        <button className="btn primary big" disabled={busy}>
+          {busy ? 'Signing in…' : mode === 'invite' ? 'Accept invitation' : 'Sign in'}
+          <ArrowRight />
+        </button>
+      </form>
+      <div className="entry-links">
+        {[
+          ['email', 'Member sign in'],
+          ['invite', 'Use an invitation'],
+          ['token', 'Admin sign in'],
+        ]
+          .filter(([key]) => key !== mode)
+          .map(([key, title]) => (
+            <button
+              key={key}
+              onClick={() => {
+                setMode(key)
+                setError('')
+                setToken('')
+                setPass('')
+              }}
+            >
+              {title}
+            </button>
+          ))}
+      </div>
+      <button className="demo-link" onClick={tryDemo}>
+        Explore with sample data <ArrowRight size={15} />
+      </button>
+    </Frame>
+  )
+}
+
+export function AgentInstructions() {
+  const endpoint = location.origin + '/mcp'
+  const prompt =
+    'Use the Execution Managment MCP server at ' +
+    endpoint +
+    '. Read workspace_context and workspace_schema. Use what you know about our company to propose a pipeline. Ask me only about consequential gaps, then use propose_onboarding to submit the company, pipeline, stages and any remaining questions for my review. Use integration_setup if I ask about a provider. Leave credential entry and consent to me.'
+  return (
+    <div className="stack">
+      <p>
+        Connect your assistant to this remote MCP endpoint using the deployment’s MCP token as a bearer
+        credential.
+      </p>
+      <div className="copy-line">
+        <code>{endpoint}</code>
+        <CopyButton value={endpoint} />
+      </div>
+      <div className="agent-prompt">{prompt}</div>
+      <div>
+        <CopyButton label="Copy instructions" value={prompt} />
+      </div>
+    </div>
+  )
+}
+
+export function Setup({
+  data,
+  me,
+  save,
+  refresh,
+  demo,
+  notify,
+  onDone,
+}: { onDone?: () => void } & PageProps) {
+  const [mode, setMode] = useState<'guided' | 'agent' | 'choose' | 'review'>(
+    data.proposal ? 'review' : 'choose',
+  )
+  const [company, setCompany] = useState(data.proposal?.company || data.company)
+  const [name, setName] = useState(me.name === 'Administrator' ? '' : me.name)
+  const [email, setEmail] = useState(me.email)
+  const [pipeline, setPipeline] = useState(data.proposal?.pipeline || 'New business')
+  const [stages, setStages] = useState(
+    data.proposal?.stages.join(', ') || 'Inquiry, Qualified, Proposal, Won, Lost',
+  )
+  const [busy, setBusy] = useState(false)
+  const options = [
+    {
+      icon: ListChecks,
+      title: 'Guide me through setup',
+      note: 'Answer a few questions about your team and sales process.',
+      id: 'guided',
+    },
+    {
+      icon: Bot,
+      title: 'Use my AI agent',
+      note: 'Bring your business context and review a proposal.',
+      id: 'agent',
+    },
+    {
+      icon: SquareDashed,
+      title: 'Start blank',
+      note: 'Open an empty workspace and configure it in Settings.',
+      id: 'blank',
+    },
+  ] as const
+  const review = () => {
+    if (!data.proposal) return
+    setCompany(data.proposal.company)
+    setPipeline(data.proposal.pipeline)
+    setStages(data.proposal.stages.join(', '))
+    setMode('review')
+  }
+  async function complete(blank = false) {
+    const names = stages
+      .split(',')
+      .map((x) => x.trim())
+      .filter(Boolean)
+    if (!blank && (!names.length || new Set(names).size !== names.length)) {
+      notify('Enter distinct stage names.')
+      return
+    }
+    const id = newId()
+    setBusy(true)
+    const ok = await save(
+      {
+        setupComplete: true,
+        company: blank ? data.company || 'My workspace' : company.trim(),
+        proposal: undefined,
+        ...(blank
+          ? {}
+          : {
+              members: data.members.map((m) =>
+                m.id === me.id ? { ...m, name: name.trim() || m.name, email: email.trim() } : m,
+              ),
+              pipelines: [...data.pipelines, { id, name: pipeline.trim() }],
+              stages: [...data.stages, ...makeStages(names, id)],
+            }),
+      },
+      'Workspace ready',
+    )
+    setBusy(false)
+    if (ok) onDone?.()
+  }
+  return (
+    <Frame>
+      <span className="kicker">Workspace setup</span>
+      {mode === 'choose' ? (
+        <>
+          <h2>Make it yours.</h2>
+          <p>Choose how you’d like to get started.</p>
+          <div className="stack">
+            {options.map((o) => (
+              <button
+                key={o.id}
+                className="setup-option"
+                disabled={busy}
+                onClick={() => (o.id === 'blank' ? complete(true) : setMode(o.id))}
+              >
+                <o.icon />
+                <div>
+                  <b>{o.title}</b>
+                  <small>{o.note}</small>
+                </div>
+                <ArrowRight size={17} />
+              </button>
+            ))}
+          </div>
+          {data.proposal && (
+            <button className="btn" onClick={review}>
+              Review agent proposal
+            </button>
+          )}
+        </>
+      ) : mode === 'agent' ? (
+        <>
+          <h2>Bring your agent.</h2>
+          <AgentInstructions />
+          <div className="entry-links">
+            {data.proposal ? (
+              <button onClick={review}>
+                Review proposal <ArrowRight size={15} />
+              </button>
+            ) : (
+              <button
+                onClick={async () => {
+                  await refresh()
+                  notify(
+                    demo
+                      ? 'Connect an installed workspace to receive agent proposals.'
+                      : 'Checked for new proposals.',
+                  )
+                }}
+              >
+                <RefreshCw size={15} /> Check for proposal
+              </button>
+            )}
+          </div>
+        </>
+      ) : (
+        <>
+          <h2>{mode === 'review' ? 'Review your setup' : 'Tell us about your work.'}</h2>
+          {mode === 'review' && data.proposal?.questions.map((q) => <p key={q}>{q}</p>)}
+          <form
+            className="stack"
+            onSubmit={(e) => {
+              e.preventDefault()
+              void complete()
+            }}
+          >
+            <Field label="Company">
+              <input required value={company} onChange={(e) => setCompany(e.target.value)} />
+            </Field>
+            <Field label="Your name">
+              <input required value={name} onChange={(e) => setName(e.target.value)} />
+            </Field>
+            <Field label="Your work email">
+              <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
+            </Field>
+            <Field label="What do you call your sales pipeline?">
+              <input required value={pipeline} onChange={(e) => setPipeline(e.target.value)} />
+            </Field>
+            <Field label="Stages, separated by commas">
+              <textarea required rows={2} value={stages} onChange={(e) => setStages(e.target.value)} />
+            </Field>
+            <button className="btn primary big" disabled={busy || !company.trim() || !pipeline.trim()}>
+              <Check /> {onDone ? 'Add pipeline and save' : 'Create workspace'}
+            </button>
+          </form>
+        </>
+      )}
+      <div className="entry-links">
+        {mode !== 'choose' && (
+          <button onClick={() => setMode('choose')}>
+            <ArrowLeft size={15} /> All setup options
+          </button>
+        )}
+        {onDone && <button onClick={onDone}>Back to workspace</button>}
+      </div>
+    </Frame>
+  )
+}
