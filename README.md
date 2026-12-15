@@ -7,7 +7,8 @@ A self-hosted CRM and team workspace by Execution Associates. Each installation 
 Use the [interactive setup guide](https://execution.associates/crm) or pick a walkthrough below. A GitHub account is optional for downloading the public source.
 
 - [Cloudflare Workers](docs/cloudflare.md) covers account setup, storage, deployment and first sign-in.
-- [Ubuntu VM](docs/vm.md) covers SSH access, Docker, a domain and HTTPS.
+- [New Ubuntu VM](docs/vm.md) covers SSH access, Docker, a domain and HTTPS.
+- [Existing VM](docs/existing-vm.md) covers reusing your login, checking existing services and adding the CRM alongside them.
 - [Claude and ChatGPT](docs/ai-setup.md) includes prompts for deployment and planning your workspace.
 
 This is an early release. Try the sample workspace before connecting real providers. Keep your private deployment configuration and all credentials outside public repositories.

@@ -1,5 +1,7 @@
 # Run Execution Managment on an Ubuntu VM
 
+**Already have a server?** Follow the [existing VM guide](existing-vm.md) to reuse your login and keep current websites and services running.
+
 This installs one company's CRM at a public HTTPS address. The VM holds the database and files. You can clone the public repository without a GitHub account. Cloudflare is optional for this hosting path. Stripe, email and AI connections can wait until the workspace is running.
 
 Use a **fresh Ubuntu 24.04 LTS server**, a static public IPv4 address, access to your domain's DNS records and an account with `sudo` on the VM. This guide uses `ubuntu` as the server user, `192.0.2.10` as the server address and `crm.example.org` as the hostname. Substitute your own values throughout. Run commands one at a time and stop if a step fails.

@@ -7,7 +7,8 @@ Already have a sign-in link from your administrator? Skip installation and follo
 ## 1. Choose where to run the CRM
 
 - **Cloudflare** runs the app, database and file storage for you. Create a [Cloudflare account](https://dash.cloudflare.com/sign-up), check that you can use Workers, D1 and R2, and open the [Cloudflare installation guide](cloudflare.md).
-- **A virtual machine (VM)** gives you a server to manage. You'll need a Linux server, SSH access, a domain you can point at it, and a plan for backups. Start with the [VM and SSH guide](vm.md).
+- **A new VM** needs a Linux server, SSH access, a domain and backups. Start with the [VM and SSH guide](vm.md).
+- **An existing VM** can reuse your current access and web server. Start with the [existing VM guide](existing-vm.md).
 
 You can download the [public project](https://github.com/execution-associates/execution-managment) without a GitHub account. [Create a GitHub account](https://github.com/signup) if you want to fork it and keep your own changes. Stripe and email providers can wait until the workspace works.
 
@@ -34,7 +35,20 @@ and social publishing off. Check the deployed HTTPS URL and /api/health, then gu
 me to Admin sign in. Never ask me to paste secrets into chat or print them.
 ```
 
-### VM prompt
+### Existing VM prompt
+
+```text
+Help me install Execution Managment on a Linux VM I already manage. Read
+https://github.com/execution-associates/execution-managment/blob/main/docs/existing-vm.md.
+Reuse my SSH access. Begin with read-only checks for existing services, capacity,
+backups, ports and the HTTPS proxy. Ask for summaries only. Stop if an existing
+CRM installation is found. Plan an isolated directory, Compose project, volume,
+private port and hostname. Ask before making changes. Keep existing apps running,
+protect secrets and explain how to test and roll back each change. Never create
+or rebuild the VM. Guide me through first sign-in when checks pass.
+```
+
+### New VM prompt
 
 ```text
 Guide me through a new VM installation of
