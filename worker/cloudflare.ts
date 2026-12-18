@@ -14,7 +14,17 @@ export default {
       url.port = ''
       return Response.redirect(url.toString(), 308)
     }
-    return runtime.fetch(request, { ...env, openMailSocket }, ctx)
+    // Deployed Workers reject private-network fetches. Keep local workerd
+    // out of the URL reader, including when running local previews.
+    const readPublicPage =
+      request.cf?.colo &&
+      url.protocol === 'https:' &&
+      env.ENVIRONMENT !== 'development' &&
+      !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+        ? (source: URL, signal: AbortSignal) =>
+            fetch(source.href, { redirect: 'manual', signal, headers: { Accept: 'text/html' } })
+        : undefined
+    return runtime.fetch(request, { ...env, openMailSocket, readPublicPage }, ctx)
   },
   scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext) {
     return runtime.scheduled(event, { ...env, openMailSocket }, ctx)

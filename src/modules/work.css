@@ -269,6 +269,13 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.work-social-preview {
+  display: block;
+  max-width: 100%;
+  max-height: 240px;
+  object-fit: contain;
+}
 .work-mono {
   font-family: var(--mono, 'Geist Mono Variable', ui-monospace, monospace);
   font-variant-numeric: tabular-nums;

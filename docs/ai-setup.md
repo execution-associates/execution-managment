@@ -1,5 +1,7 @@
 # Set up Execution Managment with Claude or ChatGPT
 
+**Already installed?** Select **Overview → Connect AI** to enter a provider key or pair a local CLI for [live chat](studio.md#live-chat-after-sign-in). If this is missing, [update the existing installation](updates.md).
+
 **The simplest path** is to ask your assistant to plan the setup, run the installation steps yourself, then paste its suggested sales stages into the CRM. You can do this in an ordinary chat. A direct connection to your workspace is optional.
 
 Already have a sign-in link from your administrator? Skip installation and follow the invitation. The steps below are for someone setting up a new company.

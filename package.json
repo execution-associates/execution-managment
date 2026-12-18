@@ -1,6 +1,6 @@
 {
   "name": "execution-managment",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "Apache-2.0",
   "repository": "github:execution-associates/execution-managment",
   "private": true,
@@ -13,13 +13,15 @@
     "build": "vite build && node scripts/build-vm.mjs",
     "build:web": "vite build",
     "start": "node --env-file-if-exists=.env build/server.mjs",
+    "support:cli": "node scripts/support-cli.mjs",
+    "customize": "node scripts/customize.mjs",
     "check": "tsc --noEmit",
     "test": "vitest run worker",
     "cf:dev": "npm run build:web && wrangler d1 migrations apply DB --local && wrangler dev",
     "cf:deploy": "npm run build:web && wrangler d1 migrations apply DB --remote && wrangler deploy",
     "setup": "node scripts/setup.mjs",
     "smoke": "npm run build && node scripts/smoke.mjs",
-    "pilot": "npm run check && npm test && npm run smoke && node scripts/pilot-themes.mjs && node scripts/pilot-sales.mjs && node scripts/pilot-team.mjs && node scripts/pilot-integrations.mjs"
+    "pilot": "npm run check && npm test && npm run smoke && node scripts/pilot-themes.mjs && node scripts/pilot-sales.mjs && node scripts/pilot-team.mjs && node scripts/pilot-integrations.mjs && node scripts/pilot-studio.mjs && node scripts/pilot-modules.mjs && node scripts/pilot-office.mjs && node scripts/pilot-chat.mjs"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.2.0",

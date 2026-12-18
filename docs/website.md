@@ -1,0 +1,76 @@
+# Publish your CRM website
+
+Apply all pending migrations. As an administrator open **Overview → Website builder**. Start with a description, [bring an existing site by URL](site-migration.md), or create a **Landing page**. AI studio can draft editable content, sections and a brand color. You can also edit directly or use an optional starting style. For full design freedom, hand a custom build to a coding agent and review the source separately.
+
+Each installation supports a homepage and independent campaign pages at `/landing/<slug>`. Give each campaign a unique address and review its own draft, routing, inquiries and booking requests. The homepage stays in place. `website:draft` enables MCP draft creation with a limit of 100 unpublished campaign drafts. An administrator publishes each page.
+
+Enabling [website chat](support.md) adds a link on published pages. Test `/support`, `/support/chat` and `/landing/*` routing on the intended public host.
+
+**Save draft** stores your edits privately. **Publish website** updates the public version. The **Domains** tab shows the public address and offers **Unpublish website**. Unpublishing takes the public page and form offline while preserving the draft, inquiries and calendar records.
+
+## Configure inquiry and booking capture
+
+1. In **Lead routing**, review the privacy statement visitors will see. A submission creates a contact or adds an inquiry to a contact with the same email address. Each new contact starts with email and SMS consent off. Existing contact details and consent are preserved.
+2. Select an open sales pipeline stage and an active owner with Pipeline access to create a deal for each accepted inquiry. Website deals start at zero value. Use the CRM's existing Payments tools when a customer is ready to pay.
+3. To offer appointments, turn on **Accept appointment requests** and choose your business time zone and duration. Give the assigned owner Calendar access. Visitors can request a particular date and time within 90 days.
+4. In **Bookings**, review pending requests. Confirming adds a private CRM calendar event for the assigned owner if the requested time is still free. Declining closes the request. Tell the customer your decision separately. The site sends no automated appointment confirmation.
+
+The builder shows inquiries 50 at a time in **Lead routing** and up to 100 booking requests in **Bookings**, with pending requests first. Full messages stay in the inquiries table. Contacts and deals receive a short reference. Anonymous inquiries can trigger internal team alerts for new contacts and deals. Email and SMS workflows are suppressed during capture, even when the supplied address matches an existing contact with consent. Review the inquiry before advancing the deal.
+
+The public form checks the request origin and a signed form token. Each 15-minute window permits 12 attempts per IP and 120 validated submissions across the site. Public capture stops at 1.2 MB of workspace data to reserve room for staff edits under the 1.5 MB document limit. Monitor workspace usage and back up the data before archiving records.
+
+## Put the website and CRM on separate hosts
+
+Open **Domains**, enter your website domain and confirm the CRM prefix. Choose **Copy setup for my agent** to hand off a plan, or expand the instructions for your hosting platform. These controls prepare configuration. DNS and deployment require access to the host.
+
+The default public address is `/site` on the existing CRM origin. For a dedicated public address, use `https://example.com` for the website and `https://crm.example.com` for sign-in and private CRM pages. Configure both origins in the hosting environment. The dedicated website host serves the public page and form. CRM sessions and administrative endpoints stay on the CRM host.
+
+Replace the example domains below with hostnames you control. Check where each domain currently points before changing DNS. If the apex already serves a website, publishing at `/site` gives you a way to test the new page before moving traffic.
+
+### Cloudflare Workers
+
+Start with a running installation from the [Cloudflare deployment guide](cloudflare.md). In the existing `wrangler.jsonc`, merge the following entries into `vars` and `routes`. Keep the existing Worker name, D1 and R2 bindings, asset directory, secrets and any unrelated configuration.
+
+```json
+{
+  "vars": {
+    "PUBLIC_URL": "https://crm.example.com",
+    "WEBSITE_ORIGIN": "https://example.com"
+  },
+  "routes": [
+    { "pattern": "crm.example.com", "custom_domain": true },
+    { "pattern": "example.com", "custom_domain": true }
+  ]
+}
+```
+
+For separate hostnames, change `assets.run_worker_first` to `true` so the Worker can restrict the public hostname before serving CRM assets. This increases [requests routed through the Worker](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/). For a single host, keep the repository defaults with `/site` and `/site/*` included. Apply D1 migrations before deploying the updated Worker. Custom Domains require a Cloudflare zone you control and manage DNS records and HTTPS certificates for the Worker. Check existing records for conflicts before attaching the domains. [Cloudflare Workers Custom Domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)
+
+### VM or Docker Compose
+
+Follow the [VM deployment guide](vm.md) or the [existing VM guide](existing-vm.md). Point DNS records for both hostnames at the existing reverse proxy. Add or update the two non-secret variables alongside the existing server configuration.
+
+```dotenv
+PUBLIC_URL=https://crm.example.com
+WEBSITE_ORIGIN=https://example.com
+```
+
+Configure TLS for both names and preserve the incoming host in upstream requests. For example, Caddy can serve both names through the same application port.
+
+```caddyfile
+crm.example.com, example.com {
+  reverse_proxy 127.0.0.1:8787 {
+    header_up X-Real-IP {remote_host}
+  }
+}
+```
+
+For a direct Caddy proxy on the same machine, set `WEBSITE_PROXY_ADDRESS=127.0.0.1` to use the overwritten header for visitor rate limits. For Docker use the actual direct proxy peer address seen by the container. Only enable this setting if that peer always overwrites X-Real-IP and visitors cannot reach the app port directly. Otherwise the form uses the socket address and visitors behind one proxy share its allowance.
+
+Restart or rebuild the existing service using its release procedure. SQLite migrations apply at startup. Keep port 8787 private. If you are moving the CRM to a new subdomain, update provider callbacks or webhooks that still use its previous origin before switching traffic.
+
+## Verify the published site
+
+- Sign in at the CRM subdomain and publish from **Website builder**. In a separate guest browser session, open the public address and send a test inquiry.
+- Check the contact and configured pipeline stage. With booking requests enabled, request an appointment, confirm it in **Bookings**, and check the assigned calendar.
+- Run `node scripts/verify-domains.mjs https://crm.example.com https://example.com` with your actual addresses. This checks that the public host serves the site and returns HTTP 404 for the CRM's actual JavaScript asset, index, workspace and MCP paths. It uses no credentials. If a script is accessible on the website host, check `assets.run_worker_first` and routing before directing traffic there.

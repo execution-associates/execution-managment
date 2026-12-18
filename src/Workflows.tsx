@@ -1,55 +1,47 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import {
   Ban,
   Clock3,
+  Copy,
   FlaskConical,
+  GitBranch,
   Mail,
   MessageSquare,
   Pencil,
   Plus,
   RefreshCw,
+  Sparkles,
   Trash2,
   Workflow,
 } from 'lucide-react'
-import { newId, type Contact, type PageProps, type Rule } from './model'
+import { newId, type ChatWorkflowProvider, type ContactChannel, type PageProps, type Rule } from './model'
 import type { Status } from './providers'
 import { api, Field, FormActions, Modal, PageHeader, Toggle } from './ui'
-import { channelProviders, normalizeRecipient, previewAutomation, templateFields } from './workflow-template'
+import {
+  channelProviders,
+  isChatWorkflowProvider,
+  normalizeRecipient,
+  previewAutomation,
+  validateWorkflowDraft,
+  workflowBodyLimits,
+  workflowTemplateFields,
+  workflowTriggers,
+} from './workflow-template'
+import WorkflowDesigner from './WorkflowDesigner'
+import {
+  chatStarterMessages,
+  duplicateFlow,
+  exampleContact,
+  flowRuleIds,
+  flowsFromRules,
+  newFlow,
+  providerLabels,
+  starterMessages,
+  type Flow,
+} from './workflow-designer'
 import './workflows.css'
 
-const triggers: Record<Rule['trigger'], string> = {
-  'deal.stage_changed': 'Deal changes stage',
-  'contact.created': 'Contact is created',
-  'payment.received': 'Payment is received',
-  'project.created': 'Project is created',
-}
-
-const providerLabels: Record<Rule['provider'], string> = {
-  cloudflare: 'Cloudflare Email',
-  gmail: 'Gmail',
-  resend: 'Resend',
-  twilio: 'Twilio',
-  textlink: 'TextLink',
-}
-
-const starterMessages: Record<Rule['trigger'], { subject: string; body: string }> = {
-  'deal.stage_changed': {
-    subject: 'Update on {{deal.title}}',
-    body: 'Hi {{contact.firstName}}, we’ve moved {{deal.title}} to {{deal.stage}}. We’ll be in touch with next steps.',
-  },
-  'contact.created': {
-    subject: 'Thanks for connecting',
-    body: 'Hi {{contact.firstName}}, thanks for connecting. We look forward to working with you.',
-  },
-  'payment.received': {
-    subject: 'Payment received for {{deal.title}}',
-    body: 'Hi {{contact.firstName}}, we received your payment of ${{payment.amount}} for {{deal.title}}. Thank you!',
-  },
-  'project.created': {
-    subject: 'Your project is ready',
-    body: 'Hi {{contact.firstName}}, we’ve created {{project.name}} and will be in touch about next steps.',
-  },
-}
+type WorkflowStatus = Status & { workflowChat?: Record<ChatWorkflowProvider, boolean> }
 
 const deliveryLabels = {
   queued: 'Queued',
@@ -77,22 +69,17 @@ interface Delivery {
 type Preview = ReturnType<typeof previewAutomation>
 
 const demoOptOutKey = 'execution-workflow-opt-outs'
-const exampleContact: Contact = {
-  id: 'example',
-  name: 'Taylor Morgan',
-  company: 'Northline Studio',
-  email: 'taylor@example.com',
-  phone: '+14155550135',
-  smsConsent: true,
-  emailConsent: true,
-  notes: '',
-}
 const dateLabel = new Intl.DateTimeFormat(undefined, {
   month: 'short',
   day: 'numeric',
   hour: 'numeric',
   minute: '2-digit',
 })
+const usd = new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD' })
+
+function configuredProvider(status: WorkflowStatus, provider: Rule['provider']) {
+  return isChatWorkflowProvider(provider) ? status.workflowChat?.[provider] : status.configured[provider]
+}
 
 function blankRule(): Rule {
   return {
@@ -118,8 +105,18 @@ function demoOptOuts(): string[] {
   }
 }
 
-function RuleEditor({ existing, props, close }: { existing?: Rule; props: PageProps; close: () => void }) {
-  const { data, save, demo } = props
+function RuleEditor({
+  existing,
+  props,
+  status,
+  close,
+}: {
+  existing?: Rule
+  props: PageProps
+  status?: WorkflowStatus
+  close: () => void
+}) {
+  const { data, save, demo, me } = props
   const [rule, setRule] = useState(() => existing ?? blankRule())
   const [contactId, setContactId] = useState(data.contacts[0]?.id ?? '')
   const [dealId, setDealId] = useState('')
@@ -130,13 +127,11 @@ function RuleEditor({ existing, props, close }: { existing?: Rule; props: PagePr
   const [previewOpen, setPreviewOpen] = useState(false)
   const [pending, setPending] = useState<'preview' | 'save'>()
   const [error, setError] = useState('')
-  const deals = data.deals.filter((deal) => deal.contactId === contactId)
+  const chat = rule.channel === 'chat'
+  const deals = chat ? data.deals : data.deals.filter((deal) => deal.contactId === contactId)
   const stageFilter = rule.trigger !== 'contact.created'
-  const fields = Object.entries(templateFields).filter(([key]) => {
-    if (key.startsWith('project.')) return rule.trigger === 'project.created'
-    if (key.startsWith('payment.')) return rule.trigger === 'payment.received'
-    return rule.trigger !== 'contact.created' || !key.startsWith('deal.')
-  })
+  const fields = workflowTemplateFields(rule.channel, rule.trigger)
+  const chatConfigured = isChatWorkflowProvider(rule.provider) && status?.workflowChat?.[rule.provider]
 
   function change(patch: Partial<Rule>) {
     setRule((previous) => ({ ...previous, ...patch }))
@@ -148,17 +143,18 @@ function RuleEditor({ existing, props, close }: { existing?: Rule; props: PagePr
     setPending('preview')
     try {
       const contact = data.contacts.find(({ id }) => id === contactId) ?? exampleContact
-      const deal = deals.find(({ id }) => id === dealId) ?? deals[0]
+      const deal = stageFilter ? (deals.find(({ id }) => id === dealId) ?? deals[0]) : undefined
       const paymentAmount = amount === '' ? undefined : Number(amount)
       const values = {
         stageName: data.stages.find(({ id }) => id === (rule.stageId || deal?.stageId))?.name,
-        projectName: project || undefined,
+        projectId: chat ? project || 'project-example' : undefined,
+        projectName: !chat ? project || undefined : undefined,
         amount: Number.isFinite(paymentAmount) ? paymentAmount : undefined,
       }
-      if (demo || !contactId) {
+      if (demo || (!chat && !contactId)) {
         const result = previewAutomation(rule, contact, deal, values)
         const optedOut =
-          result.recipient && demo && demoOptOuts().includes(`${rule.channel}:${result.recipient}`)
+          !chat && result.recipient && demo && demoOptOuts().includes(`${rule.channel}:${result.recipient}`)
         setPreview(
           optedOut
             ? { ...result, eligible: false, reason: 'This recipient has opted out of this channel.' }
@@ -169,8 +165,9 @@ function RuleEditor({ existing, props, close }: { existing?: Rule; props: PagePr
       setPreview(
         await api<Preview>('automation/preview', {
           rule,
-          contactId,
+          contactId: chat ? undefined : contactId,
           dealId: deal?.id,
+          projectId: values.projectId,
           projectName: values.projectName,
           amount: values.amount,
         }),
@@ -184,9 +181,14 @@ function RuleEditor({ existing, props, close }: { existing?: Rule; props: PagePr
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    const next = { ...rule, name: rule.name.trim(), subject: rule.subject.trim(), body: rule.body.trim() }
+    const problem = validateWorkflowDraft(next)
+    if (problem) {
+      setError(problem)
+      return
+    }
     setPending('save')
     setError('')
-    const next = { ...rule, name: rule.name.trim(), subject: rule.subject.trim(), body: rule.body.trim() }
     try {
       const rules = existing
         ? data.rules.map((item) => (item.id === next.id ? next : item))
@@ -214,9 +216,15 @@ function RuleEditor({ existing, props, close }: { existing?: Rule; props: PagePr
           <Field label="Trigger">
             <select
               value={rule.trigger}
-              onChange={(event) => change({ trigger: event.target.value as Rule['trigger'], stageId: '' })}
+              onChange={(event) =>
+                change({
+                  trigger: event.target.value as Rule['trigger'],
+                  stageId: '',
+                  minimumAmount: undefined,
+                })
+              }
             >
-              {Object.entries(triggers).map(([value, label]) => (
+              {Object.entries(workflowTriggers).map(([value, label]) => (
                 <option key={value} value={value}>
                   {label}
                 </option>
@@ -250,6 +258,7 @@ function RuleEditor({ existing, props, close }: { existing?: Rule; props: PagePr
             >
               <option value="email">Email</option>
               <option value="sms">SMS</option>
+              {me.role === 'admin' && <option value="chat">Team chat</option>}
             </select>
           </Field>
           <Field label="Provider">
@@ -264,7 +273,12 @@ function RuleEditor({ existing, props, close }: { existing?: Rule; props: PagePr
               ))}
             </select>
           </Field>
-          <Field wide label="Delay in minutes">
+          {chat && !demo && status && !chatConfigured && (
+            <p className="label-hint span-2">
+              Set up the {providerLabels[rule.provider]} webhook on the server to deliver this workflow.
+            </p>
+          )}
+          <Field label="Delay in minutes" wide={!stageFilter}>
             <input
               type="number"
               min={0}
@@ -275,26 +289,54 @@ function RuleEditor({ existing, props, close }: { existing?: Rule; props: PagePr
               onChange={(event) => change({ delayMinutes: Number(event.target.value) })}
             />
           </Field>
+          {stageFilter && (
+            <Field
+              label={
+                rule.trigger === 'payment.received' ? 'Minimum payment (USD)' : 'Minimum deal value (USD)'
+              }
+            >
+              <input
+                type="number"
+                min={0}
+                step="0.01"
+                placeholder="Any amount"
+                value={rule.minimumAmount ?? ''}
+                onChange={(event) =>
+                  change({
+                    minimumAmount: event.target.value === '' ? undefined : event.target.valueAsNumber,
+                  })
+                }
+              />
+            </Field>
+          )}
           <div className="wf-editor-tools span-2">
-            <button type="button" className="btn small" onClick={() => change(starterMessages[rule.trigger])}>
+            <button
+              type="button"
+              className="btn small"
+              onClick={() =>
+                change(chat ? { body: chatStarterMessages[rule.trigger] } : starterMessages[rule.trigger])
+              }
+            >
               Use starter message
             </button>
-            <select
-              key={rule.trigger + field}
-              aria-label={`Insert field in ${field}`}
-              defaultValue=""
-              onChange={(event) => {
-                if (event.target.value) change({ [field]: rule[field] + `{{${event.target.value}}}` })
-                event.target.value = ''
-              }}
-            >
-              <option value="">Insert field in {field}</option>
-              {fields.map(([key, label]) => (
-                <option key={key} value={key}>
-                  {label}
-                </option>
-              ))}
-            </select>
+            {fields.length > 0 && (
+              <select
+                key={rule.channel + rule.trigger + field}
+                aria-label={`Insert field in ${field}`}
+                defaultValue=""
+                onChange={(event) => {
+                  if (event.target.value) change({ [field]: rule[field] + `{{${event.target.value}}}` })
+                  event.target.value = ''
+                }}
+              >
+                <option value="">Insert field in {field}</option>
+                {fields.map(([key, label]) => (
+                  <option key={key} value={key}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
           {rule.channel === 'email' && (
             <Field wide label="Subject">
@@ -311,7 +353,7 @@ function RuleEditor({ existing, props, close }: { existing?: Rule; props: PagePr
             <textarea
               rows={5}
               required
-              maxLength={rule.channel === 'sms' ? 1600 : 10_000}
+              maxLength={workflowBodyLimits[rule.channel]}
               value={rule.body}
               onFocus={() => setField('body')}
               onChange={(event) => change({ body: event.target.value })}
@@ -336,24 +378,26 @@ function RuleEditor({ existing, props, close }: { existing?: Rule; props: PagePr
         {previewOpen && (
           <section className="wf-preview" aria-label="Message preview">
             <div className="form-grid">
-              <Field label="Preview contact">
-                <select
-                  value={contactId}
-                  onChange={(event) => {
-                    setContactId(event.target.value)
-                    setDealId('')
-                    setPreview(undefined)
-                  }}
-                >
-                  <option value="">Example contact</option>
-                  {data.contacts.map((contact) => (
-                    <option key={contact.id} value={contact.id}>
-                      {contact.name}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              {!!deals.length && rule.trigger !== 'contact.created' && (
+              {!chat && (
+                <Field label="Preview contact">
+                  <select
+                    value={contactId}
+                    onChange={(event) => {
+                      setContactId(event.target.value)
+                      setDealId('')
+                      setPreview(undefined)
+                    }}
+                  >
+                    <option value="">Example contact</option>
+                    {data.contacts.map((contact) => (
+                      <option key={contact.id} value={contact.id}>
+                        {contact.name}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              )}
+              {!!deals.length && stageFilter && (
                 <Field label="Preview deal">
                   <select
                     value={dealId || deals[0].id}
@@ -371,9 +415,10 @@ function RuleEditor({ existing, props, close }: { existing?: Rule; props: PagePr
                 </Field>
               )}
               {rule.trigger === 'project.created' && (
-                <Field label="Example project name">
+                <Field label={chat ? 'Example project ID' : 'Example project name'}>
                   <input
                     value={project}
+                    placeholder={chat ? 'project-example' : undefined}
                     onChange={(event) => {
                       setProject(event.target.value)
                       setPreview(undefined)
@@ -421,7 +466,11 @@ function RuleEditor({ existing, props, close }: { existing?: Rule; props: PagePr
                 )}
                 <div className="wf-preview-body">{preview.body || 'Message content will appear here.'}</div>
                 <small className={preview.eligible ? 'muted' : 'wf-error'}>
-                  {preview.eligible ? 'The recipient and message pass the preview checks.' : preview.reason}
+                  {preview.eligible
+                    ? chat
+                      ? 'The message passes the preview checks.'
+                      : 'The recipient and message pass the preview checks.'
+                    : preview.reason}
                 </small>
               </div>
             )}
@@ -448,7 +497,7 @@ function RuleEditor({ existing, props, close }: { existing?: Rule; props: PagePr
 }
 
 function OptOutEditor({ demo, close, notify }: Pick<PageProps, 'demo' | 'notify'> & { close: () => void }) {
-  const [channel, setChannel] = useState<Rule['channel']>('email')
+  const [channel, setChannel] = useState<ContactChannel>('email')
   const [recipient, setRecipient] = useState('')
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
@@ -489,7 +538,7 @@ function OptOutEditor({ demo, close, notify }: Pick<PageProps, 'demo' | 'notify'
             <select
               value={channel}
               onChange={(event) => {
-                setChannel(event.target.value as Rule['channel'])
+                setChannel(event.target.value as ContactChannel)
                 setRecipient('')
               }}
             >
@@ -518,14 +567,23 @@ function OptOutEditor({ demo, close, notify }: Pick<PageProps, 'demo' | 'notify'
   )
 }
 
-export default function Workflows(props: PageProps) {
-  const { data, me, save, demo, go, notify } = props
+export default function Workflows(
+  props: PageProps & {
+    describe: () => void
+    /** Opens the visual builder on a new flow, for deep links from other pages. */
+    designerRequested?: boolean
+    onDesignerOpened?: () => void
+  },
+) {
+  const { data, me, save, demo, go, notify, designerRequested, onDesignerOpened } = props
+  const [designer, setDesigner] = useState<{ flow: Flow; loadedIds: string[] }>()
+  const [deletingFlow, setDeletingFlow] = useState<Flow>()
   const [tab, setTab] = useState<'rules' | 'outbox'>('rules')
   const [editor, setEditor] = useState<Rule | 'new'>()
   const [deleting, setDeleting] = useState<Rule>()
   const [optOut, setOptOut] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [status, setStatus] = useState<Status>()
+  const [status, setStatus] = useState<WorkflowStatus>()
   const [items, setItems] = useState<Delivery[]>([])
   const [loading, setLoading] = useState(false)
   const [readError, setReadError] = useState('')
@@ -535,6 +593,13 @@ export default function Workflows(props: PageProps) {
   const canOptOut = me.role === 'admin' || me.access.includes('Contacts')
   const canSettings = me.role === 'admin'
   const enabled = data.rules.filter((rule) => rule.enabled).length
+  const flows = useMemo(() => flowsFromRules(data.rules), [data.rules])
+
+  useEffect(() => {
+    if (!designerRequested) return
+    if (canManage) setDesigner((current) => current ?? { flow: newFlow(), loadedIds: [] })
+    onDesignerOpened?.()
+  }, [designerRequested, canManage, onDesignerOpened])
 
   useEffect(() => {
     if (demo) return
@@ -543,7 +608,7 @@ export default function Workflows(props: PageProps) {
     setReadError('')
     const result =
       tab === 'rules'
-        ? api<Status>('integrations').then((value) => {
+        ? api<WorkflowStatus>('integrations').then((value) => {
             if (current) setStatus(value)
           })
         : api<{ items: Delivery[] }>('outbox').then((value) => {
@@ -587,16 +652,65 @@ export default function Workflows(props: PageProps) {
     }
   }
 
+  async function toggleFlow(flow: Flow, on: boolean) {
+    const ids = new Set(flowRuleIds(flow))
+    setSaving(true)
+    try {
+      await save(
+        { rules: data.rules.map((item) => (ids.has(item.id) ? { ...item, enabled: on } : item)) },
+        on ? 'Flow enabled' : 'Flow paused',
+      )
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  if (designer) {
+    const hasChat = designer.flow.branches.some(({ steps }) =>
+      steps.some(({ channel }) => channel === 'chat'),
+    )
+    const readOnlyReason = !canManage
+      ? 'You can view this flow and test it. Managers and administrators can change it.'
+      : hasChat && !canSettings
+        ? 'This flow has team chat steps, which only administrators can change. You can view and test it.'
+        : undefined
+    return (
+      <div className="workflows-page">
+        <WorkflowDesigner
+          key={designer.flow.groupId}
+          initial={designer.flow}
+          loadedIds={designer.loadedIds}
+          page={props}
+          readOnly={Boolean(readOnlyReason)}
+          readOnlyReason={readOnlyReason}
+          providerReady={(provider) => (status ? Boolean(configuredProvider(status, provider)) : undefined)}
+          optedOut={(key) => demoOptOuts().includes(key)}
+          close={() => setDesigner(undefined)}
+        />
+      </div>
+    )
+  }
+
   return (
     <div className="workflows-page">
       <PageHeader
         title="Workflows"
-        description="Send email or SMS when a CRM event occurs."
+        description="Send email, SMS, or team chat notifications when a CRM event occurs."
         actions={
           <>
+            {canSettings && (
+              <button className="btn" onClick={props.describe}>
+                <Sparkles size={16} /> Describe a workflow
+              </button>
+            )}
             {canOptOut && (
               <button className="btn" onClick={() => setOptOut(true)}>
                 <Ban size={16} /> Record opt-out
+              </button>
+            )}
+            {canManage && (
+              <button className="btn" onClick={() => setDesigner({ flow: newFlow(), loadedIds: [] })}>
+                <GitBranch size={16} /> Visual builder
               </button>
             )}
             {canManage && (
@@ -645,6 +759,75 @@ export default function Workflows(props: PageProps) {
           </button>
         </div>
       )}
+      {tab === 'rules' && flows.length > 0 && (
+        <section className="card wf-list wf-flows" aria-label="Visual flows">
+          <div className="wf-list-header">
+            <h2>Flows</h2>
+            <span className="muted">Each step is also a rule below</span>
+          </div>
+          {flows.map((flow) => {
+            const steps = flow.branches.flatMap((branch) => branch.steps)
+            const live = steps.filter((step) => step.enabled).length
+            const name = flow.name || 'Untitled flow'
+            return (
+              <div className="wf-flow-row" key={flow.groupId}>
+                <div className="wf-rule-name">
+                  <span className="wf-channel-icon">
+                    <GitBranch size={17} />
+                  </span>
+                  <div>
+                    <strong>{name}</strong>
+                    <span>
+                      {workflowTriggers[flow.trigger]} · {flow.branches.length}{' '}
+                      {flow.branches.length === 1 ? 'branch' : 'branches'} · {steps.length}{' '}
+                      {steps.length === 1 ? 'step' : 'steps'} · {live} enabled
+                    </span>
+                  </div>
+                </div>
+                <div className="wf-rule-actions">
+                  {canManage && (
+                    <button
+                      type="button"
+                      className={`btn small wf-state${live === steps.length ? ' wf-state-green' : ''}`}
+                      disabled={saving}
+                      aria-label={live ? `Pause every step of ${name}` : `Enable every step of ${name}`}
+                      onClick={() => void toggleFlow(flow, !live)}
+                    >
+                      {live ? 'Pause all' : 'Enable all'}
+                    </button>
+                  )}
+                  <button
+                    className="btn small"
+                    onClick={() => setDesigner({ flow, loadedIds: flowRuleIds(flow) })}
+                  >
+                    {canManage ? 'Open builder' : 'View flow'}
+                  </button>
+                  {canManage && (
+                    <>
+                      <button
+                        className="icon-btn"
+                        aria-label={`Duplicate ${name}`}
+                        title="Duplicate as a new paused flow"
+                        onClick={() => setDesigner({ flow: duplicateFlow(flow), loadedIds: [] })}
+                      >
+                        <Copy size={16} />
+                      </button>
+                      <button
+                        className="icon-btn"
+                        aria-label={`Delete ${name}`}
+                        title="Delete flow"
+                        onClick={() => setDeletingFlow(flow)}
+                      >
+                        <Trash2 size={16} />
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            )
+          })}
+        </section>
+      )}
       {tab === 'rules' ? (
         <section className="card wf-list" aria-label="Workflow rules">
           <div className="wf-list-header">
@@ -670,14 +853,15 @@ export default function Workflows(props: PageProps) {
                       <strong>{rule.name}</strong>
                       <span>
                         {providerLabels[rule.provider]}
-                        {status && !status.configured[rule.provider] ? ' · Setup needed' : ''}
+                        {status && !configuredProvider(status, rule.provider) ? ' · Setup needed' : ''}
                       </span>
                     </div>
                   </div>
                   <div className="wf-rule-trigger">
-                    <strong>{triggers[rule.trigger]}</strong>
+                    <strong>{workflowTriggers[rule.trigger]}</strong>
                     <span>
                       {stage ? stage.name + ' · ' : ''}
+                      {rule.minimumAmount !== undefined ? usd.format(rule.minimumAmount) + '+ · ' : ''}
                       {rule.delayMinutes ? `${rule.delayMinutes} min delay` : 'Immediately'}
                     </span>
                   </div>
@@ -773,7 +957,7 @@ export default function Workflows(props: PageProps) {
                 <thead>
                   <tr>
                     <th>Workflow</th>
-                    <th>Recipient</th>
+                    <th>Destination</th>
                     <th>Status</th>
                     <th>Updated</th>
                   </tr>
@@ -812,10 +996,35 @@ export default function Workflows(props: PageProps) {
         <RuleEditor
           existing={editor === 'new' ? undefined : editor}
           props={props}
+          status={status}
           close={() => setEditor(undefined)}
         />
       )}
       {optOut && <OptOutEditor demo={demo} close={() => setOptOut(false)} notify={notify} />}
+      {deletingFlow && (
+        <Modal title="Delete flow" onClose={() => setDeletingFlow(undefined)}>
+          <form
+            onSubmit={async (event) => {
+              event.preventDefault()
+              const ids = new Set(flowRuleIds(deletingFlow))
+              setSaving(true)
+              try {
+                if (await save({ rules: data.rules.filter(({ id }) => !ids.has(id)) }, 'Flow deleted'))
+                  setDeletingFlow(undefined)
+              } finally {
+                setSaving(false)
+              }
+            }}
+          >
+            <p>
+              Delete <strong>{deletingFlow.name || 'this flow'}</strong> and its{' '}
+              {flowRuleIds(deletingFlow).length} steps? Past deliveries stay in the delivery log. Queued
+              messages for these steps will be skipped.
+            </p>
+            <FormActions close={() => setDeletingFlow(undefined)} submit="Delete flow" disabled={saving} />
+          </form>
+        </Modal>
+      )}
       {deleting && (
         <Modal title="Delete workflow" onClose={() => setDeleting(undefined)}>
           <form

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import {
   Download,
   File,
@@ -9,14 +9,18 @@ import {
   HardDrive,
   LockKeyhole,
   Search,
+  Sheet,
   Trash2,
   Upload,
   Users,
 } from 'lucide-react'
 import { newId, type FileEntry, type PageProps } from '../model'
 import { api, Modal, PageHeader, sessionFetch } from '../ui'
+import type { OfficeData } from './office-format'
 import './work.css'
+import './office.css'
 
+const Office = lazy(() => import('./Office'))
 const maxFileBytes = 20 * 1024 * 1024
 const dateFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
 const demoFiles = new Map<string, File>()
@@ -50,6 +54,7 @@ function bytesLabel(bytes: number) {
 
 function fileKind(file: FileEntry) {
   const extension = file.name.match(/\.([a-z0-9]{1,9})$/i)?.[1]?.toUpperCase()
+  if (extension === 'XLSX') return { label: extension, Icon: Sheet }
   if (file.type.startsWith('image/')) return { label: extension || 'Image', Icon: FileImage }
   if (file.type.startsWith('video/')) return { label: extension || 'Video', Icon: Film }
   if (/zip|compressed|archive/.test(file.type)) return { label: extension || 'Archive', Icon: FileArchive }
@@ -63,7 +68,20 @@ async function requestError(response: Response, fallback: string) {
   return fallback
 }
 
-export default function Files({ data, me, save, refresh, notify, demo }: PageProps) {
+function blankFile(kind: 'docx' | 'xlsx'): { name: string; data: OfficeData; existing: boolean } {
+  return kind === 'docx'
+    ? { name: 'Untitled document', data: { kind, paragraphs: [{ style: 'p', runs: [] }] }, existing: false }
+    : { name: 'Untitled spreadsheet', data: { kind, cells: {} }, existing: false }
+}
+export default function Files({
+  data,
+  me,
+  save,
+  refresh,
+  notify,
+  demo,
+  openId,
+}: PageProps & { openId?: string }) {
   const picker = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useState('')
   const [scope, setScope] = useState('all')
@@ -73,6 +91,9 @@ export default function Files({ data, me, save, refresh, notify, demo }: PagePro
   const [error, setError] = useState('')
   const [removing, setRemoving] = useState<FileEntry | null>(null)
   const [storedUsage, setStoredUsage] = useState<number>()
+  const [editor, setEditor] = useState<ReturnType<typeof blankFile> | undefined>(() =>
+    openId === 'docx' || openId === 'xlsx' ? blankFile(openId) : undefined,
+  )
 
   useEffect(() => {
     if (demo) return
@@ -101,8 +122,31 @@ export default function Files({ data, me, save, refresh, notify, demo }: PagePro
   const used = demo ? demoUsage : storedUsage
   const quota = me.quotaGB.toLocaleString() + ' GiB'
 
-  async function upload(selection: File[]) {
-    if (!selection.length || working) return
+  async function openOffice(entry: FileEntry) {
+    if (working) return
+    setWorking(true)
+    setError('')
+    try {
+      const { officeLimit, reopenOffice } = await import('./office-format')
+      if (entry.size > officeLimit)
+        throw Error('This editor supports files up to 2 MB. Download to open in another application.')
+      const source = demo
+        ? demoFile(entry.id)
+        : await sessionFetch('/api/files/' + encodeURIComponent(entry.id), {})
+      if (!source) throw Error('Demo files are available only until reload.')
+      if (source instanceof Response && !source.ok)
+        throw Error(await requestError(source, 'Could not open this file.'))
+      const kind = entry.name.toLowerCase().endsWith('.xlsx') ? 'xlsx' : 'docx'
+      const data = reopenOffice(await source.arrayBuffer(), kind)
+      setEditor({ name: entry.name.slice(0, -5).slice(0, 150), data, existing: true })
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not open this file.')
+    } finally {
+      setWorking(false)
+    }
+  }
+  async function upload(selection: File[], visibility = shared) {
+    if (!selection.length || working) return 'Wait until the current upload finishes.'
     setWorking(true)
     setError('')
     const failures: string[] = []
@@ -129,7 +173,7 @@ export default function Files({ data, me, save, refresh, notify, demo }: PagePro
               size: file.size,
               type: file.type || 'application/octet-stream',
               ownerId: me.id,
-              shared,
+              shared: visibility,
               createdAt: new Date().toISOString(),
             },
           })
@@ -138,7 +182,7 @@ export default function Files({ data, me, save, refresh, notify, demo }: PagePro
         try {
           const form = new FormData()
           form.append('file', file)
-          form.append('shared', String(shared))
+          form.append('shared', String(visibility))
           const response = await sessionFetch('/api/files', { method: 'POST', body: form })
           if (!response.ok) throw new Error(await requestError(response, 'Upload failed.'))
           uploaded++
@@ -160,6 +204,7 @@ export default function Files({ data, me, save, refresh, notify, demo }: PagePro
         setQuery('')
         notify(uploaded === 1 ? 'File uploaded' : uploaded + ' files uploaded')
       }
+      return uploaded ? '' : failures[0] || 'Could not save the file.'
     } finally {
       setError(
         failures.slice(0, 2).join(' ') +
@@ -197,11 +242,19 @@ export default function Files({ data, me, save, refresh, notify, demo }: PagePro
     <div className="work-page">
       <PageHeader
         title="Files"
-        description="Store private documents and share files with your team."
+        description="Create documents and spreadsheets, share files and export to Word (.docx) or Excel (.xlsx)."
         actions={
-          <button className="btn primary" disabled={working} onClick={() => picker.current?.click()}>
-            <Upload size={16} /> {working && !removing ? 'Uploading…' : 'Upload files'}
-          </button>
+          <>
+            <button className="btn" disabled={working} onClick={() => setEditor(blankFile('docx'))}>
+              <FileText size={16} /> New document
+            </button>
+            <button className="btn" disabled={working} onClick={() => setEditor(blankFile('xlsx'))}>
+              <Sheet size={16} /> New spreadsheet
+            </button>
+            <button className="btn primary" disabled={working} onClick={() => picker.current?.click()}>
+              <Upload size={16} /> {working && !removing ? 'Working…' : 'Upload files'}
+            </button>
+          </>
         }
       />
       <input
@@ -300,7 +353,7 @@ export default function Files({ data, me, save, refresh, notify, demo }: PagePro
             <p>
               {data.files.length
                 ? 'Try a different name or filter.'
-                : 'Upload a file to make it available here.'}
+                : 'Create a document or spreadsheet above, or upload an existing file.'}
             </p>
           </div>
         ) : (
@@ -332,7 +385,18 @@ export default function Files({ data, me, save, refresh, notify, demo }: PagePro
                         </span>
                         <div>
                           <div className="work-truncate" title={file.name}>
-                            <strong>{file.name}</strong>
+                            {/\.(docx|xlsx)$/i.test(file.name) ? (
+                              <button
+                                className="office-open"
+                                aria-label={'Open ' + file.name}
+                                disabled={working}
+                                onClick={() => void openOffice(file)}
+                              >
+                                <strong>{file.name}</strong>
+                              </button>
+                            ) : (
+                              <strong>{file.name}</strong>
+                            )}
                           </div>
                           <div className="work-muted work-micro work-truncate">
                             {bytesLabel(file.size)}
@@ -400,6 +464,18 @@ export default function Files({ data, me, save, refresh, notify, demo }: PagePro
           </table>
         )}
       </section>
+      {editor && (
+        <Suspense fallback={<p role="status">Opening editor…</p>}>
+          <Office
+            session={editor}
+            onClose={() => setEditor(undefined)}
+            onSave={async (file, visibility) => {
+              const failure = await upload([file], visibility)
+              if (failure) throw Error(failure)
+            }}
+          />
+        </Suspense>
+      )}
 
       {removing && (
         <Modal

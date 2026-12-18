@@ -1,0 +1,136 @@
+import { aiFields, seal } from './credentials'
+import { parseSuggestion, systemPrompt, type Gateway, type ChatTurn } from '../src/assistant'
+import type { AuthContext, Env } from './platform'
+import { HttpError, isObject, json, readBoundedStream, readJsonObject, requiredText } from './http'
+import { sections } from './access'
+import { clientAdmin, connectedClient } from './studio-client'
+import { canPair, pairedChat } from './paired'
+
+export const endpoints = {
+  openrouter: 'https://openrouter.ai/api/v1/chat/completions',
+  cheaperinference: 'https://api.cheaperinference.com/v1/chat/completions',
+}
+const validModel = /^[\w.:/-]{1,160}$/
+export async function assistantRoute(
+  request: Request,
+  env: Env & { CREDENTIALS_KEY?: string },
+  auth: AuthContext,
+) {
+  if (auth.member.role !== 'admin') throw new HttpError(403, 'Administrator access required.')
+  const path = new URL(request.url).pathname
+  if (path === '/api/assistant/client') return clientAdmin(request, env, auth)
+  if (path === '/api/assistant/live' && request.method === 'POST') {
+    const client = await connectedClient(env, auth.sessionHash)
+    if (!client) throw new HttpError(409, 'Pair your CLI again.')
+    return pairedChat(request, env, auth, client)
+  }
+  if (path === '/api/assistant/pair' && request.method === 'POST') return pairedChat(request, env, auth)
+  if (request.method === 'GET' && path === '/api/assistant') {
+    const stored = await env.DB.prepare('SELECT name FROM provider_credentials WHERE name IN (?,?,?,?)')
+      .bind(...Object.values(aiFields).flat())
+      .all<{ name: string }>()
+    return json({
+      pair: canPair(env),
+      editable: (env.CREDENTIALS_KEY?.length ?? 0) >= 32,
+      connections: Object.fromEntries(
+        Object.entries(aiFields).map(([provider, [key, model]]) => [
+          provider,
+          {
+            configured: Boolean(env[key] && env[model]),
+            model: env[model] || '',
+            saved: stored.results.some((s) => s.name === key),
+          },
+        ]),
+      ),
+    })
+  }
+  if (request.method !== 'POST' || !['/api/assistant', '/api/assistant/connection'].includes(path))
+    throw new HttpError(404, 'Unknown assistant endpoint.')
+  const body = await readJsonObject(request, path.endsWith('connection') ? 8192 : 2_200_000)
+  if (typeof body.provider !== 'string' || !Object.hasOwn(endpoints, body.provider))
+    throw new HttpError(400, 'Select a supported AI provider.')
+  const provider = body.provider as Gateway
+  const [key, model] = aiFields[provider]
+  if (path.endsWith('/connection')) {
+    if (body.remove === true) {
+      await env.DB.prepare('DELETE FROM provider_credentials WHERE name IN (?,?)').bind(key, model).run()
+    } else {
+      const secret = requiredText(body.key, 'API key', 2048)
+      const id = requiredText(body.model, 'model ID', 160)
+      if (!validModel.test(id) || !/^[!-~]+$/.test(secret))
+        throw new HttpError(400, 'Check your API key and model ID.')
+      await env.DB.batch([await seal(env, key, secret), await seal(env, model, id)])
+    }
+    return json({ ok: true })
+  }
+  if (!env[key] || !env[model] || !validModel.test(env[model]))
+    throw new HttpError(400, 'Connect your AI provider and choose a model first.')
+  const message = requiredText(body.message, 'request', 4000)
+  const history = body.history ?? []
+  if (!Array.isArray(history) || history.length > 8) throw new HttpError(400, 'Start a new conversation.')
+  const turns: ChatTurn[] = history.map((item) => {
+    if (!isObject(item) || (item.role !== 'user' && item.role !== 'assistant'))
+      throw new HttpError(400, 'Check the chat history.')
+    return { role: item.role, content: requiredText(item.content, 'chat message', 5000) }
+  })
+  const section = sections.find((s) => s === body.section) ?? 'Overview'
+  const image = body.image
+  if (
+    image !== undefined &&
+    (typeof image !== 'string' ||
+      image.length > 2_100_000 ||
+      !/^data:image\/(?:png;base64,iVBORw0KGgo|jpeg;base64,\/9j\/)[A-Za-z0-9+/]+=*$/.test(image))
+  )
+    throw new HttpError(400, 'Use a JPEG or PNG screenshot up to 1.5 MB.')
+  const payload = {
+    model: env[model],
+    max_tokens: 2600,
+    messages: [
+      { role: 'system', content: systemPrompt(auth.state.workspace, section) },
+      ...turns,
+      {
+        role: 'user',
+        content: image
+          ? [
+              { type: 'text', text: message },
+              { type: 'image_url', image_url: { url: image } },
+            ]
+          : message,
+      },
+    ],
+  }
+  let answer: unknown
+  try {
+    const res = await fetch(endpoints[provider], {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer ' + env[key],
+      },
+      redirect: 'error',
+      signal: AbortSignal.timeout(45000),
+      body: JSON.stringify(payload),
+    })
+    if (!res.ok) {
+      await res.body?.cancel()
+      throw new HttpError(
+        502,
+        'AI provider returned ' + res.status + '. Check model access, image support and credits.',
+      )
+    }
+    const result = JSON.parse(new TextDecoder().decode(await readBoundedStream(res.body, 128_000)))
+    answer = result?.choices?.[0]?.message?.content
+  } catch (e) {
+    if (e instanceof HttpError) throw e
+    throw new HttpError(502, 'Could not reach the AI provider. Check your connection and try again.')
+  }
+  if (typeof answer !== 'string') throw new HttpError(502, 'The model did not return an answer.')
+  try {
+    return json(parseSuggestion(answer, auth.state.workspace))
+  } catch {
+    throw new HttpError(
+      422,
+      'The model returned an unsupported proposal. Try a more specific request or another model.',
+    )
+  }
+}

@@ -238,7 +238,10 @@ export function Setup({
       {mode === 'choose' ? (
         <>
           <h2>Make it yours.</h2>
-          <p>Choose how you’d like to get started.</p>
+          <p>
+            Choose how you’d like to get started. After setup, select <b>Connect AI</b> on Overview to enter
+            an API key or sign in with Codex CLI or Claude Code.
+          </p>
           <div className="stack">
             {options.map((o) => (
               <button

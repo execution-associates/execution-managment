@@ -78,13 +78,29 @@ export interface CalendarEvent {
   shared: boolean
   notes: string
 }
+export interface TikTokSettings {
+  privacyLevel: string
+  allowComment: boolean
+  allowDuet: boolean
+  allowStitch: boolean
+  contentPreviewConfirmed: boolean
+  expressConsentGiven: boolean
+  commercialContentType: 'none' | 'brand_organic' | 'brand_content'
+  videoMadeWithAi: boolean
+}
+
 export interface SocialPost {
   id: string
   text: string
-  platform: 'LinkedIn' | 'Instagram' | 'Facebook' | 'X'
+  platform: 'LinkedIn' | 'Instagram' | 'Facebook' | 'TikTok' | 'X'
   scheduledAt: string
-  status: 'draft' | 'scheduled' | 'published' | 'failed' | 'review'
+  status: 'draft' | 'scheduled' | 'publishing' | 'published' | 'failed' | 'review'
   fileId: string
+  provider?: 'zernio' | 'composio'|'adaptlypost'|'robinreach'
+  accountId?: string
+  mediaUrl?: string
+  mediaApproved?: boolean
+  tiktok?: TikTokSettings
   url?: string
   error?: string
 }
@@ -113,13 +129,16 @@ export interface Message {
   fileIds: string[]
   direction?: 'sent'
 }
+export type ContactChannel = 'email' | 'sms'
+export type ChatWorkflowProvider = 'slack' | 'mattermost'
 export interface Rule {
   id: string
   name: string
-  trigger: 'deal.stage_changed' | 'contact.created' | 'payment.received' | 'project.created'
+  trigger: 'deal.created' | 'deal.stage_changed' | 'contact.created' | 'payment.received' | 'project.created'
   stageId: string
-  channel: 'email' | 'sms'
-  provider: 'cloudflare' | 'resend' | 'gmail' | 'twilio' | 'textlink'
+  minimumAmount?: number
+  channel: ContactChannel | 'chat'
+  provider: 'cloudflare' | 'resend' | 'gmail' | 'twilio' | 'textlink' | ChatWorkflowProvider
   subject: string
   body: string
   delayMinutes: number

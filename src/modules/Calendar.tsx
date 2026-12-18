@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import {
   CalendarDays,
   ChevronLeft,
@@ -12,7 +12,10 @@ import {
 } from 'lucide-react'
 import { newId, type CalendarEvent, type PageProps, type SocialPost } from '../model'
 import { ProviderDialog, useIntegrationStatus } from '../ProviderDialog'
-import { dayKey, Modal, PageHeader } from '../ui'
+import { names, type Provider } from '../providers'
+import { isSocialPlatform, socialPlatforms, socialPostError, type SocialAccount } from '../social'
+import { api, dayKey, Modal, PageHeader } from '../ui'
+import { SocialComposer } from './SocialComposer'
 import './work.css'
 
 const monthLabel = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' })
@@ -28,6 +31,7 @@ const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 const postStatuses: Record<SocialPost['status'], { label: string; tone: string }> = {
   draft: { label: 'Draft', tone: '' },
   scheduled: { label: 'Scheduled', tone: 'blue' },
+  publishing: { label: 'Publishing', tone: 'blue' },
   published: { label: 'Published', tone: 'green' },
   failed: { label: 'Failed', tone: 'red' },
   review: { label: 'Needs review', tone: 'brass' },
@@ -87,7 +91,13 @@ function upsert<T extends { id: string }>(items: T[], value: T): T[] {
     : [...items, value]
 }
 
-function CalendarScreen({ data, me, save, section, demo, openId, notify }: CalendarProps) {
+const demoAccounts = (Object.keys(socialPlatforms) as SocialAccount['platform'][]).map((platform) => ({
+  id: 'sample-' + socialPlatforms[platform],
+  platform,
+  label: 'Sample ' + platform,
+}))
+
+function CalendarScreen({ data, me, save, refresh, section, demo, openId, notify }: CalendarProps) {
   const social = section === 'Social'
   const today = new Date()
   const initialEvent = social ? undefined : data.events.find((event) => event.id === openId)
@@ -97,15 +107,41 @@ function CalendarScreen({ data, me, save, section, demo, openId, notify }: Calen
   const [editor, setEditor] = useState<Entry | null>(() =>
     initialEvent ? { type: 'event', value: initialEvent } : null,
   )
-  const [platform, setPlatform] = useState<SocialPost['platform']>('LinkedIn')
-  const [postStatus, setPostStatus] = useState<'draft' | 'scheduled'>('draft')
-  const [media, setMedia] = useState('')
-  const [connecting, setConnecting] = useState(false)
+  const [post, setPost] = useState<SocialPost | null>(null)
+  const [connecting, setConnecting] = useState<Provider | 'choose' | null>(null)
   const { status, reload } = useIntegrationStatus(social && !demo)
-  const configured = status?.configured.composio
-  const ready = demo || (configured && status?.socialEnabled)
+  const [liveAccounts, setLiveAccounts] = useState<SocialAccount[]>([])
+  const [accountsError, setAccountsError] = useState('')
+  const composio = Boolean(status?.configured.composio)
+  const hasProvider = Boolean(
+    status?.configured.zernio || status?.configured.adaptlypost || status?.configured.robinreach,
+  )
+  const configured = composio || hasProvider
+  const ready = demo || status?.socialEnabled === true
+  const accounts: SocialAccount[] = demo ? demoAccounts : hasProvider ? liveAccounts : []
+  const accountCount = accounts.length + Number(composio)
+  useEffect(() => {
+    if (!social || demo || !hasProvider) return
+    let current = true
+    setAccountsError('')
+    setLiveAccounts([])
+    void api<{ accounts: SocialAccount[]; errors?: string[] }>('integrations/social/accounts')
+      .then((result) => {
+        if (current) {
+          setLiveAccounts(result.accounts)
+          setAccountsError(result.errors?.join(' ') || '')
+        }
+      })
+      .catch((error: Error) => {
+        if (current) setAccountsError(error.message)
+      })
+    return () => {
+      current = false
+    }
+  }, [demo, social, status])
   const [working, setWorking] = useState(false)
   const [confirmRemove, setConfirmRemove] = useState(false)
+  const [verifiedOutcome, verifyOutcome] = useState(false)
   const [error, setError] = useState('')
 
   const entries: Entry[] = social
@@ -136,10 +172,30 @@ function CalendarScreen({ data, me, save, section, demo, openId, notify }: Calen
   const todayKey = dayKey(today)
   const agenda = entriesByDay.get(selectedKey) ?? []
   const newItemLabel = social ? 'New post' : 'New event'
+  const viewedPost =
+    editor?.type === 'post'
+      ? (data.posts.find((item) => item.id === editor.value.id) ?? editor.value)
+      : undefined
   const editable =
     !!editor &&
-    (editor.type === 'event' ? editor.value.memberId === me.id : editor.value.status !== 'published')
-  const scheduleUnavailable = platform !== 'LinkedIn' || !ready || !!media
+    (editor.type === 'event'
+      ? editor.value.memberId === me.id
+      : !['published', 'publishing', 'review'].includes(viewedPost!.status))
+  const connected =
+    post?.provider && post.provider !== 'composio'
+      ? accounts.some(
+          ({ id, platform, provider }) =>
+            id === post.accountId && platform === post.platform && (provider ?? 'zernio') === post.provider,
+        )
+      : Boolean(post?.platform === 'LinkedIn' && composio)
+  const scheduleUnavailable =
+    !post || !isSocialPlatform(post.platform)
+      ? 'Save this post for planning.'
+      : !ready
+        ? 'Scheduled publishing is paused or unavailable.'
+        : !connected
+          ? 'Choose a connected publishing account to schedule.'
+          : ''
   const timeZone = new Intl.DateTimeFormat(undefined, { timeZoneName: 'short' })
     .formatToParts(selected)
     .find((part) => part.type === 'timeZoneName')?.value
@@ -154,19 +210,22 @@ function CalendarScreen({ data, me, save, section, demo, openId, notify }: Calen
   }
 
   function open(entry: Entry) {
+    verifyOutcome(false)
     setError('')
     setConfirmRemove(false)
     setEditor(entry)
     if (entry.type === 'post') {
-      setPlatform(entry.value.platform)
-      setPostStatus(entry.value.status === 'scheduled' ? 'scheduled' : 'draft')
-      setMedia(entry.value.fileId)
+      setPost({
+        ...entry.value,
+        status: entry.value.status === 'scheduled' ? 'scheduled' : 'draft',
+      })
     }
   }
 
   function create() {
     const start = iso(selectedKey + 'T09:00')
     if (social) {
+      const linkedinAccounts = accounts.filter(({ platform }) => platform === 'LinkedIn')
       open({
         type: 'post',
         value: {
@@ -176,6 +235,13 @@ function CalendarScreen({ data, me, save, section, demo, openId, notify }: Calen
           scheduledAt: start,
           status: 'draft',
           fileId: '',
+          provider:
+            linkedinAccounts.length || !composio
+              ? linkedinAccounts.length === 1
+                ? (linkedinAccounts[0].provider ?? 'zernio')
+                : 'zernio'
+              : 'composio',
+          accountId: linkedinAccounts.length === 1 ? linkedinAccounts[0].id : undefined,
         },
       })
       return
@@ -230,36 +296,41 @@ function CalendarScreen({ data, me, save, section, demo, openId, notify }: Calen
           if (scope === 'team' && !next.shared) setScope('personal')
           setEditor(null)
         }
-      } else {
-        const text = field('text')
+      } else if (post) {
         const scheduledAt = iso(field('scheduledAt'))
-        if (!text) {
-          setError('Enter the text for this post.')
-          return
-        }
-        if (postStatus === 'scheduled' && scheduleUnavailable) {
-          setError('Scheduling requires a LinkedIn publishing connection and a text-only post.')
-          return
-        }
-        if (
-          postStatus === 'scheduled' &&
-          (platform !== 'LinkedIn' || !scheduledAt || Date.parse(scheduledAt) <= Date.now())
-        ) {
-          setError('Select a future LinkedIn publishing time.')
-          return
-        }
         const next: SocialPost = {
-          id: editor.value.id,
-          text,
+          id: post.id,
+          text: post.text.trim(),
           scheduledAt,
-          platform,
-          status: postStatus,
-          fileId: media,
+          platform: post.platform,
+          status: post.status,
+          fileId: post.fileId,
+          provider: post.provider,
+          accountId: post.accountId,
+          ...(post.mediaUrl?.trim()
+            ? { mediaUrl: post.mediaUrl.trim(), mediaApproved: !!post.mediaApproved }
+            : {}),
+          ...(post.platform === 'TikTok' && post.tiktok ? { tiktok: post.tiktok } : {}),
+        }
+        if (!next.text && !next.mediaUrl && !next.fileId) {
+          setError('Enter post text or add media.')
+          return
+        }
+        if (post.status === 'scheduled') {
+          const validation = scheduleUnavailable || socialPostError(next, [location.origin])
+          if (validation) {
+            setError(validation)
+            return
+          }
+          if (!scheduledAt || Date.parse(scheduledAt) <= Date.now()) {
+            setError('Select a future publishing time.')
+            return
+          }
         }
         if (
           await save(
             { posts: upsert(data.posts, next) },
-            postStatus === 'scheduled' ? 'LinkedIn post scheduled' : 'Draft saved',
+            post.status === 'scheduled' ? `${post.platform} post scheduled` : 'Draft saved',
           )
         ) {
           if (scheduledAt) selectDay(new Date(scheduledAt))
@@ -281,6 +352,24 @@ function CalendarScreen({ data, me, save, section, demo, openId, notify }: Calen
           ? { posts: data.posts.filter((item) => item.id !== id) }
           : { events: data.events.filter((item) => item.id !== id) }
       if (await save(patch, editor.type === 'post' ? 'Post removed' : 'Event removed')) setEditor(null)
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  async function resolveReview(restore: boolean) {
+    if (!verifiedOutcome || working || viewedPost?.status !== 'review') return
+    setWorking(true)
+    try {
+      const posts = data.posts.filter((p) => p.id !== viewedPost.id)
+      // Preserve the original attempt ID in the delivery log. Reset all
+      // publishing consent, so even a restored draft needs a fresh review.
+      if (restore) {
+        const { url, error, tiktok, mediaApproved, ...original } = viewedPost
+        posts.push({ ...original, id: newId(), status: 'draft', scheduledAt: '' })
+      }
+      if (await save({ posts }, restore ? 'Returned to unscheduled drafts' : 'Review removed'))
+        setEditor(null)
     } finally {
       setWorking(false)
     }
@@ -329,7 +418,7 @@ function CalendarScreen({ data, me, save, section, demo, openId, notify }: Calen
         actions={
           <>
             {social && me.role === 'admin' && (
-              <button className="btn" onClick={() => setConnecting(true)}>
+              <button className="btn" onClick={() => setConnecting('choose')}>
                 <Network />
                 {configured ? 'Manage accounts' : 'Connect accounts'}
               </button>
@@ -359,22 +448,40 @@ function CalendarScreen({ data, me, save, section, demo, openId, notify }: Calen
             {demo ? (
               'Demo scheduling'
             ) : status === undefined ? (
-              'Checking LinkedIn publishing'
+              'Checking publishing connections'
             ) : status === null ? (
               <>
-                Unable to check LinkedIn{' '}
+                Unable to check publishing connections{' '}
                 <button className="link" onClick={reload}>
                   Try again
                 </button>
               </>
-            ) : ready ? (
-              'LinkedIn publishing enabled'
+            ) : accountsError ? (
+              <>
+                {accountsError}{' '}
+                <button className="link" onClick={reload}>
+                  Try again
+                </button>
+              </>
+            ) : configured && ready ? (
+              `${accountCount} publishing account${accountCount === 1 ? '' : 's'} available`
             ) : configured ? (
-              'LinkedIn configured · Publishing paused on server'
+              'Scheduled publishing paused on server'
             ) : (
-              'LinkedIn publishing unavailable'
+              'No publishing connection'
             )}
           </span>
+        )}
+        {social && !demo && (
+          <button
+            className="link"
+            onClick={() => {
+              void refresh()
+              reload()
+            }}
+          >
+            Refresh publishing
+          </button>
         )}
         {timeZone && (
           <span className="work-muted work-small work-inline">
@@ -530,108 +637,66 @@ function CalendarScreen({ data, me, save, section, demo, openId, notify }: Calen
                     </label>
                   </>
                 ) : (
-                  <>
-                    {existing && (
-                      <div className="span-2">
-                        <span className="work-badge" data-tone={postStatuses[editor.value.status].tone}>
-                          {postStatuses[editor.value.status].label}
-                        </span>
-                        {editor.value.error && (
-                          <p className="work-small work-muted work-prewrap">{editor.value.error}</p>
-                        )}
-                      </div>
-                    )}
-                    <label className="field span-2">
-                      Post text
-                      <textarea name="text" defaultValue={editor.value.text} rows={5} required autoFocus />
-                    </label>
-                    <label className="field">
-                      Platform
-                      <select
-                        value={platform}
-                        onChange={(event) => {
-                          const next = event.target.value as SocialPost['platform']
-                          setPlatform(next)
-                          if (next !== 'LinkedIn') setPostStatus('draft')
-                        }}
-                      >
-                        <option>LinkedIn</option>
-                        <option>Instagram</option>
-                        <option>Facebook</option>
-                        <option>X</option>
-                      </select>
-                    </label>
-                    <label className="field">
-                      Status
-                      <select
-                        value={postStatus}
-                        onChange={(event) => setPostStatus(event.target.value as typeof postStatus)}
-                      >
-                        <option value="draft">Draft</option>
-                        {platform === 'LinkedIn' && (
-                          <option value="scheduled" disabled={scheduleUnavailable}>
-                            Scheduled
-                          </option>
-                        )}
-                      </select>
-                    </label>
-                    <label className="field span-2">
-                      {postStatus === 'scheduled' ? 'Publish time' : 'Planned time'}
-                      <input
-                        name="scheduledAt"
-                        type="datetime-local"
-                        defaultValue={localInput(editor.value.scheduledAt)}
-                        required={postStatus === 'scheduled'}
-                      />
-                    </label>
-                    <label className="field span-2">
-                      Media
-                      <select value={media} onChange={(event) => setMedia(event.target.value)}>
-                        <option value="">No media</option>
-                        {data.files
-                          .filter(
-                            (file) =>
-                              file.type.startsWith('image/') ||
-                              file.type.startsWith('video/') ||
-                              file.id === editor.value.fileId,
-                          )
-                          .map((file) => (
-                            <option value={file.id} key={file.id}>
-                              {file.name}
-                            </option>
-                          ))}
-                        {editor.value.fileId &&
-                          !data.files.some((file) => file.id === editor.value.fileId) && (
-                            <option value={editor.value.fileId}>Current attachment</option>
+                  post && (
+                    <>
+                      {existing && (
+                        <div className="span-2">
+                          <span className="work-badge" data-tone={postStatuses[editor.value.status].tone}>
+                            {postStatuses[editor.value.status].label}
+                          </span>
+                          {editor.value.error && (
+                            <p className="work-small work-muted work-prewrap">{editor.value.error}</p>
                           )}
-                      </select>
-                    </label>
-                    {platform !== 'LinkedIn' && (
-                      <p className="span-2 work-small work-muted">
-                        Posts for {platform} are saved for planning.
-                      </p>
-                    )}
-                    {platform === 'LinkedIn' && media && (
-                      <p className="span-2 work-small work-muted">
-                        LinkedIn scheduling supports text-only posts. Save this post as a draft to keep its
-                        media.
-                      </p>
-                    )}
-                    {platform === 'LinkedIn' && ready === false && !media && (
-                      <p className="span-2 work-small work-muted">
-                        {configured
-                          ? 'Ask your host to enable scheduled publishing on the server.'
-                          : me.role === 'admin'
-                            ? 'Connect LinkedIn to schedule text posts.'
-                            : 'Ask a workspace administrator to connect LinkedIn.'}
-                        {!configured && me.role === 'admin' && (
-                          <button type="button" className="link" onClick={() => setConnecting(true)}>
+                        </div>
+                      )}
+                      <SocialComposer
+                        key={post.id}
+                        post={post}
+                        change={setPost}
+                        accounts={accounts}
+                        composio={composio}
+                        demo={demo}
+                        unavailable={scheduleUnavailable}
+                        files={data.files.filter(
+                          (file) =>
+                            file.type.startsWith('image/') ||
+                            file.type.startsWith('video/') ||
+                            file.id === post.fileId,
+                        )}
+                      />
+                      {me.role === 'admin' && !demo && (
+                        <div className="span-2">
+                          <button className="btn" type="button" onClick={() => setConnecting('choose')}>
                             Connect accounts
                           </button>
-                        )}
-                      </p>
-                    )}
-                  </>
+                        </div>
+                      )}
+                      <label className="field">
+                        Status
+                        <select
+                          aria-label="Status"
+                          value={post.status}
+                          onChange={(event) =>
+                            setPost({ ...post, status: event.target.value as 'draft' | 'scheduled' })
+                          }
+                        >
+                          <option value="draft">Draft</option>
+                          <option value="scheduled" disabled={!!scheduleUnavailable}>
+                            Scheduled
+                          </option>
+                        </select>
+                      </label>
+                      <label className="field">
+                        {post.status === 'scheduled' ? 'Publish time' : 'Planned time'}
+                        <input
+                          name="scheduledAt"
+                          type="datetime-local"
+                          defaultValue={localInput(editor.value.scheduledAt)}
+                          required={post.status === 'scheduled'}
+                        />
+                      </label>
+                    </>
+                  )
                 )}
                 {error && (
                   <p className="work-error span-2" role="alert">
@@ -667,7 +732,7 @@ function CalendarScreen({ data, me, save, section, demo, openId, notify }: Calen
                       ? 'Saving…'
                       : editor.type === 'event'
                         ? 'Save event'
-                        : postStatus === 'scheduled'
+                        : post?.status === 'scheduled'
                           ? 'Schedule post'
                           : 'Save draft'}
                   </button>
@@ -681,15 +746,15 @@ function CalendarScreen({ data, me, save, section, demo, openId, notify }: Calen
                   <span className="work-badge">
                     {editor.type === 'post' ? editor.value.platform : 'Team event'}
                   </span>
-                  {editor.type === 'post' && (
-                    <span className="work-badge" data-tone={postStatuses[editor.value.status].tone}>
-                      {postStatuses[editor.value.status].label}
+                  {viewedPost && (
+                    <span className="work-badge" data-tone={postStatuses[viewedPost.status].tone}>
+                      {postStatuses[viewedPost.status].label}
                     </span>
                   )}
                   <span className="work-small work-muted">{entryTime(editor)}</span>
                 </div>
                 <p className="work-prewrap">
-                  {editor.type === 'post' ? editor.value.text : editor.value.title}
+                  {editor.type === 'post' ? viewedPost?.text : editor.value.title}
                 </p>
                 {editor.type === 'event' && editor.value.notes && (
                   <p className="work-small work-muted work-prewrap">{editor.value.notes}</p>
@@ -699,6 +764,49 @@ function CalendarScreen({ data, me, save, section, demo, openId, notify }: Calen
                     <FileText size={14} />{' '}
                     {data.files.find((file) => file.id === editor.value.fileId)?.name || 'Attached media'}
                   </p>
+                )}
+                {viewedPost?.error && <p className="work-small work-muted">{viewedPost.error}</p>}
+                {viewedPost?.url && (
+                  <a className="link" href={viewedPost.url} target="_blank" rel="noreferrer">
+                    View published post
+                  </a>
+                )}
+                {viewedPost?.provider === 'zernio' && (
+                  <a className="link" href="https://zernio.com/dashboard" target="_blank" rel="noreferrer">
+                    Open Zernio
+                  </a>
+                )}
+                {viewedPost?.status === 'review' && (
+                  <>
+                    <p>
+                      Check the publishing account before trying again. A previous attempt may have gone live.
+                      Removing this record does not remove a live post.
+                    </p>
+                    <label className="check">
+                      <input
+                        type="checkbox"
+                        checked={verifiedOutcome}
+                        onChange={(e) => verifyOutcome(e.target.checked)}
+                      />
+                      I checked the original publishing result
+                    </label>
+                    <div className="work-inline work-inline-wrap">
+                      <button
+                        className="btn"
+                        disabled={working || !verifiedOutcome}
+                        onClick={() => void resolveReview(false)}
+                      >
+                        Remove review
+                      </button>
+                      <button
+                        className="btn primary"
+                        disabled={working || !verifiedOutcome}
+                        onClick={() => void resolveReview(true)}
+                      >
+                        Return to drafts
+                      </button>
+                    </div>
+                  </>
                 )}
               </div>
               <div className="modal-actions">
@@ -710,14 +818,41 @@ function CalendarScreen({ data, me, save, section, demo, openId, notify }: Calen
           )}
         </Modal>
       )}
-      {connecting && (
+      {connecting === 'choose' && (
+        <Modal title="Publishing connections" onClose={() => setConnecting(null)}>
+          <div className="stack">
+            <p>
+              Connect the accounts in your provider first. Choose the provider and destination on each
+              scheduled post.
+            </p>
+            <div className="result-list">
+              {(['adaptlypost', 'robinreach', 'zernio', 'composio'] as const).map((key) => (
+                <button key={key} aria-label={names[key]} onClick={() => setConnecting(key)}>
+                  <Network size={16} />
+                  {names[key]}
+                  <small>
+                    {status?.configured[key]
+                      ? 'Manage'
+                      : key === 'composio'
+                        ? 'LinkedIn text'
+                        : key === 'zernio'
+                          ? 'Includes TikTok'
+                          : 'API key'}
+                  </small>
+                </button>
+              ))}
+            </div>
+          </div>
+        </Modal>
+      )}
+      {connecting && connecting !== 'choose' && (
         <ProviderDialog
-          provider="composio"
+          provider={connecting}
           demo={demo}
           me={me}
           notify={notify}
           onSaved={reload}
-          onClose={() => setConnecting(false)}
+          onClose={() => setConnecting(null)}
         />
       )}
     </div>

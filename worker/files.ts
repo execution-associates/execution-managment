@@ -1,3 +1,5 @@
+import { bridgeSupportEmail } from './support-channels'
+import { receiveSupport } from './support'
 import PostalMime from 'postal-mime'
 import type { FileEntry, Message } from '../src/model'
 import { canAccess, scopeWorkspace } from './access'
@@ -343,7 +345,11 @@ export async function storeInboundEmail(env: Env, metadata: EmailMetadata, raw: 
         ).bind(id, member.id, JSON.stringify(messageEntry), writeId),
       ],
     })
-    if (next) return
+    if (next) {
+      if (env.SUPPORT_INBOX_EMAIL)
+        await bridgeSupportEmail(env, metadata, raw, messageEntry, (event) => receiveSupport(env, event))
+      return
+    }
   }
   throw new HttpError(409, 'The workspace changed. Retry inbound email delivery.')
 }

@@ -58,12 +58,13 @@ Open `wrangler.jsonc` in a text editor. For a first deployment **without email**
   "name": "execution-managment",
   "main": "worker/cloudflare.ts",
   "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["global_fetch_strictly_public"],
   "workers_dev": true,
   "preview_urls": false,
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
-    "run_worker_first": ["/", "/index.html", "/api/*", "/mcp"]
+    "run_worker_first": ["/", "/index.html", "/api/*", "/mcp", "/site", "/site/*", "/landing/*", "/agent/modules/*"]
   },
   "d1_databases": [
     {

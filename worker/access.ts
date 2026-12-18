@@ -1,4 +1,10 @@
 import type { Member, Section, Workspace } from '../src/model'
+import {
+  isChatWorkflowProvider,
+  validateWorkflowDraft,
+  validatesMinimumAmount,
+  workflowTriggers,
+} from '../src/workflow-template'
 import { HttpError, isObject } from './http'
 
 export const adminId = 'administrator'
@@ -106,10 +112,26 @@ const collections = {
   posts: shape({
     id: identifier,
     text,
-    platform: option('LinkedIn', 'Instagram', 'Facebook', 'X'),
+    platform: option('LinkedIn', 'Instagram', 'Facebook', 'TikTok', 'X'),
     scheduledAt: text,
-    status: option('draft', 'scheduled', 'published', 'failed', 'review'),
+    status: option('draft', 'scheduled', 'publishing', 'published', 'failed', 'review'),
     fileId: text,
+    provider: optional(option('zernio', 'composio', 'adaptlypost', 'robinreach')),
+    accountId: optional(identifier),
+    mediaUrl: optional(text),
+    mediaApproved: optional(bool),
+    tiktok: optional(
+      shape({
+        privacyLevel: text,
+        allowComment: bool,
+        allowDuet: bool,
+        allowStitch: bool,
+        contentPreviewConfirmed: bool,
+        expressConsentGiven: bool,
+        commercialContentType: option('none', 'brand_organic', 'brand_content'),
+        videoMadeWithAi: bool,
+      }),
+    ),
     url: optional(text),
     error: optional(text),
   }),
@@ -137,10 +159,11 @@ const collections = {
   rules: shape({
     id: identifier,
     name: text,
-    trigger: option('deal.stage_changed', 'contact.created', 'payment.received', 'project.created'),
+    trigger: option(...Object.keys(workflowTriggers)),
     stageId: text,
-    channel: option('email', 'sms'),
-    provider: option('cloudflare', 'twilio', 'textlink', 'resend', 'gmail'),
+    minimumAmount: optional(number),
+    channel: option('email', 'sms', 'chat'),
+    provider: option('cloudflare', 'twilio', 'textlink', 'resend', 'gmail', 'slack', 'mattermost'),
     subject: text,
     body: text,
     delayMinutes: number,
@@ -173,6 +196,16 @@ export function validateWorkspace(value: unknown): Workspace {
   for (const key of collectionKeys) {
     const ids = new Set(workspace[key].map((row) => row.id))
     if (ids.size !== workspace[key].length) throw new HttpError(400, `Duplicate ${key} IDs are unavailable.`)
+  }
+  for (const rule of workspace.rules) {
+    if (!validatesMinimumAmount(rule.trigger, rule.minimumAmount))
+      throw new HttpError(400, 'This trigger does not support a minimum amount.')
+    if (rule.channel === 'chat') {
+      const reason = validateWorkflowDraft(rule)
+      if (reason) throw new HttpError(400, reason)
+    } else if (isChatWorkflowProvider(rule.provider)) {
+      throw new HttpError(400, 'Chat providers require the team chat workflow channel.')
+    }
   }
   return workspace
 }
@@ -225,7 +258,7 @@ export function scopeWorkspace(workspace: Workspace, member: Member): Workspace 
     posts: can('Social') ? workspace.posts : [],
     files: can('Files') ? workspace.files.filter((file) => file.shared || file.ownerId === member.id) : [],
     messages: can('Inbox') ? workspace.messages.filter((message) => message.memberId === member.id) : [],
-    rules: can('Workflows') ? workspace.rules : [],
+    rules: can('Workflows') ? workspace.rules.filter((rule) => admin || rule.channel !== 'chat') : [],
     payments: can('Payments')
       ? workspace.payments.filter((payment) => expanded || dealIds.has(payment.dealId))
       : [],
@@ -285,8 +318,12 @@ function canChange(key: Collection, before: Row | undefined, after: Row | undefi
         owned('Files', 'ownerId') &&
         equal({ ...before, shared: false }, { ...after, shared: false }),
       )
-    case 'rules':
+    case 'rules': {
+      const previousRule = before as Workspace['rules'][number] | undefined
+      const nextRule = after as Workspace['rules'][number] | undefined
+      if (previousRule?.channel === 'chat' || nextRule?.channel === 'chat') return admin
       return elevated && canAccess(member, 'Workflows')
+    }
     case 'posts':
       return (
         canAccess(member, 'Social') &&
@@ -301,10 +338,16 @@ function canChange(key: Collection, before: Row | undefined, after: Row | undefi
 }
 
 function safePostChange(before?: Workspace['posts'][number], after?: Workspace['posts'][number]) {
+  if (before?.status === 'publishing') return equal(before, after)
+  // A reviewed post can be removed or replaced by a fresh draft ID. Keep
+  // the old attempt immutable to prevent resubmitting an uncertain send.
+  if (before?.status === 'review') return !after || equal(before, after)
   if (!after) return true
   if (
     after.status === 'published' ||
+    after.status === 'publishing' ||
     after.status === 'failed' ||
+    after.status === 'review' ||
     after.url !== undefined ||
     after.error !== undefined
   ) {

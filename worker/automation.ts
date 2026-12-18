@@ -1,12 +1,25 @@
-import type { Rule, Workspace } from '../src/model'
-import { hasConsent, normalizeRecipient, previewAutomation, recipientFor } from '../src/workflow-template'
+import type { ContactChannel, Rule, Workspace } from '../src/model'
+import {
+  hasConsent,
+  isChatWorkflowProvider,
+  meetsWorkflowMinimum,
+  normalizeRecipient,
+  previewAutomation,
+  recipientFor,
+} from '../src/workflow-template'
 import { ProviderError, getProviderStatus, sendMessage } from './providers'
 import type { ProviderEnv } from './providers'
 import { digest, toHex } from './http'
+import {
+  sendWorkflowWebhook,
+  workflowWebhook,
+  WorkflowWebhookRateLimit,
+  type WorkflowChatEnv,
+} from './workflow-chat'
 
 export { normalizeRecipient, previewAutomation } from '../src/workflow-template'
 
-export interface AutomationEnv extends ProviderEnv {
+export interface AutomationEnv extends ProviderEnv, WorkflowChatEnv {
   DB: D1Database
   AUTOMATION_SEND_ENABLED?: string
   AUTOMATION_PUBLIC_URL?: string
@@ -21,6 +34,7 @@ export interface AutomationEvent {
   dealId?: string
   stageId?: string
   stageName?: string
+  projectId?: string
   projectName?: string
   amount?: number
 }
@@ -46,69 +60,95 @@ interface OutboxItem {
   attempts: number
   providerId: string | null
   error: string | null
+  chatFingerprint: string | null
 }
 
 const outboxFields = `
   id, event_id AS eventId, rule_id AS ruleId, rule_name AS ruleName, contact_id AS contactId, channel, provider,
   recipient, subject, body, status, due_at AS dueAt, created_at AS createdAt,
-  updated_at AS updatedAt, attempts, provider_id AS providerId, error
+  updated_at AS updatedAt, attempts, provider_id AS providerId, error, chat_fingerprint AS chatFingerprint
 `
 const maxAttempts = 4
 const leaseTimeoutMs = 10 * 60_000
 const encoder = new TextEncoder()
 
-export function prepareAutomationStatements(
+function chatFingerprint(rule: Rule, webhook: URL | null) {
+  return digest(
+    JSON.stringify([
+      rule.trigger,
+      rule.stageId,
+      rule.minimumAmount,
+      rule.channel,
+      rule.provider,
+      rule.body,
+      rule.delayMinutes,
+      webhook?.href,
+    ]),
+  )
+}
+
+export async function prepareAutomationStatements(
   env: AutomationEnv,
   workspace: Workspace,
   event: AutomationEvent,
   writeId?: string,
-): D1PreparedStatement[] {
+): Promise<D1PreparedStatement[]> {
   const contact = workspace.contacts.find(({ id }) => id === event.contactId)
-  if (!contact) return []
   const deal = workspace.deals.find(({ id }) => id === event.dealId)
   const stageId = event.stageId ?? deal?.stageId
   const stageName = event.stageName ?? workspace.stages.find(({ id }) => id === stageId)?.name
   const matchingRules = workspace.rules.filter(
     (rule) =>
-      rule.enabled === true && rule.trigger === event.trigger && (!rule.stageId || rule.stageId === stageId),
+      rule.enabled === true &&
+      rule.trigger === event.trigger &&
+      (contact || rule.channel === 'chat') &&
+      (!rule.stageId || rule.stageId === stageId) &&
+      meetsWorkflowMinimum(rule, deal, event.amount),
   )
   const now = Date.now()
-  return matchingRules.map((rule) => {
-    const preview = previewAutomation(rule, contact, deal, { ...event, stageName })
-    const delay = Number.isFinite(rule.delayMinutes)
-      ? Math.min(525_600, Math.max(0, Math.floor(rule.delayMinutes)))
-      : 0
-    const reason =
-      preview.reason ?? (env.AUTOMATION_SEND_ENABLED === 'true' ? null : 'Workflow delivery is disabled.')
-    const statement = env.DB.prepare(`
+  return Promise.all(
+    matchingRules.map(async (rule) => {
+      const preview = previewAutomation(rule, contact, deal, { ...event, stageName })
+      const fingerprint =
+        rule.channel === 'chat' && isChatWorkflowProvider(rule.provider)
+          ? await chatFingerprint(rule, workflowWebhook(env, rule.provider))
+          : null
+      const delay = Number.isFinite(rule.delayMinutes)
+        ? Math.min(525_600, Math.max(0, Math.floor(rule.delayMinutes)))
+        : 0
+      const reason =
+        preview.reason ?? (env.AUTOMATION_SEND_ENABLED === 'true' ? null : 'Workflow delivery is disabled.')
+      const statement = env.DB.prepare(`
       INSERT INTO automation_outbox (
         id, event_id, rule_id, rule_name, contact_id, channel, provider, recipient, subject, body, status,
-        due_at, created_at, updated_at, error
+        due_at, created_at, updated_at, error, chat_fingerprint
       )
-      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
       WHERE (? IS NULL OR EXISTS (SELECT 1 FROM workspace_state WHERE id = 1 AND last_write = ?))
       ON CONFLICT (event_id, rule_id) DO NOTHING
     `)
-    return statement.bind(
-      crypto.randomUUID(),
-      event.id,
-      rule.id,
-      rule.name,
-      contact.id,
-      rule.channel,
-      rule.provider,
-      preview.recipient ?? '',
-      preview.subject,
-      preview.body,
-      reason ? 'skipped' : 'queued',
-      now + delay * 60_000,
-      now,
-      now,
-      reason,
-      writeId ?? null,
-      writeId ?? null,
-    )
-  })
+      return statement.bind(
+        crypto.randomUUID(),
+        event.id,
+        rule.id,
+        rule.name,
+        contact?.id ?? '',
+        rule.channel,
+        rule.provider,
+        preview.recipient ?? '',
+        preview.subject,
+        preview.body,
+        reason ? 'skipped' : 'queued',
+        now + delay * 60_000,
+        now,
+        now,
+        reason,
+        fingerprint,
+        writeId ?? null,
+        writeId ?? null,
+      )
+    }),
+  )
 }
 
 export async function enqueueAutomation(
@@ -116,24 +156,29 @@ export async function enqueueAutomation(
   workspace: Workspace,
   event: AutomationEvent,
 ): Promise<number> {
-  const statements = prepareAutomationStatements(env, workspace, event)
+  const statements = await prepareAutomationStatements(env, workspace, event)
   if (!statements.length) return 0
   const results = await env.DB.batch(statements)
   return results.reduce((count, result) => count + (result.meta.changes ?? 0), 0)
 }
 
-export async function listAutomationOutbox(env: AutomationEnv, limit = 75) {
+export async function listAutomationOutbox(
+  env: AutomationEnv,
+  { limit = 75, includeChat = true }: { limit?: number; includeChat?: boolean } = {},
+) {
   const { results } = await env.DB.prepare(
     `
-    SELECT ${outboxFields} FROM automation_outbox ORDER BY created_at DESC, id DESC LIMIT ?
+    SELECT ${outboxFields} FROM automation_outbox
+    WHERE (? OR channel != 'chat')
+    ORDER BY created_at DESC, id DESC LIMIT ?
   `,
   )
-    .bind(Math.max(1, Math.min(Math.floor(limit) || 75, 100)))
+    .bind(Number(includeChat), Math.max(1, Math.min(Math.floor(limit) || 75, 100)))
     .all<OutboxItem>()
-  return results.map(({ body: _body, ...item }) => item)
+  return results.map(({ body: _body, chatFingerprint: _fingerprint, ...item }) => item)
 }
 
-async function saveOptOut(env: AutomationEnv, channel: Channel, hash: string): Promise<void> {
+async function saveOptOut(env: AutomationEnv, channel: ContactChannel, hash: string): Promise<void> {
   await env.DB.prepare(
     `
     INSERT INTO automation_opt_out (channel, recipient_hash, created_at)
@@ -146,7 +191,7 @@ async function saveOptOut(env: AutomationEnv, channel: Channel, hash: string): P
 
 export async function recordAutomationOptOut(
   env: AutomationEnv,
-  channel: Channel,
+  channel: ContactChannel,
   recipient: string,
 ): Promise<boolean> {
   const normalized = normalizeRecipient(channel, recipient)
@@ -157,7 +202,7 @@ export async function recordAutomationOptOut(
 
 export async function isAutomationOptedOut(
   env: AutomationEnv,
-  channel: Channel,
+  channel: ContactChannel,
   recipient: string,
 ): Promise<boolean> {
   return (
@@ -180,7 +225,7 @@ async function unsubscribeKey(secret: string): Promise<CryptoKey> {
 
 async function unsubscribeUrl(
   env: AutomationEnv,
-  channel: Channel,
+  channel: ContactChannel,
   recipient: string,
 ): Promise<string | undefined> {
   if (!env.AUTOMATION_PUBLIC_URL || !env.AUTOMATION_UNSUBSCRIBE_SECRET) return undefined
@@ -206,7 +251,7 @@ export async function acceptAutomationUnsubscribe(
   const bytes = Uint8Array.from(signature.match(/../g) ?? [], (byte) => Number.parseInt(byte, 16))
   const key = await unsubscribeKey(env.AUTOMATION_UNSUBSCRIBE_SECRET)
   const valid = await crypto.subtle.verify('HMAC', key, bytes, encoder.encode(`${channel}.${hash}`))
-  if (valid && confirm) await saveOptOut(env, channel as Channel, hash)
+  if (valid && confirm) await saveOptOut(env, channel as ContactChannel, hash)
   return valid
 }
 
@@ -226,6 +271,46 @@ async function settle(
   )
     .bind(status, error, providerId, dueAt, Date.now(), item.id, item.attempts)
     .run()
+}
+
+async function sendOutboxItem(
+  env: AutomationEnv,
+  item: OutboxItem,
+  workspace: Workspace,
+  configured: ReturnType<typeof getProviderStatus>,
+) {
+  const rule = workspace.rules.find(({ id }) => id === item.ruleId)
+  if (!rule?.enabled || rule.channel !== item.channel || rule.provider !== item.provider) return null
+  const contact = workspace.contacts.find(({ id }) => id === item.contactId)
+  if (item.channel === 'chat') {
+    if (!isChatWorkflowProvider(item.provider) || (item.contactId && !contact)) return null
+    const webhook = workflowWebhook(env, item.provider)
+    if (!webhook) throw new ProviderError('The chat provider is missing valid server configuration.', 503)
+    if (item.chatFingerprint !== (await chatFingerprint(rule, webhook))) return null
+    return sendWorkflowWebhook(webhook, item.provider, item.body)
+  }
+  if (
+    !contact ||
+    !hasConsent(item.channel, contact) ||
+    recipientFor(item.channel, contact) !== item.recipient ||
+    (await isAutomationOptedOut(env, item.channel, item.recipient))
+  )
+    return null
+
+  if (isChatWorkflowProvider(item.provider) || !configured[item.provider])
+    throw new ProviderError('The selected provider is missing its Worker configuration.', 503)
+
+  const unsubscribe = await unsubscribeUrl(env, item.channel, item.recipient)
+  const body = unsubscribe ? `${item.body}\n\nOpt out: ${unsubscribe}` : item.body
+  if (item.channel === 'sms' && body.length > 1_600)
+    throw new ProviderError('The SMS with its unsubscribe link exceeds 1,600 characters.', 400)
+  return sendMessage(env, item.provider, {
+    id: item.id,
+    to: item.recipient,
+    body,
+    subject: item.subject,
+    ...(item.channel === 'email' && unsubscribe ? { unsubscribeUrl: unsubscribe } : {}),
+  })
 }
 
 export async function dispatchAutomation(
@@ -268,44 +353,14 @@ export async function dispatchAutomation(
     if (!claimed) continue
     item.attempts = claimed.attempts
 
-    const rule = currentWorkspace.rules.find(({ id }) => id === item.ruleId)
-    const contact = currentWorkspace.contacts.find(({ id }) => id === item.contactId)
-    if (
-      !rule?.enabled ||
-      rule.channel !== item.channel ||
-      rule.provider !== item.provider ||
-      !contact ||
-      !hasConsent(item.channel, contact) ||
-      recipientFor(item.channel, contact) !== item.recipient ||
-      (await isAutomationOptedOut(env, item.channel, item.recipient))
-    ) {
-      await settle(env, item, 'skipped', 'The workflow or recipient no longer meets sending requirements.')
-      count.skipped++
-      continue
-    }
-    if (!configured[item.provider]) {
-      await settle(env, item, 'failed', 'The selected provider is missing its Worker configuration.')
-      count.failed++
-      continue
-    }
-
-    let result: Awaited<ReturnType<typeof sendMessage>>
+    let result: Awaited<ReturnType<typeof sendOutboxItem>>
     try {
-      const unsubscribe = await unsubscribeUrl(env, item.channel, item.recipient)
-      const body = unsubscribe ? `${item.body}\n\nOpt out: ${unsubscribe}` : item.body
-      if (item.channel === 'sms' && body.length > 1_600) {
-        throw new ProviderError('The SMS with its unsubscribe link exceeds 1,600 characters.', 400)
-      }
-      result = await sendMessage(env, item.provider, {
-        id: item.id,
-        to: item.recipient,
-        body,
-        subject: item.subject,
-        ...(item.channel === 'email' && unsubscribe ? { unsubscribeUrl: unsubscribe } : {}),
-      })
+      result = await sendOutboxItem(env, item, currentWorkspace, configured)
     } catch (error) {
       if (error instanceof ProviderError && error.kind === 'retry' && item.attempts < maxAttempts) {
-        const retryAt = Date.now() + 60_000 * 2 ** (item.attempts - 1)
+        const backoff = 60_000 * 2 ** (item.attempts - 1)
+        const providerDelay = error instanceof WorkflowWebhookRateLimit ? error.retryAfterMs : 0
+        const retryAt = Date.now() + Math.max(backoff, providerDelay)
         await settle(env, item, 'queued', error.message, null, retryAt)
         count.retried++
         continue
@@ -318,6 +373,15 @@ export async function dispatchAutomation(
         error instanceof ProviderError ? error.message : 'Delivery outcome is unknown.',
       )
       count[status]++
+      continue
+    }
+    if (!result) {
+      const reason =
+        item.channel === 'chat'
+          ? 'The workflow, destination, or linked contact changed before delivery.'
+          : 'The workflow or recipient no longer meets sending requirements.'
+      await settle(env, item, 'skipped', reason)
+      count.skipped++
       continue
     }
     await settle(env, item, 'accepted', null, result.providerId)

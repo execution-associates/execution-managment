@@ -1,3 +1,4 @@
+import { version } from '../package.json'
 import { useEffect, useState } from 'react'
 import {
   ArrowUpRight,
@@ -18,6 +19,8 @@ import {
 import type { PageProps } from './model'
 import { api, CopyButton, Field, FormActions, Modal, PageHeader, money } from './ui'
 import { names, type Provider, type Status } from './providers'
+import Diagnostics from './Diagnostics'
+import { AIConnections, hostedDemo, type Connection } from './AIConnections'
 import { AgentInstructions } from './Setup'
 import { ProviderDialog, useIntegrationStatus, type StorageStatus } from './ProviderDialog'
 
@@ -31,6 +34,9 @@ const providerIcons = {
   google: KeyRound,
   stripe: CreditCard,
   composio: Network,
+  zernio: Network,
+  adaptlypost: Network,
+  robinreach: Network,
 }
 
 export default function Settings({
@@ -40,8 +46,13 @@ export default function Settings({
   notify,
   demo,
   setup,
+  openStudio,
   openId,
-}: PageProps & { setup: () => void; openId?: string }) {
+}: PageProps & {
+  setup: () => void
+  openId?: string
+  openStudio: (which: Connection | 'assistant' | 'website' | 'marketplace' | 'support') => void
+}) {
   const [company, setCompany] = useState(data.company)
   const [name, setName] = useState(me.name)
   const [email, setEmail] = useState(me.email)
@@ -49,9 +60,11 @@ export default function Settings({
   const [info, setInfo] = useState<Status>()
   const [vault, setVault] = useState<StorageStatus>()
   const [tab, change] = useState(() =>
-    selected || openId === 'integrations' || new URLSearchParams(location.search).has('gmail')
-      ? 'Integrations'
-      : 'General',
+    openId === 'ai'
+      ? 'AI agents'
+      : selected || openId === 'integrations' || new URLSearchParams(location.search).has('gmail')
+        ? 'Integrations'
+        : 'General',
   )
   async function load() {
     if (demo || me.role !== 'admin') return
@@ -82,14 +95,72 @@ export default function Settings({
     <>
       <PageHeader title="Settings" description="Manage your workspace and connected services." />
       <div className="tabs">
-        {['General', 'Integrations', 'AI agents'].map((t) => (
+        {['General', 'Integrations', 'AI agents', 'Diagnostics'].map((t) => (
           <button key={t} className={t === tab ? 'selected' : ''} onClick={() => change(t)}>
             {t}
           </button>
         ))}
       </div>
+      {tab === 'Diagnostics' && me.role === 'admin' && <Diagnostics demo={demo} />}
       {tab === 'General' && (
         <div className="settings-stack">
+          <section className="card inset stack">
+            <h2>Optional tools</h2>
+            <p>
+              Draft automations, customize the workspace or publish a website with lead and booking forms.
+            </p>
+            <div className="actions">
+              <button className="btn" onClick={() => change('AI agents')}>
+                <KeyRound />
+                Connect AI
+              </button>
+              <button className="btn" onClick={() => openStudio('assistant')}>
+                <Bot />
+                AI studio
+              </button>
+              <button className="btn" onClick={() => openStudio('support')}>
+                Customer support
+              </button>
+              <button className="btn" onClick={() => openStudio('marketplace')}>
+                Module marketplace
+              </button>
+              <button className="btn" onClick={() => openStudio('website')}>
+                Website builder
+              </button>
+            </div>
+          </section>
+          <details className="card inset">
+            <summary>Software updates · v{version}</summary>
+            <p>
+              <a
+                href="https://github.com/execution-associates/execution-managment/releases/latest"
+                target="_blank"
+                rel="noreferrer"
+              >
+                See latest release ↗
+              </a>{' '}
+              · On GitHub, choose Watch → Custom → Releases to hear about updates.
+            </p>
+            <CopyButton
+              label="Copy upgrade prompt for Claude or Codex"
+              value="Update my existing Execution Managment CRM to the newest stable release at https://github.com/execution-associates/execution-managment/releases/latest. Identify my current version, deployment target (Cloudflare or VM), and any custom changes. Keep my existing domain, database, files, secrets, integrations and branding. Never display secrets or ask for them in chat. Verify a restorable backup and show me a rollback plan. Review the release notes and migrations, merge safely in a separate branch, and test before deploying. Ask before changing production. After approval, upgrade the existing deployment, verify /api/health, sign-in, existing data, Connect AI and Files, and tell me the installed version. Help me connect my preferred AI privately and test chat with a harmless question. If you lack access, tell me exactly what is missing."
+            />
+            <p>
+              Check for stable releases on your deployment machine. Your CRM administrator can schedule
+              upgrades after setting up backups and health checks. Customized installations should review
+              updates in a branch.
+            </p>
+            <code>node scripts/release-update.mjs check</code>
+            <p>
+              <a
+                href="https://github.com/execution-associates/execution-managment/blob/main/docs/updates.md"
+                target="_blank"
+                rel="noreferrer"
+              >
+                Set up updates for Cloudflare or a VM ↗
+              </a>
+            </p>
+          </details>
           <form
             className="card inset stack"
             onSubmit={(e) => {
@@ -145,11 +216,16 @@ export default function Settings({
           <h2 className="row">
             <Bot size={19} /> Connect your assistant
           </h2>
-          <AgentInstructions />
-          <p>
-            The server provides workspace context and accepts onboarding proposals. Your host controls
-            additional contact and task permissions through MCP_SCOPES.
-          </p>
+          <AIConnections demo={demo} choose={openStudio} />
+          <button className="btn" onClick={() => openStudio('assistant')}>
+            Open AI studio
+          </button>
+          {!hostedDemo && (
+            <details>
+              <summary>Advanced MCP access and onboarding</summary>
+              <AgentInstructions />
+            </details>
+          )}
           <div>
             <button className="btn" onClick={setup}>
               Review setup
@@ -159,6 +235,10 @@ export default function Settings({
       )}
       {tab === 'Integrations' && (
         <>
+          <button className="btn" onClick={() => change('AI agents')}>
+            <Bot />
+            Connect AI · API keys and CLI sign-in
+          </button>
           <div className="provider-grid">
             {providerList.map((key) => {
               const Icon = providerIcons[key]

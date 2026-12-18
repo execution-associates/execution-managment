@@ -33,6 +33,9 @@ export interface ProviderEnv {
   COMPOSIO_LINKEDIN_CONNECTED_ACCOUNT_ID?: string
   COMPOSIO_LINKEDIN_AUTHOR_URN?: string
   COMPOSIO_LINKEDIN_TOOL_VERSION?: string
+  ADAPTLYPOST_API_KEY?: string
+  ROBINREACH_API_KEY?: string
+  ZERNIO_API_KEY?: string
 }
 
 export type MessageProvider = 'cloudflare' | 'twilio' | 'textlink' | 'resend' | 'gmail'
@@ -83,6 +86,9 @@ export function getProviderStatus(env: ProviderEnv) {
     composio: Boolean(
       env.COMPOSIO_API_KEY && env.COMPOSIO_LINKEDIN_CONNECTED_ACCOUNT_ID && env.COMPOSIO_LINKEDIN_AUTHOR_URN,
     ),
+    zernio: Boolean(env.ZERNIO_API_KEY),
+    adaptlypost: Boolean(env.ADAPTLYPOST_API_KEY),
+    robinreach: Boolean(env.ROBINREACH_API_KEY),
   }
 }
 

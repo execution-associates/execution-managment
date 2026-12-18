@@ -56,8 +56,8 @@ function workflow(id, time, channel = 'sms', status = 'accepted') {
       id,
       id,
       channel,
-      channel === 'sms' ? 'twilio' : 'resend',
-      channel === 'sms' ? '+15550001234' : 'customer@example.org',
+      { sms: 'twilio', email: 'resend', chat: 'slack' }[channel],
+      { sms: '+15550001234', email: 'customer@example.org', chat: 'Configured channel' }[channel],
       status,
       base + time,
     )
@@ -73,6 +73,7 @@ it('combines accepted sends with private mail for admins only and preserves lega
   await mail('manager-in', 1, manager)
   await workflow('one', 2)
   await workflow('two', 4, 'email')
+  await workflow('chat-alert', 5, 'chat')
   for (const status of ['queued', 'failed', 'uncertain', 'sending', 'skipped'])
     await workflow(status, 5, 'sms', status)
 

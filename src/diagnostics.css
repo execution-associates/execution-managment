@@ -1,0 +1,61 @@
+.diagnostics .diag-note {
+  color: var(--muted);
+  max-width: 68ch;
+}
+.diagnostics .diag-options {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.diagnostics .diag-options .check:has(input:disabled) {
+  color: var(--muted);
+}
+.diagnostics table {
+  width: 100%;
+}
+.diagnostics td.diag-number,
+.diagnostics th.diag-number {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.diagnostics .diag-bar {
+  display: block;
+  height: 6px;
+  min-width: 80px;
+  border-radius: 3px;
+  background: var(--wash);
+  overflow: hidden;
+}
+.diagnostics .diag-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--info);
+}
+.diagnostics .diag-errors {
+  color: var(--danger);
+  font-weight: 600;
+}
+.diagnostics pre {
+  margin: 0;
+  padding: 14px;
+  max-height: 260px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--wash);
+  font: 12.5px/1.5 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.diagnostics details > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.diagnostics details > pre {
+  margin-top: 10px;
+}
+.diagnostics .diag-error {
+  color: var(--danger);
+}

@@ -21,6 +21,53 @@ function mockProviders(directory) {
   let resendAttempts = 0
   globalThis.fetch = async (address, options) => {
     const url = String(address)
+    if (url === 'https://robinreach.com/api/v1/social_profiles') {
+      assert.equal(new Headers(options.headers).get('Authorization'), 'Bearer synthetic-robin-key')
+      return Response.json([{ id: 'pilot-facebook', platform: 'facebook', name: 'Robin Page' }])
+    }
+    if (url === 'https://post.adaptlypost.com/post/api/v1/social-accounts') {
+      assert.equal(new Headers(options.headers).get('Authorization'), 'Bearer synthetic-adapt-key')
+      return Response.json([
+        { id: 'pilot-facebook', platform: 'FACEBOOK', displayName: 'Adapt Page', status: 'active' },
+      ])
+    }
+    if (url.startsWith('https://api.zernio.com/v2/')) {
+      const facebook = {
+        id: 'pilot-facebook',
+        platform: 'facebook',
+        status: 'connected',
+        displayName: 'Pilot Page',
+      }
+      assert.equal(new Headers(options?.headers).get('Authorization'), 'Bearer synthetic-zernio-key')
+      switch (new URL(url).pathname) {
+        case '/v2/accounts':
+          assert.equal(options?.method, 'GET')
+          return Response.json({ data: [facebook], pagination: { hasMore: false } })
+        case '/v2/accounts/pilot-facebook':
+          return Response.json(facebook)
+        case '/v2/posts':
+          assert.equal(options?.method, 'POST')
+          assert.ok(new Headers(options?.headers).has('Idempotency-Key'))
+          log('zernio', JSON.parse(options.body))
+          return Response.json({ id: 'pilot-post', status: 'publishing' }, { status: 202 })
+        case '/v2/jobs/job_post_pilot-post':
+          return Response.json({ status: 'succeeded' })
+        case '/v2/posts/pilot-post':
+          return Response.json({
+            id: 'pilot-post',
+            platforms: [
+              {
+                platform: 'facebook',
+                accountId: 'pilot-facebook',
+                status: 'published',
+                platformPostUrl: 'https://www.facebook.com/pilot/posts/1',
+              },
+            ],
+          })
+        default:
+          throw new Error('Unexpected synthetic Zernio request')
+      }
+    }
     assert.equal(options?.method, 'POST')
     if (cloudflare.test(url)) {
       log('cloudflare', JSON.parse(options.body))
@@ -310,29 +357,39 @@ async function runPilot() {
     await button('Remove saved keys', dialog).waitFor()
     await click('Close', dialog)
     await go('Social calendar')
-    await page.getByText('LinkedIn publishing unavailable', { exact: true }).waitFor()
+    await page.getByText('No publishing connection', { exact: true }).waitFor()
     const viewport = page.viewportSize()
     await page.setViewportSize({ width: 375, height: 812 })
     await click('Connect accounts')
-    await dialog.getByText('LinkedIn author URN').waitFor()
+    await click('Zernio', dialog)
+    await dialog.locator('input[name="ZERNIO_API_KEY"]').waitFor()
     assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth))
     await click('Close', dialog)
     await page.setViewportSize(viewport)
     await button('New post').first().click()
     await fill('Post text', 'Keep this draft')
     await click('Connect accounts', dialog)
-    await fillCredential('Composio', {
+    await click('Zernio', dialog)
+    await fillCredential('Zernio', { ZERNIO_API_KEY: 'synthetic-zernio-key' })
+    assert.equal(await page.locator('dialog[open] textarea[name="text"]').inputValue(), 'Keep this draft')
+    await field('Platform').selectOption('Facebook')
+    await field('Publishing account')
+      .locator('option[value="zernio:pilot-facebook"]')
+      .waitFor({ state: 'attached' })
+    await field('Publishing account').selectOption('zernio:pilot-facebook')
+    await field('Status').selectOption('scheduled')
+    await click('Cancel', dialog)
+    await button('Manage accounts').waitFor()
+    await page.getByText('1 publishing account available', { exact: true }).waitFor()
+    console.log('Passed in-place Stripe and Zernio setup, mobile layout and draft retention.')
+    await showSettings()
+    await saveCredential('AdaptlyPost', { ADAPTLYPOST_API_KEY: 'synthetic-adapt-key' })
+    await saveCredential('RobinReach', { ROBINREACH_API_KEY: 'synthetic-robin-key' })
+    await saveCredential('Composio', {
       COMPOSIO_API_KEY: 'synthetic-composio-key',
       COMPOSIO_LINKEDIN_CONNECTED_ACCOUNT_ID: 'ca_pilot',
       COMPOSIO_LINKEDIN_AUTHOR_URN: 'urn:li:person:123',
     })
-    assert.equal(await field('Post text').inputValue(), 'Keep this draft')
-    await dialog.locator('select:has(option[value="scheduled"])').selectOption('scheduled')
-    await click('Cancel', dialog)
-    await button('Manage accounts').waitFor()
-    await page.getByText('LinkedIn publishing enabled', { exact: true }).waitFor()
-    console.log('Passed in-place Stripe and LinkedIn setup, mobile layout and draft retention.')
-    await showSettings()
     await saveCredential(
       'Gmail OAuth',
       { GOOGLE_CLIENT_ID: 'pilot-google-client', GOOGLE_CLIENT_SECRET: 'synthetic-google-secret' },
@@ -351,12 +408,13 @@ async function runPilot() {
     await api(callback, { status: 403 })
     const stored = await json('providers/status')
     assert.equal(stored.oauth, true)
-    assert.equal(stored.stored.length, 20)
+    assert.equal(stored.stored.length, 23)
+    assert.ok(stored.stored.includes('ZERNIO_API_KEY'))
     assert.doesNotMatch(JSON.stringify(stored), /synthetic-/)
     assert.ok(Object.values((await json('integrations')).configured).every(Boolean))
     await click('Close', dialog)
     console.log(
-      'Passed all eight provider setup panels, OAuth PKCE, rejected state and replay, and secret-free status.',
+      'Passed all eleven provider setup panels, OAuth PKCE, rejected state and replay, and secret-free status.',
     )
 
     await createContact({ name: 'Avery Pilot', email: 'AVERY@example.invalid', phone: '+1 (415) 555-0101' })
@@ -654,7 +712,7 @@ async function runPilot() {
       return new Date(time - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
     }
     await go('Social calendar')
-    await page.getByText('LinkedIn publishing enabled', { exact: true }).waitFor()
+    await page.getByText('4 publishing accounts available', { exact: true }).waitFor()
     await button('New post').first().click()
     await fill('Post text', 'Synthetic scheduled post')
     await dialog.locator('select:has(option[value="scheduled"])').selectOption('scheduled')
@@ -689,6 +747,38 @@ async function runPilot() {
     assert.equal(published.url, 'https://www.linkedin.com/feed/update/urn:li:share:123/')
     await tick()
     assert.equal((await logs('linkedin')).length, 3)
+
+    await click('Refresh publishing')
+    await page.getByText('4 publishing accounts available', { exact: true }).waitFor()
+    await page.locator('.work-agenda-item').filter({ hasText: 'Synthetic unknown outcome' }).first().click()
+    assert.ok(await dialog.getByRole('button', { name: 'Return to drafts' }).isDisabled())
+    await dialog.getByLabel('I checked the original publishing result').check()
+    await click('Return to drafts', dialog)
+    await dialog.waitFor({ state: 'hidden' })
+    const restored = (await snapshot()).workspace.posts.find((p) => p.text === 'Synthetic unknown outcome')
+    assert.equal(restored.status, 'draft')
+    assert.equal(restored.scheduledAt, '')
+    assert.notEqual(restored.id, posts.find((p) => p.text === restored.text).id)
+    assert.equal(restored.error, undefined)
+    await button('New post').first().click()
+    await fill('Post text', 'Synthetic Facebook post')
+    await field('Platform').selectOption('Facebook')
+    for (const provider of ['adaptlypost', 'robinreach', 'zernio']) {
+      await field('Publishing account').selectOption(provider + ':pilot-facebook')
+      assert.equal(await field('Publishing account').inputValue(), provider + ':pilot-facebook')
+    }
+    await field('Status').selectOption('scheduled')
+    await dialog.locator('input[name="scheduledAt"]').fill(localInput(Date.now() + 20 * 60_000))
+    await click('Schedule post', dialog)
+    await dialog.waitFor({ state: 'hidden' })
+    await tick(20 * 60_000)
+    const findFacebookPost = async () =>
+      (await snapshot()).workspace.posts.find((post) => post.text === 'Synthetic Facebook post')
+    assert.equal((await findFacebookPost()).status, 'publishing')
+    await tick(60_000)
+    assert.equal((await findFacebookPost()).status, 'published')
+    assert.equal((await findFacebookPost()).url, 'https://www.facebook.com/pilot/posts/1')
+    assert.equal((await logs('zernio')).length, 1)
 
     const editWhilePublishing = async (version) => {
       const id = crypto.randomUUID()
@@ -763,7 +853,7 @@ async function runPilot() {
     assert.deepEqual(await logs('blocked'), [])
     assert.deepEqual(uiErrors, [])
     console.log(
-      'Passed LinkedIn scheduling, publication outcomes, and concurrent editing during publication.',
+      'Passed LinkedIn and Zernio scheduling, publication outcomes, and concurrent editing during publication.',
     )
   } finally {
     await stop()

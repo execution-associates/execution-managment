@@ -1,0 +1,21 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "execution-diagnostics-receiver",
+  "main": "../worker/diagnostics-receiver.ts",
+  "compatibility_date": "2026-10-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  // Request logs would record caller addresses. Keep them off.
+  "observability": { "enabled": false },
+  "triggers": { "crons": ["17 4 * * *"] },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "execution-diagnostics",
+      "database_id": "REPLACE_WITH_YOUR_D1_DATABASE_ID",
+      "migrations_dir": "migrations",
+    },
+  ],
+  // Replace with a hostname in a zone you operate.
+  "routes": [{ "pattern": "diagnostics.example.org", "custom_domain": true }],
+}

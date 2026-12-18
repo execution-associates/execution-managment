@@ -1,3 +1,5 @@
+import { supportAdmin, supportCli, dispatchSupport, receiveSupport, publicSupport } from './support'
+import { metaWebhook } from './support-channels'
 import { mailboxRoute } from './mailbox'
 import { mergeScopedWorkspace, scopeWorkspace, validateWorkspace } from './access'
 import {
@@ -19,6 +21,12 @@ import { receivesSms, twilioInbound, twilioPath } from './sms-inbound'
 import { dispatchSocialPosts, handleIntegrations, type IntegrationDependencies } from './integrations'
 import { handleMcp } from './mcp'
 import { sendMail } from './mail'
+import { handleWebsite } from './site'
+import { assistantRoute } from './assistant'
+import { studioRunner } from './studio-client'
+import { pruneStudio } from './paired'
+import { diagnosticsRoute, pruneDiagnostics } from './diagnostics'
+import { catalog, agentBrief } from '../src/module-catalog'
 import { getProviderStatus } from './providers'
 import {
   type AuthContext,
@@ -71,6 +79,9 @@ async function workspaceRoute(request: Request, env: Env, auth: AuthContext) {
 }
 
 async function api(request: Request, env: Env, pathname: string) {
+  if (pathname === '/api/support/meta')
+    return metaWebhook(request, env, (event) => receiveSupport(env, event))
+  if (pathname === '/api/support/cli') return supportCli(request, env)
   if (pathname === '/api/inbound') return inboundRoute(request, env)
   if (pathname === twilioPath) return twilioInbound(request, env)
   if (pathname === '/api/stripe/webhook' || pathname === '/api/unsubscribe') {
@@ -80,6 +91,7 @@ async function api(request: Request, env: Env, pathname: string) {
     )
   }
   requireSameOrigin(request)
+  if (pathname === '/api/studio-runner') return studioRunner(request, env)
   if (pathname === '/api/health') {
     if (request.method !== 'GET') throw new HttpError(405, 'Use GET.')
     if (!env.DB || !env.FILES) return json({ ok: false }, 503)
@@ -96,6 +108,13 @@ async function api(request: Request, env: Env, pathname: string) {
   }
 
   const auth = await authenticate(request, env)
+  if (pathname === '/api/support') return supportAdmin(request, env, auth)
+  if (pathname === '/api/diagnostics' || pathname.startsWith('/api/diagnostics/'))
+    return diagnosticsRoute(request, env, auth)
+  if (pathname === '/api/website' || pathname.startsWith('/api/website/'))
+    return (await handleWebsite(request, env, auth)) ?? json({ error: 'Endpoint not found.' }, 404)
+  if (pathname === '/api/assistant' || pathname.startsWith('/api/assistant/'))
+    return assistantRoute(request, env, auth)
   if (pathname === '/api/mail' || pathname === '/api/mail/count') return mailboxRoute(request, env, auth)
   if (pathname === '/api/mail/send') {
     if (request.method !== 'POST') throw new HttpError(405, 'Use POST.')
@@ -132,9 +151,10 @@ async function api(request: Request, env: Env, pathname: string) {
 
 export async function runScheduled(env: Env) {
   const state = await readWorkspace(env)
-  const jobs = [pruneAuth(env), pruneFiles(env)]
+  const jobs: Promise<unknown>[] = [pruneAuth(env), pruneFiles(env), pruneStudio(env), pruneDiagnostics(env)]
   if (state)
     jobs.push(
+      dispatchSupport(env),
       dispatchAutomation(env, state.workspace, {
         readWorkspace: async () => (await requireWorkspace(env)).workspace,
       }).then(() => undefined),
@@ -145,8 +165,35 @@ export async function runScheduled(env: Env) {
 
 export default {
   async fetch(request: Request, env: Env, _context?: ExecutionContext) {
-    const pathname = new URL(request.url).pathname
+    const { pathname, origin } = new URL(request.url)
     try {
+      const publicHost = Boolean(env.WEBSITE_ORIGIN && new URL(env.WEBSITE_ORIGIN).origin === origin)
+      if (pathname === '/support' || pathname === '/support/chat') return await publicSupport(request, env)
+      if (
+        publicHost ||
+        pathname === '/site' ||
+        pathname.startsWith('/site/') ||
+        pathname.startsWith('/landing/')
+      ) {
+        const clean = new Request(request)
+        clean.headers.delete('cookie')
+        clean.headers.delete('authorization')
+        return (
+          (await handleWebsite(clean, env, null, publicHost)) ?? new Response('Not found', { status: 404 })
+        )
+      }
+      if (pathname.startsWith('/agent/modules/')) {
+        const entry = catalog.find((item) => pathname === '/agent/modules/' + item.id)
+        if (!entry || !['GET', 'HEAD'].includes(request.method))
+          return new Response('Not found', { status: 404 })
+        return new Response(request.method === 'HEAD' ? null : agentBrief(entry), {
+          headers: {
+            'Content-Type': 'text/plain; charset=utf-8',
+            'X-Content-Type-Options': 'nosniff',
+            'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
+          },
+        })
+      }
       if (pathname === '/mcp') return await handleMcp(request, env)
       if (pathname === '/api' || pathname.startsWith('/api/')) return await api(request, env, pathname)
       return env.ASSETS ? await env.ASSETS.fetch(request) : new Response('Not found', { status: 404 })

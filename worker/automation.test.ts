@@ -1,8 +1,10 @@
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { createHmac } from 'node:crypto'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { emptyWorkspace, type Workspace } from '../src/model'
+import { emptyWorkspace, type Rule, type Workspace } from '../src/model'
+import { validateWorkflowDraft } from '../src/workflow-template'
+import { mergeScopedWorkspace, scopeWorkspace } from './access'
 import {
   acceptAutomationUnsubscribe,
   dispatchAutomation,
@@ -77,6 +79,25 @@ function testWorkspace(): Workspace {
 }
 
 const event: AutomationEvent = { id: 'contact-1-created', trigger: 'contact.created', contactId: 'contact-1' }
+const slackHook = 'https://hooks.slack.com/services/TEST/CHANNEL/NOT_A_REAL_SECRET'
+const mattermostHook = 'https://chat.example.com/hooks/NOT_A_REAL_SECRET'
+const slackRule: Rule = {
+  id: 'notify-slack',
+  name: 'Notify Slack',
+  trigger: 'contact.created',
+  stageId: '',
+  channel: 'chat',
+  provider: 'slack',
+  body: 'A contact was created.',
+  subject: '',
+  delayMinutes: 0,
+  enabled: true,
+}
+const migrations = new URL('../migrations/', import.meta.url)
+
+function applyMigration(sqlite: DatabaseSync, name: string) {
+  sqlite.exec(readFileSync(new URL(name, migrations), 'utf8'))
+}
 
 describe('workflow queue', () => {
   let sqlite: DatabaseSync
@@ -89,8 +110,10 @@ describe('workflow queue', () => {
     vi.setSystemTime(new Date('2026-12-15T17:00:00Z'))
     send.mockReset().mockResolvedValue({ messageId: 'email-123' })
     sqlite = new DatabaseSync(':memory:')
-    sqlite.exec(readFileSync(new URL('../migrations/0001_core.sql', import.meta.url), 'utf8'))
-    sqlite.exec(readFileSync(new URL('../migrations/0002_automation.sql', import.meta.url), 'utf8'))
+    for (const name of readdirSync(migrations)
+      .filter((name) => name.endsWith('.sql'))
+      .sort())
+      applyMigration(sqlite, name)
     workspace = testWorkspace()
     env = {
       DB: d1ForTest(sqlite),
@@ -150,7 +173,7 @@ describe('workflow queue', () => {
   })
 
   it('suppresses sends recorded while disabled and guards jobs against stale workspace writes', async () => {
-    await env.DB.batch(prepareAutomationStatements(env, workspace, event, 'could-not-write'))
+    await env.DB.batch(await prepareAutomationStatements(env, workspace, event, 'could-not-write'))
     expect(await listAutomationOutbox(env)).toEqual([])
     env.AUTOMATION_SEND_ENABLED = 'false'
     await enqueueAutomation(env, workspace, event)
@@ -171,6 +194,211 @@ describe('workflow queue', () => {
       unknownFields: ['unknown'],
     })
     expect(send).not.toHaveBeenCalled()
+  })
+
+  it('triggers one notification per matching deal rule and dispatches delayed chat and consented email separately', async () => {
+    const [contact] = workspace.contacts
+    const deal = {
+      id: 'deal-1',
+      title: 'Private deal title',
+      contactId: contact.id,
+      stageId: 'stage-1',
+      value: 450,
+      ownerId: 'administrator',
+      updatedAt: '',
+      notes: 'Private deal notes',
+    }
+    workspace.stages.push({
+      id: 'stage-1',
+      name: 'Qualified',
+      pipelineId: 'sales',
+      color: 'blue',
+      outcome: 'open',
+    })
+    const filteredRule: Rule = {
+      ...slackRule,
+      trigger: 'deal.created',
+      stageId: 'stage-1',
+      minimumAmount: 450,
+      body: '{{deal.id}} has value {{deal.value}} USD in {{deal.stage}}.',
+    }
+    workspace.rules = [
+      filteredRule,
+      { ...filteredRule, id: 'notify-mm', provider: 'mattermost', delayMinutes: 1 },
+      { ...filteredRule, id: 'above-threshold', minimumAmount: 451 },
+      { ...filteredRule, id: 'wrong-stage', stageId: 'stage-2' },
+      { ...workspace.rules[0], trigger: 'deal.created', delayMinutes: 2 },
+    ]
+    Object.assign(env, {
+      AUTOMATION_SLACK_WEBHOOK_URL: slackHook,
+      AUTOMATION_MATTERMOST_WEBHOOK_URL: mattermostHook,
+      AUTOMATION_MATTERMOST_ORIGIN: 'https://chat.example.com',
+    })
+    sqlite
+      .prepare('INSERT INTO workspace_state VALUES (1, ?, 1, ?, ?)')
+      .run(JSON.stringify(workspace), 'seed', '')
+    const fetchWebhook = vi.fn<typeof fetch>().mockImplementation(async () => new Response('ok'))
+    vi.stubGlobal('fetch', fetchWebhook)
+    const created = await mutateWorkspace(env as Env, () => ({ deals: [deal] }))
+    expect(await listAutomationOutbox(env)).toHaveLength(3)
+    expect(await dispatchAutomation(env, created.workspace)).toMatchObject({ accepted: 1 })
+    expect(fetchWebhook).toHaveBeenCalledTimes(1)
+    expect(fetchWebhook.mock.calls[0][0].toString()).toBe(slackHook)
+    expect(fetchWebhook.mock.calls[0][1]).toMatchObject({ method: 'POST', redirect: 'manual' })
+    expect(JSON.parse(String(fetchWebhook.mock.calls[0][1]?.body))).toMatchObject({
+      text: 'deal-1 has value 450.00 USD in Qualified.',
+    })
+    expect(send).not.toHaveBeenCalled()
+
+    vi.setSystemTime(Date.now() + 60_000)
+    expect(await dispatchAutomation(env, created.workspace)).toMatchObject({ accepted: 1 })
+    expect(fetchWebhook.mock.calls[1][0].toString()).toBe(mattermostHook)
+    expect(JSON.parse(String(fetchWebhook.mock.calls[1][1]?.body))).toEqual({
+      text: 'deal-1 has value 450.00 USD in Qualified.',
+    })
+
+    vi.setSystemTime(Date.now() + 60_000)
+    const revoked = { ...created.workspace, contacts: [{ ...contact, emailConsent: false }] }
+    expect(await dispatchAutomation(env, revoked)).toMatchObject({ skipped: 1 })
+    expect(send).not.toHaveBeenCalled()
+    expect((await listAutomationOutbox(env, { includeChat: false }))[0]).toMatchObject({
+      ruleId: 'rule-1',
+      status: 'skipped',
+    })
+    expect(JSON.stringify(await listAutomationOutbox(env))).not.toContain('NOT_A_REAL_SECRET')
+  })
+
+  it('honors a chat rate limit and stops retrying after an ambiguous provider response', async () => {
+    workspace.rules = [slackRule]
+    env.AUTOMATION_SLACK_WEBHOOK_URL = slackHook
+    const fetchWebhook = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'Retry-After': '120' } }))
+      .mockResolvedValueOnce(new Response('internal error with sensitive information', { status: 500 }))
+    vi.stubGlobal('fetch', fetchWebhook)
+    await enqueueAutomation(env, workspace, event)
+    expect(await dispatchAutomation(env, workspace)).toMatchObject({ retried: 1 })
+    vi.setSystemTime(Date.now() + 60_000)
+    await dispatchAutomation(env, workspace)
+    expect(fetchWebhook).toHaveBeenCalledTimes(1)
+    vi.setSystemTime(Date.now() + 60_000)
+    expect(await dispatchAutomation(env, workspace)).toMatchObject({ uncertain: 1 })
+    vi.setSystemTime(Date.now() + 600_000)
+    await dispatchAutomation(env, workspace)
+    expect(fetchWebhook).toHaveBeenCalledTimes(2)
+    const [delivery] = await listAutomationOutbox(env)
+    expect(delivery).toMatchObject({ status: 'uncertain', attempts: 2 })
+    expect(delivery.error).not.toContain('sensitive information')
+  })
+
+  it('skips an alert when its route rotates after enqueue and rejects a Mattermost URL outside its configured origin', async () => {
+    workspace.rules = [slackRule]
+    env.AUTOMATION_SLACK_WEBHOOK_URL = slackHook
+    const fetchWebhook = vi.fn<typeof fetch>()
+    vi.stubGlobal('fetch', fetchWebhook)
+    await enqueueAutomation(env, workspace, event)
+    env.AUTOMATION_SLACK_WEBHOOK_URL = slackHook + '_ROTATED'
+    expect(await dispatchAutomation(env, workspace)).toMatchObject({ skipped: 1 })
+
+    workspace.rules = [{ ...slackRule, provider: 'mattermost' }]
+    env.AUTOMATION_MATTERMOST_WEBHOOK_URL = mattermostHook
+    env.AUTOMATION_MATTERMOST_ORIGIN = 'https://different.example.com'
+    await enqueueAutomation(env, workspace, { ...event, id: 'new-contact' })
+    expect(await dispatchAutomation(env, workspace)).toMatchObject({ failed: 1 })
+    expect(fetchWebhook).not.toHaveBeenCalled()
+  })
+
+  it('withholds contact fields from chat templates and lets only administrators configure chat workflows', () => {
+    const hidden = { ...slackRule, body: '{{contact.email}} {{name}}' }
+    expect(validateWorkflowDraft(hidden)).toContain('contact.email')
+    expect(previewAutomation(hidden, workspace.contacts[0])).toMatchObject({
+      eligible: false,
+      body: '{{contact.email}} {{name}}',
+    })
+    const manager = {
+      id: 'manager',
+      name: 'Workflow manager',
+      email: 'manager@example.com',
+      active: true,
+      access: ['Workflows'],
+      role: 'manager',
+      quotaGB: 1,
+    } as Workspace['members'][number]
+    workspace.members = [manager, { ...manager, id: 'administrator', email: '', role: 'admin' }]
+    workspace.rules.push(slackRule)
+    const visible = scopeWorkspace(workspace, manager)
+    expect(visible.rules).toHaveLength(1)
+    expect(() =>
+      mergeScopedWorkspace(
+        workspace,
+        {
+          ...visible,
+          rules: [...visible.rules, { ...slackRule, id: 'another-slack-rule' }],
+        },
+        manager,
+      ),
+    ).toThrow('You cannot change this item in rules.')
+  })
+
+  it('reports webhook availability without exposing credentials and previews a chat rule without a contact', async () => {
+    env.AUTOMATION_SLACK_WEBHOOK_URL = slackHook
+    const fetchWebhook = vi.fn<typeof fetch>()
+    vi.stubGlobal('fetch', fetchWebhook)
+    const deps = {
+      readWorkspace: async () => workspace,
+      readScopedWorkspace: async () => workspace,
+      updateWorkspace: vi.fn(),
+      canAccess: () => true,
+      isAdmin: true,
+    }
+    const status = await handleIntegrations(
+      new Request('https://crm.example.com/api/integrations'),
+      env,
+      deps,
+    )
+    const availability = await status?.json()
+    expect(availability).toMatchObject({ workflowChat: { slack: true, mattermost: false } })
+    expect(JSON.stringify(availability)).not.toContain('NOT_A_REAL_SECRET')
+    const request = () =>
+      new Request('https://crm.example.com/api/automation/preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rule: slackRule }),
+      })
+    const preview = await handleIntegrations(request(), env, deps)
+    expect(await preview?.json()).toMatchObject({
+      eligible: true,
+      body: 'A contact was created.',
+      recipient: 'Configured channel',
+    })
+    await expect(handleIntegrations(request(), env, { ...deps, isAdmin: false })).rejects.toMatchObject({
+      status: 403,
+    })
+    expect(fetchWebhook).not.toHaveBeenCalled()
+  })
+
+  it('keeps preexisting delivery records when installing team chat workflows', async () => {
+    const legacy = new DatabaseSync(':memory:')
+    try {
+      applyMigration(legacy, '0002_automation.sql')
+      legacy.exec(
+        `
+        INSERT INTO automation_outbox (
+          id, event_id, rule_id, rule_name, contact_id, channel, provider, recipient, subject, body, status,
+          due_at, created_at, updated_at, attempts, provider_id
+        ) VALUES (
+          'legacy', 'old', 'rule', 'Old reminder', 'contact-1', 'sms', 'twilio', '+14155550135', '',
+          'A reminder.', 'accepted', 0, 0, 0, 2, 'previous-provider-id'
+        )
+        `,
+      )
+      applyMigration(legacy, '0006_workflow_chat.sql')
+      expect(await listAutomationOutbox({ ...env, DB: d1ForTest(legacy) })).toMatchObject([
+        { id: 'legacy', channel: 'sms', status: 'accepted', attempts: 2, providerId: 'previous-provider-id' },
+      ])
+    } finally {
+      legacy.close()
+    }
   })
 
   it('rechecks consent using the latest workspace before sending', async () => {
@@ -315,5 +543,219 @@ describe('workflow queue', () => {
     expect((await load()).posts).toMatchObject([
       { status: 'published', url: 'https://www.linkedin.com/feed/update/urn:li:share:123/' },
     ])
+  })
+
+  it.each([
+    ['Instagram', 'instagram', 'https://cdn.example.com/photo.jpg', 'image'],
+    ['TikTok', 'tiktok', 'https://cdn.example.com/clip.mp4', 'video'],
+    ['Facebook', 'facebook', '', ''],
+    ['LinkedIn', 'linkedin', 'https://cdn.example.com/photo.jpg', 'image'],
+  ] as const)(
+    'dispatches %s through Zernio, then reconciles the publish job once',
+    async (platform, network, mediaUrl, mediaType) => {
+      const audience = {
+        privacyLevel: 'PUBLIC_TO_EVERYONE',
+        allowComment: true,
+        allowDuet: false,
+        allowStitch: false,
+        contentPreviewConfirmed: true,
+        expressConsentGiven: true,
+        commercialContentType: 'none',
+        videoMadeWithAi: false,
+      } as const
+      workspace.posts.push({
+        id: 'post-social',
+        platform,
+        provider: 'zernio',
+        accountId: 'social-account',
+        fileId: '',
+        text: 'Latest updates',
+        scheduledAt: new Date(Date.now() - 60_000).toISOString(),
+        status: 'scheduled',
+        ...(mediaUrl ? { mediaUrl, mediaApproved: true } : {}),
+        ...(platform === 'TikTok' ? { tiktok: audience } : {}),
+      })
+      sqlite
+        .prepare('INSERT INTO workspace_state VALUES (1, ?, 1, ?, ?)')
+        .run(JSON.stringify(workspace), 'seed', '')
+      const platformEnv = { ...env, ZERNIO_API_KEY: 'mock-zernio', SOCIAL_PUBLISH_ENABLED: 'false' } as Env
+      const load = async () => (await requireWorkspace(platformEnv)).workspace
+      const update = (handler: Parameters<typeof mutateWorkspace>[1]) => mutateWorkspace(platformEnv, handler)
+      const submissions: { key: string | null; body: unknown }[] = []
+      let jobStatus = 'running'
+      const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (request, options) => {
+        const url = new URL(String(request))
+        expect(url.origin).toBe('https://api.zernio.com')
+        expect(new Headers(options?.headers).get('Authorization')).toBe('Bearer mock-zernio')
+        switch (url.pathname) {
+          case '/v2/accounts/social-account':
+            return Response.json({ id: 'social-account', platform: network, status: 'connected' })
+          case '/v2/accounts/social-account/publishing-limits':
+            expect(url.searchParams.get('mediaType')).toBe('video')
+            return Response.json({
+              platform: 'tiktok',
+              canPostMore: true,
+              creator: { nickname: 'Example creator' },
+              privacyLevels: [{ value: 'PUBLIC_TO_EVERYONE', label: 'Public' }],
+              postingLimits: {
+                interactionSettings: { allowComment: { enabled: true } },
+                maxVideoDurationSec: 600,
+              },
+            })
+          case '/v2/media/validations':
+            expect(JSON.parse(String(options?.body))).toEqual({ url: mediaUrl })
+            return Response.json({
+              valid: true,
+              type: mediaType,
+              platformLimits: { [network]: { withinLimit: true } },
+            })
+          case '/v2/posts':
+            submissions.push({
+              key: new Headers(options?.headers).get('Idempotency-Key'),
+              body: JSON.parse(String(options?.body)),
+            })
+            return Response.json({ id: 'remote-post', status: 'publishing' }, { status: 202 })
+          case '/v2/jobs/job_post_remote-post':
+            return Response.json({ id: 'job_post_remote-post', status: jobStatus })
+          case '/v2/posts/remote-post':
+            return Response.json({
+              id: 'remote-post',
+              platforms: [
+                {
+                  platform: network,
+                  accountId: 'social-account',
+                  status: 'published',
+                  platformPostUrl: `https://www.${network}.com/example-post`,
+                },
+              ],
+            })
+          default:
+            throw new Error(`Unexpected request to ${url.pathname}`)
+        }
+      })
+      vi.stubGlobal('fetch', fetchMock)
+      const before = await load()
+      await dispatchSocialPosts(platformEnv, before, update)
+      expect(fetchMock).not.toHaveBeenCalled()
+      platformEnv.SOCIAL_PUBLISH_ENABLED = 'true'
+      await Promise.all([
+        dispatchSocialPosts(platformEnv, before, update),
+        dispatchSocialPosts(platformEnv, before, update),
+      ])
+      expect(submissions).toEqual([
+        {
+          key: expect.stringMatching(/^[0-9a-f]{64}$/),
+          body: {
+            publishNow: true,
+            content: 'Latest updates',
+            platforms: [
+              {
+                platform: network,
+                accountId: 'social-account',
+                ...(platform === 'TikTok' ? { platformOptions: audience } : {}),
+              },
+            ],
+            ...(mediaUrl ? { mediaItems: [{ type: mediaType, url: mediaUrl }] } : {}),
+          },
+        },
+      ])
+      expect((await load()).posts[0].status).toBe('publishing')
+      platformEnv.SOCIAL_PUBLISH_ENABLED = 'false'
+      vi.setSystemTime(Date.now() + 60_000)
+      await dispatchSocialPosts(platformEnv, await load(), update)
+      expect((await load()).posts[0].status).toBe('publishing')
+      jobStatus = 'succeeded'
+      vi.setSystemTime(Date.now() + 60_000)
+      await dispatchSocialPosts(platformEnv, await load(), update)
+      expect((await load()).posts[0]).toMatchObject({
+        status: 'published',
+        url: `https://www.${network}.com/example-post`,
+      })
+      expect(submissions).toHaveLength(1)
+    },
+  )
+
+  it('bounds publishing time and allows a reviewed post to be removed or replaced by a fresh draft only', async () => {
+    const admin = {
+      id: 'administrator',
+      name: 'Admin',
+      email: '',
+      active: true,
+      role: 'admin',
+      access: [],
+      quotaGB: 1,
+    } as Workspace['members'][number]
+    workspace.members = [admin]
+    const item = {
+      id: 'old',
+      text: 'Pending',
+      platform: 'Facebook',
+      scheduledAt: new Date().toISOString(),
+      status: 'publishing',
+      fileId: '',
+      provider: 'zernio',
+      accountId: 'acct',
+    } as const
+    workspace.posts = [item]
+    sqlite
+      .prepare('INSERT INTO workspace_state VALUES (1, ?, 1, ?, ?)')
+      .run(JSON.stringify(workspace), 'seed', '')
+    const old = Date.now() - 86_400_000
+    sqlite
+      .prepare(
+        "INSERT INTO social_publish_attempts (post_id,fingerprint,status,updated_at,started_at,provider_post_id) VALUES ('old','stale','sending',?,?, 'remote')",
+      )
+      .run(Date.now(), old)
+    const crm = env as Env
+    expect(() => mergeScopedWorkspace(workspace, { ...workspace, posts: [] }, admin)).toThrow()
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    await dispatchSocialPosts(crm, workspace, (handler) => mutateWorkspace(crm, handler))
+    const current = (await requireWorkspace(crm)).workspace
+    expect(current.posts[0].status).toBe('review')
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(mergeScopedWorkspace(current, { ...current, posts: [] }, admin).posts).toHaveLength(0)
+    expect(() =>
+      mergeScopedWorkspace(current, { ...current, posts: [{ ...item, status: 'scheduled' }] }, admin),
+    ).toThrow()
+    const draft = { ...item, id: 'fresh', status: 'draft', scheduledAt: '' } as const
+    expect(mergeScopedWorkspace(current, { ...current, posts: [draft] }, admin).posts).toEqual([draft])
+  })
+
+  it('rejects CRM media and avoids retrying an uncertain Zernio submission', async () => {
+    const post = {
+      provider: 'zernio',
+      platform: 'Instagram',
+      status: 'scheduled',
+      accountId: 'instagram-account',
+      text: 'Publishable media',
+      scheduledAt: new Date(Date.now() - 60_000).toISOString(),
+      mediaApproved: true,
+    } as const
+    workspace.posts.push(
+      { ...post, id: 'crm-file', fileId: 'private-file' },
+      { ...post, id: 'crm-link', fileId: '', mediaUrl: 'https://crm.example.com/api/files/private-file.jpg' },
+      { ...post, id: 'public-link', fileId: '', mediaUrl: 'https://cdn.example.com/public.jpg' },
+    )
+    sqlite
+      .prepare('INSERT INTO workspace_state VALUES (1, ?, 1, ?, ?)')
+      .run(JSON.stringify(workspace), 'seed', '')
+    const platformEnv = { ...env, ZERNIO_API_KEY: 'mock-key', SOCIAL_PUBLISH_ENABLED: 'true' } as Env
+    const load = async () => (await requireWorkspace(platformEnv)).workspace
+    const update = (handler: Parameters<typeof mutateWorkspace>[1]) => mutateWorkspace(platformEnv, handler)
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (request) => {
+      const path = new URL(String(request)).pathname
+      if (path === '/v2/accounts/instagram-account')
+        return Response.json({ id: 'instagram-account', status: 'connected', platform: 'instagram' })
+      if (path === '/v2/media/validations') return Response.json({ valid: true, type: 'image' })
+      throw new Error('Connection dropped after sending')
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    await dispatchSocialPosts(platformEnv, await load(), update)
+    expect((await load()).posts.map(({ status }) => status)).toEqual(['failed', 'failed', 'review'])
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    vi.setSystemTime(Date.now() + 60_000)
+    await dispatchSocialPosts(platformEnv, await load(), update)
+    expect(fetchMock).toHaveBeenCalledTimes(3)
   })
 })

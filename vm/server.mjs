@@ -5,12 +5,17 @@ import { Readable, Writable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { resolve, extname, sep } from 'node:path'
 import { connect } from 'node:tls'
+import { isIP } from 'node:net'
 import { openDatabase, localFiles } from './storage.mjs'
 import app from '../worker/runtime.ts'
+import { readPublicPage } from './public-page.mjs'
 
 const host = process.env.HOST || '127.0.0.1'
 const port = Number(process.env.PORT || 8787)
 const origin = new URL(process.env.PUBLIC_URL || 'http://127.0.0.1:' + port).origin
+const website = process.env.WEBSITE_ORIGIN ? new URL(process.env.WEBSITE_ORIGIN) : null
+if (website && (website.protocol !== 'https:' || website.origin === origin || !process.env.PUBLIC_URL))
+  throw Error('Use a distinct WEBSITE_ORIGIN and set PUBLIC_URL for the CRM.')
 if (!process.env.ADMIN_TOKEN || process.env.ADMIN_TOKEN.length < 32)
   throw Error('Set ADMIN_TOKEN to a random secret with at least 32 characters.')
 if (!origin.startsWith('https://') && !['localhost', '127.0.0.1', '[::1]'].includes(new URL(origin).hostname))
@@ -43,7 +48,7 @@ const assets = {
           ? 'public, max-age=31536000, immutable'
           : 'no-cache',
         'Content-Security-Policy':
-          "default-src 'self'; base-uri 'self'; object-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; frame-ancestors 'none'",
+          "default-src 'self'; base-uri 'self'; object-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob: https:; frame-ancestors 'none'",
         'X-Content-Type-Options': 'nosniff',
         'Referrer-Policy': 'no-referrer',
         'X-Frame-Options': 'DENY',
@@ -53,6 +58,7 @@ const assets = {
 }
 const env = {
   ...process.env,
+  readPublicPage,
   DB,
   FILES: localFiles(directory),
   ASSETS: assets,
@@ -77,8 +83,10 @@ const ctx = {
 }
 const server = createServer(async (req, res) => {
   try {
-    const url = new URL(req.url, origin)
-    if (url.origin !== origin) {
+    const hostHeader = req.headers.host?.toLowerCase()
+    const requestOrigin = website && hostHeader === website.host ? website.origin : origin
+    const url = new URL(req.url, requestOrigin)
+    if (url.origin !== requestOrigin || (website && hostHeader !== new URL(requestOrigin).host)) {
       res.writeHead(400).end()
       return
     }
@@ -90,7 +98,19 @@ const server = createServer(async (req, res) => {
       )
         headers.set(name, String(value))
     }
-    headers.set('cf-connecting-ip', req.socket.remoteAddress || 'local')
+    const peer = req.socket.remoteAddress
+    const client = req.headers['x-real-ip']
+    // The explicitly trusted direct proxy must overwrite this header.
+    const trustedForm =
+      (url.pathname === '/support/chat' ||
+        url.pathname === '/site/submit' ||
+        /^\/landing\/[a-z0-9-]+\/submit$/.test(url.pathname)) &&
+      peer &&
+      peer === process.env.WEBSITE_PROXY_ADDRESS
+    headers.set(
+      'cf-connecting-ip',
+      trustedForm && typeof client === 'string' && isIP(client) ? client : peer || 'local',
+    )
     const init = { method: req.method, headers }
     if (req.method !== 'GET' && req.method !== 'HEAD')
       Object.assign(init, { body: Readable.toWeb(req), duplex: 'half' })

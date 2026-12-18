@@ -1,0 +1,76 @@
+﻿# Updating an existing CRM
+
+For v0.1.0 and older checkouts, open the [upgrade prompt](https://execution.associates/crm/#update) in the setup guide, or copy the text below to Claude Code or Codex in the existing checkout. Use a deployment operator who can access the host. Older versions lack the update script.
+
+> Update my existing Execution Managment CRM to the newest stable release at https://github.com/execution-associates/execution-managment/releases/latest. Identify my current version, deployment target (Cloudflare or VM), and any custom changes. Keep my existing domain, database, files, secrets, integrations and branding. Never display secrets or ask for them in chat. Verify a restorable backup and show me a rollback plan. Review the release notes and migrations, merge safely in a separate branch, and test before deploying. Ask before changing production. After approval, upgrade the existing deployment, verify /api/health, sign-in, existing data, Connect AI and Files, and tell me the installed version. Help me connect my preferred AI privately and test chat with a harmless question. If you lack access, tell me exactly what is missing.
+
+For v0.2.0, preserve the configured Cloudflare Worker name, production D1 ID, R2 bucket, domains, secrets, and email bindings. Merge the new route patterns from wrangler.jsonc. Confirm the correct account and database before applying pending migrations with `npm run cf:deploy`. Use `run_worker_first: true` when isolating a dedicated website hostname. On a VM, preserve the private environment, storage volume, compose project name and proxy. Rebuild the existing deployment using its original method. The VM applies pending migrations on startup. Never reset storage or re-run first-time provisioning to upgrade. A code rollback alone does not restore a database.
+
+After upgrading, check **Settings → General → Software updates**. The first tagged release with **Connect AI**, live CLI chat and **Create → New document / New spreadsheet** is v0.2.0. Follow GitHub releases for notifications.
+
+## Optional automatic updates
+
+A deployment operator can schedule stable releases on a VM or on the Linux machine that deploys a Cloudflare Worker. Updates start disabled. The web app has no access to the deployment machine or its credentials.
+
+## Check without deploying
+
+From the installed Git checkout, with Node 24.15+ and Git on your path, run the following command.
+
+```sh
+node scripts/release-update.mjs check
+```
+
+The command reads your current commit and calls the public [latest GitHub release endpoint](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) and GitHub Git service. It prints JSON with the installed version and any available release. It leaves the checkout, dependencies and deployment alone. A 404 means no public stable release was visible. An available release still needs to pass the deployment checks.
+
+This channel follows [official releases](https://github.com/execution-associates/execution-managment/releases) tagged `vX.Y.Z`. Maintainers must publish a full GitHub Release, bump the package version and keep tags immutable. Pushing code to main alone won't trigger an update. The updater uses the highest stable tag at HEAD, falling back to the version in package.json. It accepts only newer versions within the current major version and pins the advertised commit during the run. This trusts GitHub and the project's release maintainers to run code on your deployment host. There is no independent signing key verification. Use check-only mode for manual review, especially on 0.x releases where changes can still break compatibility.
+
+## Prepare the deployment host once
+
+1. Use a dedicated, persistent Linux checkout on `main` with origin `https://github.com/execution-associates/execution-managment.git`. Keep your private files ignored. The updater rejects forks, divergent history, local edits and untracked files. It permits one unstaged deployment config change in `wrangler.jsonc` for Cloudflare or `compose.yaml` for Compose. An upstream change to the relevant config pauses the upgrade for manual reconciliation. If your agent modifies the product source, schedule `check` and have it review and merge upstream changes in a separate branch.
+2. Set `CRM_UPDATE_ORIGIN` to the exact HTTPS CRM origin. The updater requires an unauthenticated `/api/health` response with `{"ok":true}` and follows no redirects. This confirms availability only. Verify the deployed version and test sign-in, files and key workflows separately.
+3. Set `CRM_UPDATE_BACKUP` to the absolute path of an executable backup script outside the checkout. It receives three arguments in order, the target (`vm` or `cloudflare`), previous commit SHA and candidate commit SHA. It runs before the checkout advances. Exit zero only after a verified snapshot. A missing or failing hook blocks the upgrade. For VM snapshots, pause writes, preserve the full SQLite data directory or volume including sidecars and blobs, then resume service even on error. For Cloudflare, coordinate backups of D1 and R2. Protect credentials, encryption keys and deployment configuration separately. Test a restore before enabling unattended updates. See the [operations guide](../DEPLOYMENT.md).
+4. Use a dedicated deployment account with the necessary permissions. Keep secrets in the host's private scheduler environment. The updater does not read CRM settings or load the app's .env file. Don't run the updater as root. Schedule a maintenance window and arrange alerts for failures. Test on an isolated installation first.
+
+### VM
+
+Use the [VM guide](vm.md) or [existing VM guide](existing-vm.md). Keep the original checkout directory and storage location. The example below assumes you already have a tested executable at the backup path.
+
+```sh
+export CRM_UPDATE_ORIGIN=https://crm.example.org
+export CRM_UPDATE_BACKUP=/opt/backups/snapshot-crm
+node scripts/release-update.mjs apply vm
+```
+
+- **Docker Compose** is the default. The deployment account needs noninteractive Docker access. Keep the original project name. If you previously ran with `-p exa-crm`, set `COMPOSE_PROJECT_NAME=exa-crm` in the scheduler environment. Verify the running workspace and its volume first. The updater requires a running workspace in that project, rebuilds the workspace image, then runs `docker compose up --no-build -d workspace`. It leaves the data volume in place.
+- **Native Node** requires npm and a running systemd system service. Set `CRM_UPDATE_SERVICE=execution-crm.service` before running the same command. Grant the deployment user noninteractive restart rights for that service only. The script uses `npm ci`, typechecks, builds, then restarts the service. VM migrations run at startup.
+
+### Cloudflare
+
+Follow the [Cloudflare guide](cloudflare.md) first. Use a trusted deployment machine with npm and the installation's existing Wrangler configuration, including the D1 UUID. Supply `CLOUDFLARE_ACCOUNT_ID` and a scoped `CLOUDFLARE_API_TOKEN` through the runner's secret store. Confirm the account, Worker, routes, R2 bucket and database manually. Use a persistent checkout that tracks what this runner has actually deployed. Avoid tasks that start by cloning the latest main branch each time.
+
+```sh
+export CRM_UPDATE_ORIGIN=https://crm.example.org
+export CRM_UPDATE_BACKUP=/opt/backups/snapshot-cloudflare
+node scripts/release-update.mjs apply cloudflare
+```
+
+After backup and fast-forward, the updater runs `npm ci`, typechecks and calls the project's `npm run cf:deploy`. This builds the web app, applies remote D1 migrations and deploys using the repository's Wrangler dependency. Worker cron cannot perform this job.
+
+## Opt in to a schedule
+
+After a successful rehearsal, use a daily timer on the deployment machine. For example, put the following in the deployment user's crontab after setting up that job's private environment and PATH. Change the checkout path and choose exactly one target. The example checks at 03:17 in the host timezone. Capture output through your scheduler and monitor nonzero exit codes.
+
+```cron
+17 3 * * * cd /srv/execution-managment && node scripts/release-update.mjs apply vm
+```
+
+Use `apply cloudflare` for Workers or `check` for notification-only monitoring. Remove the job to stop future checks. No GitHub token or CRM administrator token is needed for the release lookup.
+
+## Recovery and rollback
+
+The updater uses a fast-forward merge and an exclusive `crm-update.lock` in the Git directory. A failed deployment or health check leaves the recovery record in place. Scheduled runs stop until you investigate. No automatic database downgrade or destructive reset occurs.
+
+1. Disable the schedule and confirm no deployment process is still active. Inspect the record using `cat "$(git rev-parse --git-path crm-update.lock)"`. Save the previous commit in `current`, the candidate in `commit` and the backup reference from the hook log.
+2. Check actual service status, migration state and logs. A failed Worker deployment may have already applied migrations. If the new schema is healthy, finish the build and deployment manually from the verified candidate and test the application.
+3. To roll back, stop writes and preserve any post-upgrade data. Rebuild the previous commit in a separate clean checkout with the original private configuration. Keep the same data volume and project name on Compose. For Workers, restore the prior Worker version or deploy its prior build with the original bindings. Restore a matched database and files snapshot if required for schema compatibility. Reconcile any writes since the backup before reopening traffic.
+4. Confirm the running version matches the checkout used for scheduling, then test health, login and a private file download. Only after recovery, archive the lock outside the checkout. Leave the schedule disabled until the problematic release is resolved.

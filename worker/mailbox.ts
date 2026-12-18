@@ -91,7 +91,7 @@ export async function mailboxRoute(request: Request, env: Env, auth: AuthContext
 
   // Outbox entries belong to the company. Never include them in a team member's private mailbox.
   if (unified && member.role === 'admin' && (folder === 'messages' || folder === 'sent')) {
-    const workflowFilters = ["status='accepted'"]
+    const workflowFilters = ["status='accepted'", "channel IN ('email', 'sms')"]
     params.push(member.id)
     if (channel !== 'all') {
       workflowFilters.push('channel=?')

@@ -19,6 +19,24 @@ export interface Env extends AutomationEnv {
   INBOUND_EMAIL_SECRET?: string
   INBOX_SEND_DOMAIN?: string
   PUBLIC_URL?: string
+  WEBSITE_ORIGIN?: string
+  DIAGNOSTICS_URL?: string
+  META_APP_SECRET?: string
+  META_VERIFY_TOKEN?: string
+  META_PAGE_ID?: string
+  META_PAGE_TOKEN?: string
+  SUPPORT_TOKEN?: string
+  SUPPORT_INBOX_EMAIL?: string
+  SUPPORT_SMS_ENABLED?: string
+  readPublicPage?: (url: URL, signal: AbortSignal) => Promise<Response>
+  COMPOSIO_SLACK_CONNECTED_ACCOUNT_ID?: string
+  COMPOSIO_SLACK_CHANNEL_ID?: string
+  COMPOSIO_SLACK_TOOL_VERSION?: string
+  COMPOSIO_SLACK_USER_ID?: string
+  OPENROUTER_API_KEY?: string
+  OPENROUTER_MODEL?: string
+  CHEAPERINFERENCE_API_KEY?: string
+  CHEAPERINFERENCE_MODEL?: string
   TWILIO_AUTH_TOKEN?: string
   TWILIO_INBOX_EMAIL?: string
 }
@@ -90,10 +108,10 @@ function triggeredEvents(before: Workspace, after: Workspace, writeId: string): 
   }
   for (const deal of after.deals) {
     const previous = oldDeals.get(deal.id)
-    if (previous && previous.stageId !== deal.stageId)
+    if (!previous || previous.stageId !== deal.stageId)
       events.push({
-        id: `stage:${deal.id}:${writeId}`,
-        trigger: 'deal.stage_changed',
+        id: `${!previous ? 'deal' : 'stage'}:${deal.id}:${writeId}`,
+        trigger: previous ? 'deal.stage_changed' : 'deal.created',
         contactId: deal.contactId,
         dealId: deal.id,
         stageId: deal.stageId,
@@ -101,12 +119,13 @@ function triggeredEvents(before: Workspace, after: Workspace, writeId: string): 
   }
   for (const project of after.projects) {
     const deal = deals.get(project.dealId)
-    if (!oldProjects.has(project.id) && deal)
+    if (!oldProjects.has(project.id))
       events.push({
         id: `project:${project.id}:${writeId}`,
         trigger: 'project.created',
-        contactId: deal.contactId,
-        dealId: deal.id,
+        contactId: deal?.contactId ?? '',
+        dealId: deal?.id,
+        projectId: project.id,
         projectName: project.name,
       })
   }
@@ -180,13 +199,19 @@ export async function writeWorkspace(
   workspace: Workspace,
   options: {
     sessionHash?: string
+    internalNotificationsOnly?: boolean
     retainSessionFor?: string
     writes?: (writeId: string) => D1PreparedStatement[]
   } = {},
 ): Promise<WorkspaceState | null> {
   const document = JSON.stringify(validateWorkspace(workspace))
-  if (new TextEncoder().encode(document).byteLength > 1_500_000)
-    throw new HttpError(413, 'The workspace exceeds its document size limit.')
+  const documentSize = new TextEncoder().encode(document).byteLength
+  if (options.internalNotificationsOnly && documentSize > 1_200_000)
+    throw new HttpError(
+      503,
+      'Online inquiries are temporarily unavailable. Please contact the business directly.',
+    )
+  if (documentSize > 1_500_000) throw new HttpError(413, 'The workspace exceeds its document size limit.')
   const now = new Date().toISOString()
   const writeId = crypto.randomUUID()
   const params = [document, writeId, now, current.revision]
@@ -201,8 +226,13 @@ export async function writeWorkspace(
     last_write = ?, updated_at = ? WHERE id = 1 AND revision = ?${sessionCheck}`,
   ).bind(...params)
   const automation = []
+  // An anonymous visitor can supply an existing customer's email. The form
+  // cannot authorize triggering customer messages, even with prior consent.
+  const automationWorkspace = options.internalNotificationsOnly
+    ? { ...workspace, rules: workspace.rules.filter((rule) => rule.channel === 'chat') }
+    : workspace
   for (const event of triggeredEvents(current.workspace, workspace, writeId)) {
-    automation.push(...(await prepareAutomationStatements(env, workspace, event, writeId)))
+    automation.push(...(await prepareAutomationStatements(env, automationWorkspace, event, writeId)))
   }
   const retained =
     options.sessionHash && options.retainSessionFor

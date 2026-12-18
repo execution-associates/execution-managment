@@ -367,22 +367,23 @@ try {
   await visible(mediaName)
 
   await navigate('Social calendar')
-  await visible('LinkedIn publishing unavailable')
+  await visible('No publishing connection')
   const newPost = () => press('New post', page.locator('.page-heading'))
   await newPost()
   assert.ok(await field('Status', dialog).locator('option[value="scheduled"]').isDisabled())
-  await choose('Media', mediaName, dialog)
-  await visible(
-    'LinkedIn scheduling supports text-only posts. Save this post as a draft to keep its media.',
-    dialog,
-  )
+  await dialog
+    .locator('label')
+    .filter({ hasText: 'CRM file for planning' })
+    .locator('select')
+    .selectOption({ label: mediaName })
+  await visible('Scheduled publishing is paused or unavailable.', dialog)
   await fill('Post text', 'Museum opening announcement', dialog)
   await fill('Planned time', '', dialog)
   await submit('Save draft')
   await visible('Unscheduled posts')
   await agenda('Museum opening announcement').click()
   await choose('Platform', 'Instagram', dialog)
-  assert.equal(await field('Status', dialog).locator('option[value="scheduled"]').count(), 0)
+  assert.ok(await field('Status', dialog).locator('option[value="scheduled"]').isDisabled())
   await fill('Post text', 'Museum opening announcement with gallery hours', dialog)
   await fill('Planned time', date.today + 'T15:20', dialog)
   await submit('Save draft')
@@ -466,6 +467,7 @@ try {
   )
 
   await page.setViewportSize({ width: 390, height: 844 })
+  await button('Open navigation').waitFor()
   for (const section of ['Overview', 'Contacts', 'Pipeline', 'Projects', 'Calendar', 'Social calendar']) {
     await navigate(section)
     assert.ok(

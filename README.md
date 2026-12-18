@@ -2,6 +2,10 @@
 
 A self-hosted CRM and team workspace by Execution Associates. Each installation runs one company. Choose Cloudflare Workers with D1 and private R2, or one VM with SQLite and a private data directory. Both use the same React UI, HTTP API, authorization checks, and scheduled jobs.
 
+## Already installed?
+
+[Copy the upgrade prompt](https://execution.associates/crm/#update) for Claude Code or Codex, or read the [upgrade guide](docs/updates.md). Version 0.2.0 adds **Overview → Connect AI** for API keys and live CLI chat. **Create** and **Files** both offer [documents and spreadsheets](docs/office.md) with Word and Excel export.
+
 ## Start here
 
 Use the [interactive setup guide](https://execution.associates/crm) or pick a walkthrough below. A GitHub account is optional for downloading the public source.
@@ -40,7 +44,7 @@ Admins can reopen setup from Overview while the workspace has no pipeline. Setti
 
 - **Inbox → Connect accounts** opens Cloudflare Email, Twilio or TextLink setup. **All messages** combines your incoming and sent messages. Choose Email or Texts to narrow the list, then filter or search within that channel. Admins also see workflow sends accepted by providers, including historical sends. Acceptance does not confirm delivery. Other members' private messages stay in their own inboxes.
 - **Compose** and **Reply** send email. Text sending runs through Workflows. Twilio can route incoming texts to a designated member after [webhook setup](DEPLOYMENT.md#receive-text-messages-in-inbox). TextLink supports outgoing workflow texts only.
-- **Social calendar → Connect accounts** opens LinkedIn publishing setup through Composio. **Payments → Connect Stripe** opens Checkout setup. These dialogs keep your draft in place. Publishing and payments each require provider configuration. Connecting a publishing account does not import direct messages.
+- **Social calendar → Connect accounts** offers AdaptlyPost, RobinReach and Zernio for Instagram, Facebook Pages and LinkedIn. Use Zernio for TikTok. The calendar also supports text posts through an existing Composio LinkedIn connection. **Payments → Connect Stripe** opens Checkout setup. See the [social publishing guide](docs/social.md).
 
 ## Add an employee
 
@@ -52,6 +56,24 @@ Admins can reopen setup from Overview while the workspace has no pipeline. Setti
 Mail routes to the exact address of an active member with Inbox access. The workspace supplies an application inbox and calendar. R2 stores bytes. No Google account, IMAP server or Google Calendar sync is created. Turning off a member revokes sessions and pending invitations. Existing records remain stored.
 
 ## Connect a preferred AI assistant
+
+Administrators can open **AI studio** in the header or **Settings → General**. Try “Make the buttons blue” locally, pair an agent with MCP, or connect a model through OpenRouter or CheaperInference. Review changes before saving. [Set up AI studio](docs/studio.md).
+
+Open **Settings → General → [Module marketplace](docs/marketplace.md)** for industry starter kits, agent handoffs and module setup. The [visual workflow designer](docs/workflows.md) lets you branch, preview and save paused sequences.
+
+**[Customer support](docs/support.md)** brings website chat, Facebook Messenger, Twilio SMS and Cloudflare Email into one admin desk. Choose manual replies, a connected model or a Codex or Claude CLI runner. Email always requires review. Other channels support optional automatic replies and human takeover.
+
+Write proposals and build budgets in **Files → New document** or **New spreadsheet**. Save versions privately or share them with your team. [Editor features and limitations](docs/office.md).
+
+[Bring an existing site](docs/site-migration.md) by pasting its public URL. Generate campaign pages at `/landing/<slug>`, or ask your coding agent for a custom design and separate website repository.
+
+For an exported site, [preview and verify CRM link changes](docs/site-links.md) before switching hosts.
+
+[Diagnostics](docs/diagnostics.md) keeps counts local by default. Sharing requires a configured endpoint and administrator opt-in. [Stable release updates](docs/updates.md) are optional for Cloudflare and VM installations. Customized forks can check releases and merge changes manually.
+
+The optional [website builder](docs/website.md) in **Create → Website** publishes a site with inquiry capture, sales pipeline routing and booking requests. Try the public page at `/site` or plan separate website and CRM addresses in **Domains**. No model or separate website subscription is required. Hosting, domain and third-party charges may apply.
+
+Use [Workflows](docs/workflows.md) to build delayed email, SMS, Slack and Mattermost sequences. A new trigger or action can be developed in a trusted checkout with the Advanced CLI export.
 
 Set a separate `MCP_TOKEN` of at least 32 random characters. Use a client that supports remote MCP over HTTP with a custom bearer credential. Set the endpoint to `https://your-host/mcp`, with the token in its credential store. A local assistant can use the loopback URL. A hosted assistant must be able to reach the endpoint over HTTPS. If the client sends an Origin header from a different site, allow the exact trusted origin with `MCP_ORIGIN`.
 
@@ -65,6 +87,13 @@ Optional `MCP_SCOPES` grants workspace-wide permissions, comma-separated. Enable
 | `contacts:write` | create_contact with consent disabled |
 | `tasks:read` | list_projects and list_tasks |
 | `tasks:write` | create_task |
+| `deals:read` | list_deals with optional stage filter |
+| `modules:read` | module_catalog and module_guide |
+| `website:draft` | draft_landing_page for new campaign drafts |
+| `studio:chat` | studio_read and studio_reply for a paired admin request |
+| `workflows:draft` | workflow_schema and draft_workflows, paused only |
+| `social:draft` | draft_social_post, without scheduling |
+| `slack:read` | read_slack_channel for one configured channel through Composio |
 
 The MCP client has no direct mail, payment, publish or credential tools. Keep the bootstrap token and provider secrets out of prompts. No model is bundled.
 

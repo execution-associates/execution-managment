@@ -41,10 +41,11 @@ export default function Overview({
   me,
   save,
   create,
+  website,
   setup,
   demo,
   theme,
-}: PageProps & { create: () => void; setup: () => void; theme: 'light' | 'dark' }) {
+}: PageProps & { create: () => void; setup: () => void; website: () => void; theme: 'light' | 'dark' }) {
   const [offset, setOffset] = useState(0)
   const [selectedFilter, setFilter] = useState<Filter>('All')
   const dark = theme === 'dark'
@@ -252,6 +253,16 @@ export default function Overview({
             )}
           </h1>
           <div className="welcome-bottom">
+            {me.role === 'admin' && (
+              <button onClick={() => go('Settings', 'ai')}>
+                Connect AI <ArrowUpRight size={16} />
+              </button>
+            )}
+            {me.role === 'admin' && (
+              <button onClick={website}>
+                Website builder <ArrowUpRight size={16} />
+              </button>
+            )}
             {me.role === 'admin' && (!data.pipelines.length || data.proposal) && (
               <button onClick={setup}>
                 {data.proposal ? 'Review setup' : 'Open setup'} <ArrowUpRight size={16} />

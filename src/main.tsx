@@ -1,12 +1,16 @@
-import { useState, useEffect, useRef, type ReactNode } from 'react'
+import { lazy, Suspense, useState, useEffect, useRef, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   ArrowUpRight,
+  FileText,
+  Sheet,
   Kanban,
   LogOut,
   Plus,
   RefreshCw,
   Search,
+  Sparkles,
+  Globe,
   Settings as Gear,
   UserPlus,
   X,
@@ -33,8 +37,29 @@ import Settings, { Payments } from './Settings'
 import { AppearanceOptions, MenuSwitch, ThemeSwitch, useAppearance } from './Appearance'
 import { icons, Navigation, sectionTitle as title } from './Navigation'
 import './shell.css'
+import Assistant from './AssistantPanel'
+import type { PageChoice } from './WebsiteHome'
+const WebsiteHome = lazy(() => import('./WebsiteHome'))
+const SiteBuilder = lazy(() => import('./SiteBuilder'))
+const Marketplace = lazy(() => import('./Marketplace'))
+const SupportDesk = lazy(() => import('./SupportDesk'))
+import { useDiagnostics } from './Diagnostics'
+import { catalog, type ModuleTarget } from './module-catalog'
+import './studio.css'
 
-type Overlay = 'search' | 'create' | 'contact' | 'deal' | 'profile'
+import type { Connection } from './AIConnections'
+type Overlay =
+  | Connection
+  | 'search'
+  | 'create'
+  | 'contact'
+  | 'deal'
+  | 'profile'
+  | 'assistant'
+  | 'website'
+  | 'editor'
+  | 'marketplace'
+  | 'support'
 const demoKey = 'execution-managment.sample.v2'
 function getDemo() {
   const saved = localStorage.getItem(demoKey)
@@ -54,6 +79,33 @@ function App() {
   )
   const appearance = useAppearance(snapshot?.memberId, demo)
   const [overlay, setOverlay] = useState<Overlay>()
+  const [choice, selectPage] = useState<PageChoice>({ slug: '' })
+  const [siteMode, siteStart] = useState<'site' | 'migration' | 'landing'>('site')
+  const [brief, prepare] = useState({ text: '', advanced: false })
+  const [designerRequested, designer] = useState(false)
+  useDiagnostics(section, !!snapshot && !demo)
+  function edit(choice: PageChoice) {
+    selectPage(choice)
+    setOverlay('editor')
+  }
+  function ask(text: string, slug = '', advanced = false) {
+    prepare({ text, advanced })
+    selectPage({ slug })
+    setOverlay('assistant')
+  }
+  function launch(target: ModuleTarget) {
+    if (target === 'designer') {
+      go('Workflows')
+      designer(true)
+    } else if (target === 'support') setOverlay('support')
+    else if (target === 'social') go('Social')
+    else if (target === 'slack') go('Workflows')
+    else if (target === 'custom') ask(catalog.find((m) => m.target === target)!.instruction, '', true)
+    else if (target !== 'kit') {
+      siteStart(target)
+      setOverlay('website')
+    }
+  }
   const [search, query] = useState('')
   const [target, focus] = useState<{ id: string; visit: number }>()
   const openId = target?.id
@@ -78,6 +130,10 @@ function App() {
   }, [snapshot, demo])
   const saving = useRef(false)
   const close = () => {
+    selectPage({ slug: '' })
+    prepare({ text: '', advanced: false })
+    siteStart('site')
+    designer(false)
     setOverlay(undefined)
     query('')
   }
@@ -219,6 +275,10 @@ function App() {
         return
       }
     }
+    if (location.hostname === 'crm-demo.execution.associates') {
+      location.replace('/')
+      return
+    }
     sessionStorage.setItem('execution-signin', '1')
     sessionStorage.removeItem('execution-sample')
     close()
@@ -304,20 +364,28 @@ function App() {
         {...props}
         theme={appearance.theme}
         create={() => setOverlay('create')}
+        website={() => setOverlay('website')}
         setup={() => setSetup(true)}
       />
     ),
     Contacts: <Contacts {...props} openId={openId} />,
     Pipeline: <Pipeline {...props} openId={openId} />,
     Projects: <Projects {...props} />,
-    Files: <Files {...props} />,
+    Files: <Files {...props} openId={openId} />,
     Inbox: <Inbox {...props} openId={openId} />,
     Social: <Calendar {...props} />,
     Calendar: <Calendar {...props} openId={openId} />,
-    Workflows: <Workflows {...props} />,
+    Workflows: (
+      <Workflows
+        {...props}
+        designerRequested={designerRequested}
+        onDesignerOpened={() => designer(false)}
+        describe={() => setOverlay('assistant')}
+      />
+    ),
     Payments: <Payments {...props} />,
     Team: <Team {...props} />,
-    Settings: <Settings {...props} openId={openId} setup={() => setSetup(true)} />,
+    Settings: <Settings {...props} openId={openId} setup={() => setSetup(true)} openStudio={setOverlay} />,
   }
   return (
     <div className={'shell' + (active === 'Overview' ? ' home' : '')} data-menu={appearance.position}>
@@ -335,6 +403,17 @@ function App() {
               <span>Search</span>
               <kbd>{navigator.platform.includes('Mac') ? '\u2318' : 'Ctrl'} K</kbd>
             </button>
+            {me.role === 'admin' && (
+              <button
+                className="icon-btn studio-open"
+                aria-label="Open AI studio"
+                title="AI chat · Ask about your CRM or request changes"
+                onClick={() => setOverlay('assistant')}
+              >
+                <Sparkles />
+                <span>AI chat</span>
+              </button>
+            )}
             <MenuSwitch appearance={appearance} />
             <ThemeSwitch appearance={appearance} />
             {!demo && (
@@ -360,6 +439,53 @@ function App() {
         </header>
         <main key={`${active}:${target?.visit ?? 0}`}>{pages[active]}</main>
       </div>
+      <Suspense
+        fallback={
+          <div role="status" className="toast">
+            Opening module…
+          </div>
+        }
+      >
+        {me.role === 'admin' && overlay === 'support' && <SupportDesk onClose={close} demo={demo} />}
+        {me.role === 'admin' && overlay === 'marketplace' && (
+          <Marketplace
+            {...props}
+            onClose={close}
+            launch={launch}
+            ask={(text, advanced) => ask(text, '', advanced)}
+          />
+        )}
+        {me.role === 'admin' && overlay === 'website' && (
+          <WebsiteHome demo={demo} initial={siteMode} onClose={close} edit={edit} ask={ask} />
+        )}
+        {me.role === 'admin' && overlay === 'editor' && (
+          <SiteBuilder
+            key={choice.slug}
+            {...props}
+            onClose={close}
+            page={choice.slug}
+            startTab={choice.tab}
+            suggestedCopy={choice.copy}
+            back={() => setOverlay('website')}
+          />
+        )}
+      </Suspense>
+      {me.role === 'admin' &&
+        (overlay === 'assistant' ||
+          overlay === 'openrouter' ||
+          overlay === 'cheaperinference' ||
+          overlay === 'codex' ||
+          overlay === 'claude') && (
+          <Assistant
+            {...props}
+            onClose={close}
+            appearance={appearance}
+            initialMessage={brief.text}
+            initialConnection={overlay === 'assistant' ? undefined : overlay}
+            advanced={brief.advanced}
+            website={(copy) => (copy ? edit({ slug: choice.slug, copy }) : setOverlay('website'))}
+          />
+        )}
       {overlay === 'search' && (
         <Modal title="Search workspace" onClose={close}>
           <input
@@ -370,13 +496,62 @@ function App() {
             onChange={(e) => query(e.target.value)}
           />
           <div className="result-list">
+            {me.role === 'admin' && 'customer support chat chatbot'.includes(search.toLowerCase()) && (
+              <button onClick={() => setOverlay('support')}>
+                Customer support<small>Chatbot</small>
+              </button>
+            )}
+            {me.role === 'admin' && 'modules marketplace industry kits'.includes(search.toLowerCase()) && (
+              <button onClick={() => setOverlay('marketplace')}>
+                Module marketplace<small>Starter kits</small>
+              </button>
+            )}
+            {me.role === 'admin' && 'website'.includes(search.toLowerCase()) && (
+              <button onClick={() => setOverlay('website')}>
+                Website<small>Builder</small>
+              </button>
+            )}
+            {me.role === 'admin' &&
+              'connect ai api key openrouter cheaperinference cli claude code codex sign in chatgpt'.includes(
+                search.toLowerCase(),
+              ) && (
+                <button onClick={() => go('Settings', 'ai')}>
+                  Connect AI<small>API keys and CLI</small>
+                </button>
+              )}
+            {me.role === 'admin' && 'ai studio'.includes(search.toLowerCase()) && (
+              <button onClick={() => setOverlay('assistant')}>
+                AI studio<small>Assistant</small>
+              </button>
+            )}
+            {can('Files') && search.trim() && 'word document docx'.includes(search.trim().toLowerCase()) && (
+              <button onClick={() => go('Files', 'docx')}>
+                New document<small>Word · .docx</small>
+              </button>
+            )}
+            {can('Files') &&
+              search.trim() &&
+              'excel spreadsheet xlsx'.includes(search.trim().toLowerCase()) && (
+                <button onClick={() => go('Files', 'xlsx')}>
+                  New spreadsheet<small>Excel · .xlsx</small>
+                </button>
+              )}
             {matches.map((x) => (
               <button key={x.section + x.id} onClick={() => go(x.section, x.id || undefined)}>
                 {x.label}
                 <small>{x.detail}</small>
               </button>
             ))}
-            {!matches.length && <div className="empty">No results found.</div>}
+            {!matches.length &&
+              !(
+                me.role === 'admin' &&
+                [
+                  'modules marketplace industry kits',
+                  'website',
+                  'ai studio',
+                  'customer support chat chatbot',
+                ].some((x) => x.includes(search.toLowerCase()))
+              ) && <div className="empty">No results found.</div>}
           </div>
         </Modal>
       )}
@@ -423,6 +598,17 @@ function App() {
       {overlay === 'create' && (
         <Modal title="Create" onClose={close}>
           <div className="result-list">
+            {me.role === 'admin' && (
+              <button onClick={() => setOverlay('website')}>
+                <Globe />
+                Website
+              </button>
+            )}
+            {me.role === 'admin' && (
+              <button onClick={() => setOverlay('marketplace')}>
+                <Sparkles /> Module marketplace
+              </button>
+            )}
             {can('Contacts') && (
               <button onClick={() => setOverlay('contact')}>
                 <UserPlus />
@@ -434,6 +620,16 @@ function App() {
                 <Kanban />
                 {data.stages.length ? 'New deal' : 'Set up a pipeline'}
               </button>
+            )}
+            {can('Files') && (
+              <>
+                <button onClick={() => go('Files', 'docx')}>
+                  <FileText /> New document <small>Word · .docx</small>
+                </button>
+                <button onClick={() => go('Files', 'xlsx')}>
+                  <Sheet /> New spreadsheet <small>Excel · .xlsx</small>
+                </button>
+              </>
             )}
             {(['Projects', 'Calendar', 'Social', 'Workflows', 'Team'] as Section[]).filter(can).map((s) => {
               const Icon = icons[s]

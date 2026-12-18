@@ -1,0 +1,120 @@
+import { digest, HttpError, json, readJsonObject, requiredText } from './http'
+import { requireWorkspace, type Env, type AuthContext } from './platform'
+import { parseSuggestion, systemPrompt } from '../src/assistant'
+import { sections } from './access'
+
+const ttl = 15 * 60_000
+export const canPair = (env: Env) =>
+  Boolean(
+    env.MCP_TOKEN &&
+    env.MCP_TOKEN.length >= 32 &&
+    env.MCP_TOKEN !== env.ADMIN_TOKEN &&
+    env.MCP_TOKEN !== env.DEV_TOKEN &&
+    env.MCP_SCOPES?.split(/[\s,]+/).includes('studio:chat'),
+  )
+export async function pruneStudio(env: Env) {
+  await env.DB.prepare('DELETE FROM studio_clients WHERE expires_at<=?').bind(Date.now()).run()
+  await env.DB.prepare('DELETE FROM studio_turns WHERE expires_at <= ?').bind(Date.now()).run()
+}
+async function pairHash(value: unknown) {
+  if (typeof value !== 'string' || !/^[a-f0-9-]{36}$/.test(value))
+    throw new HttpError(400, 'Invalid chat code.')
+  return digest(value)
+}
+export async function pairedChat(
+  request: Request,
+  env: Env,
+  auth: AuthContext,
+  client?: { pair_hash: string; client: string },
+) {
+  if (!client && !canPair(env)) throw new HttpError(403, 'Enable studio:chat on your MCP connection first.')
+  const body = await readJsonObject(request, client ? 160000 : 12000)
+  const session = auth.sessionHash
+  if (client && client.client !== body.client) throw new HttpError(409, 'Pair the selected CLI first.')
+  const hash = client?.pair_hash ?? (await pairHash(body.code))
+  if (body.action === 'cancel') {
+    await env.DB.prepare('DELETE FROM studio_turns WHERE session_hash=? AND pair_hash=? AND turn_id=?')
+      .bind(session, hash, requiredText(body.id, 'turn', 36))
+      .run()
+    return json({ ok: true })
+  }
+  if (body.action === 'ask') {
+    const section = sections.find((s) => s === body.section) ?? 'Overview'
+    const question = requiredText(body.message, 'request', 4000)
+    const history =
+      client && Array.isArray(body.history)
+        ? body.history
+            .slice(-8)
+            .map((item) => ({
+              role: item?.role === 'assistant' ? 'assistant' : 'user',
+              content: requiredText(item?.content, 'chat message', 5000),
+            }))
+        : []
+    const id = crypto.randomUUID()
+    await env.DB.prepare(
+      'INSERT INTO studio_turns(session_hash,pair_hash,turn_id,prompt,expires_at) VALUES(?,?,?,?,?) ON CONFLICT(session_hash) DO UPDATE SET pair_hash=excluded.pair_hash,turn_id=excluded.turn_id,prompt=excluded.prompt,expires_at=excluded.expires_at,answer=NULL',
+    )
+      .bind(session, hash, id, JSON.stringify({ section, question, history }), Date.now() + ttl)
+      .run()
+    return json({ id })
+  }
+  if (body.action !== 'poll') throw new HttpError(400, 'Invalid chat request.')
+  const id = requiredText(body.id, 'turn', 36)
+  const row = await env.DB.prepare(
+    'SELECT answer FROM studio_turns WHERE session_hash=? AND pair_hash=? AND turn_id=? AND expires_at>?',
+  )
+    .bind(session, hash, id, Date.now())
+    .first<{ answer: string | null }>()
+  if (!row) throw new HttpError(410, 'Request expired or replaced. Send a new message.')
+  if (!row.answer) return json({ waiting: true })
+  try {
+    return json({ answer: parseSuggestion(row.answer, auth.state.workspace) })
+  } catch {
+    throw new HttpError(409, 'The workspace changed. Ask your agent for an updated proposal.')
+  }
+}
+
+const liveSession =
+  'EXISTS (SELECT 1 FROM member_sessions s WHERE s.token_hash=studio_turns.session_hash AND s.revoked_at IS NULL AND s.expires_at>?)'
+export async function pairedTool(env: Env, args: Record<string, unknown>, reply: boolean) {
+  return studioTurn(env, await pairHash(args.code), args, reply)
+}
+export async function studioTurn(env: Env, hash: string, args: Record<string, unknown>, reply: boolean) {
+  const now = new Date().toISOString()
+  const row = await env.DB.prepare(
+    'SELECT turn_id,prompt,s.member_id FROM studio_turns JOIN member_sessions s ON s.token_hash=session_hash WHERE pair_hash=? AND answer IS NULL AND studio_turns.expires_at>? AND s.revoked_at IS NULL AND s.expires_at>?',
+  )
+    .bind(hash, Date.now(), now)
+    .first<{ turn_id: string; prompt: string; member_id: string }>()
+  if (!row) return { status: 'no_pending_request' }
+  const { workspace } = await requireWorkspace(env)
+  if (
+    !workspace.members.some(
+      (member) => member.id === row.member_id && member.active && member.role === 'admin',
+    )
+  )
+    return { status: 'no_pending_request' }
+  const { section, question, history } = JSON.parse(row.prompt)
+  if (!reply)
+    return {
+      turnId: row.turn_id,
+      question,
+      ...(history?.length ? { history } : {}),
+      format: systemPrompt(workspace, section),
+    }
+  if (args.turnId !== row.turn_id) throw new HttpError(409, 'The pending message changed.')
+  const answer = requiredText(args.answer, 'JSON answer', 30000)
+  try {
+    parseSuggestion(answer, workspace)
+  } catch {
+    throw new HttpError(400, 'Invalid answer. Use the requested JSON format and valid fields.')
+  }
+  const written = await env.DB.prepare(
+    'UPDATE studio_turns SET answer=?,prompt=? WHERE pair_hash=? AND turn_id=? AND answer IS NULL AND expires_at>? AND ' +
+      liveSession,
+  )
+    .bind(answer, '{}', hash, row.turn_id, Date.now(), new Date().toISOString())
+    .run()
+  if (!written.meta.changes) throw new HttpError(409, 'The message expired or already has a reply.')
+  return { status: 'submitted_for_review' }
+}

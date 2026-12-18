@@ -11,6 +11,7 @@ const menus = [
   ['side', 'Side', PanelLeft],
   ['auto', 'Theme default', Settings2],
 ] as const
+const accents = [['default'], ['blue'], ['black'], ['teal'], ['violet']] as const
 type Appearance = ReturnType<typeof useAppearance>
 
 export function useMedia(media: MediaQueryList) {
@@ -70,6 +71,10 @@ export function useAppearance(memberId?: string, demo = false) {
   const key = keyPrefix + (demo ? 'sample' : memberId ? 'member.' + memberId : 'entry')
   const [preference, choose] = usePreference(key, themes, 'system', keyPrefix + 'entry')
   const [menu, chooseMenu] = usePreference(key + '.menu', menus, 'auto')
+  const [accent, chooseAccent] = usePreference(key + '.accent', accents, 'default')
+  useLayoutEffect(() => {
+    document.documentElement.dataset.accent = accent
+  }, [accent])
   const dark = useMedia(systemDark)
   const theme = preference === 'system' ? (dark ? 'dark' : 'light') : preference
   const position = menu === 'auto' ? (theme === 'dark' ? 'side' : 'top') : menu
@@ -79,7 +84,7 @@ export function useAppearance(memberId?: string, demo = false) {
       .querySelector('meta[name="theme-color"]')
       ?.setAttribute('content', theme === 'dark' ? '#141416' : '#fbf6ed')
   }, [theme])
-  return { theme, preference, choose, menu, position, chooseMenu } as const
+  return { theme, preference, choose, menu, position, chooseMenu, accent, chooseAccent } as const
 }
 
 export function ThemeSwitch({ appearance }: { appearance: Appearance }) {
@@ -146,6 +151,19 @@ export function AppearanceOptions({ appearance }: { appearance: Appearance }) {
           </button>
         ))}
       </div>
+      <label>
+        Button color
+        <select
+          value={appearance.accent}
+          onChange={(e) => appearance.chooseAccent(e.target.value as typeof appearance.accent)}
+        >
+          {accents.map(([color]) => (
+            <option key={color} value={color}>
+              {color === 'default' ? 'Theme default' : color[0].toUpperCase() + color.slice(1)}
+            </option>
+          ))}
+        </select>
+      </label>
       <small>Saved for your account in this browser.</small>
     </div>
   )

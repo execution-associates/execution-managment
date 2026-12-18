@@ -7,6 +7,9 @@ export const providerFields = {
   textlink: ['TEXTLINK_API_KEY'],
   stripe: ['STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET'],
   composio: ['COMPOSIO_API_KEY', 'COMPOSIO_LINKEDIN_CONNECTED_ACCOUNT_ID', 'COMPOSIO_LINKEDIN_AUTHOR_URN'],
+  zernio: ['ZERNIO_API_KEY'],
+  adaptlypost: ['ADAPTLYPOST_API_KEY'],
+  robinreach: ['ROBINREACH_API_KEY'],
 } as const
 export type Provider = keyof typeof providerFields
 export const names: Record<Provider, string> = {
@@ -18,6 +21,9 @@ export const names: Record<Provider, string> = {
   stripe: 'Stripe Checkout',
   resend: 'Resend',
   composio: 'Composio',
+  zernio: 'Zernio',
+  adaptlypost: 'AdaptlyPost',
+  robinreach: 'RobinReach',
 }
 export interface Status {
   configured: Record<Exclude<Provider, 'google'>, boolean>
@@ -55,6 +61,18 @@ export const docs: Record<Provider, [string, string]> = {
   composio: [
     'https://platform.composio.dev/',
     'Connect your LinkedIn account in Composio. Enter the matching author URN and connected account ID for scheduled text posts.',
+  ],
+  adaptlypost: [
+    'https://adaptlypost.com/docs/api-create-post',
+    'Connect your social accounts in AdaptlyPost. Use a workspace API key with account and post read access and permission to publish.',
+  ],
+  robinreach: [
+    'https://robinreach.com/en/api',
+    'Connect your profiles in RobinReach. Generate an API key in Integrations with access to read profiles and create, publish and read posts.',
+  ],
+  zernio: [
+    'https://zernio.com/dashboard/api-keys',
+    'Connect your Instagram, TikTok, Facebook Page or LinkedIn account in Zernio. Use an API key scoped to the CRM’s profile and the connected accounts it can publish to.',
   ],
 }
 

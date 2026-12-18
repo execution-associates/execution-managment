@@ -9,7 +9,15 @@ const bytes = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0))
 const encoded = (b: Uint8Array) => btoa(String.fromCharCode(...b))
 const text = new TextEncoder()
 const callback = '/api/providers/google/callback'
-const fields = new Set<string>([...Object.values(providerFields).flat(), 'GMAIL_REFRESH_TOKEN'])
+export const aiFields = {
+  openrouter: ['OPENROUTER_API_KEY', 'OPENROUTER_MODEL'],
+  cheaperinference: ['CHEAPERINFERENCE_API_KEY', 'CHEAPERINFERENCE_MODEL'],
+} as const
+const fields = new Set<string>([
+  ...Object.values(providerFields).flat(),
+  ...Object.values(aiFields).flat(),
+  'GMAIL_REFRESH_TOKEN',
+])
 async function key(env: Secrets) {
   if (!env.CREDENTIALS_KEY || env.CREDENTIALS_KEY.length < 32)
     throw new HttpError(
@@ -19,7 +27,7 @@ async function key(env: Secrets) {
   const secret = await crypto.subtle.digest('SHA-256', text.encode(env.CREDENTIALS_KEY))
   return crypto.subtle.importKey('raw', secret, 'AES-GCM', false, ['encrypt', 'decrypt'])
 }
-async function seal(env: Secrets, name: string, value: string) {
+export async function seal(env: Secrets, name: string, value: string) {
   const iv = crypto.getRandomValues(new Uint8Array(12))
   const data = await crypto.subtle.encrypt(
     { name: 'AES-GCM', iv, additionalData: text.encode(name) },

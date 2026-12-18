@@ -1,0 +1,211 @@
+.launch,
+.launch-agent,
+.launch-banner,
+.launch-list,
+.launch-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.launch {
+  padding-bottom: 4px;
+}
+.launch :is(h3, h4, p) {
+  margin: 0;
+}
+.launch h3 {
+  font: 500 clamp(1.85rem, 4vw, 2.6rem)/1 var(--serif);
+  letter-spacing: -0.04em;
+}
+.launch h4 {
+  font-size: 1.03rem;
+}
+.launch p,
+.launch small,
+.launch summary {
+  font-size: 0.86rem;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.launch small {
+  font-size: 0.78rem;
+  font-weight: 400;
+}
+.launch label:not(.check) {
+  display: grid;
+  gap: 0.4rem;
+  min-width: 0;
+  font-weight: 560;
+  font-size: 0.84rem;
+}
+.launch .actions,
+.launch-filters,
+.launch-heading,
+.launch-list > div,
+.launch-list button,
+.launch-card > span {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.launch .actions {
+  justify-content: flex-start;
+}
+.launch-banner,
+.launch-agent,
+.launch-brief,
+.launch-card {
+  padding: 1.2rem;
+  border-radius: 16px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+}
+.launch-banner {
+  padding: clamp(1rem, 4vw, 1.9rem);
+  background:
+    radial-gradient(circle farthest-side at 96% 0%, var(--accent-bg), transparent 90%), var(--paper);
+}
+.launch-banner > svg,
+.launch-card > span {
+  color: var(--gold);
+}
+.launch-banner > button,
+.launch-agent > button {
+  justify-self: start;
+}
+.launch-filters {
+  gap: 6px;
+}
+.launch-filters button {
+  font-size: 0.8rem;
+  font-weight: 550;
+  border-radius: 100px;
+  border: 1px solid var(--line);
+  padding: 0.53rem 0.8rem;
+  color: var(--muted);
+}
+.launch-filters button[aria-pressed='true'] {
+  background: var(--ink);
+  color: var(--paper);
+}
+.launch .launch-search {
+  display: flex !important;
+  align-items: center;
+  position: relative;
+}
+.launch-search svg {
+  position: absolute;
+  left: 13px;
+  color: var(--muted);
+}
+.launch-search input {
+  padding-left: 37px;
+}
+.launch-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(245px, 100%), 1fr));
+  gap: 10px;
+}
+.launch-card {
+  text-align: left;
+  display: flex;
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 0.45rem;
+  min-width: 0;
+  transition:
+    background 0.16s,
+    border-color 0.16s;
+}
+.launch-card:hover,
+.launch-filters button:hover {
+  border-color: var(--accent-line);
+  background: var(--accent-bg);
+  color: var(--ink);
+}
+.launch-card > span {
+  width: 100%;
+  font-size: 0.72rem;
+  letter-spacing: 0.03em;
+  font-weight: 650;
+  margin-bottom: 0.48rem;
+}
+.launch-card > span svg:last-child {
+  margin-left: auto;
+}
+.launch-card strong {
+  font-size: 1rem;
+  letter-spacing: -0.022em;
+}
+.launch summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--ink);
+}
+.launch pre,
+.launch code {
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 400 0.78rem/1.5 var(--mono);
+}
+.launch pre {
+  max-height: 14rem;
+  overflow: auto;
+  padding: 1rem;
+  background: var(--wash);
+  border-radius: 10px;
+}
+.launch-heading,
+.launch-list > div {
+  justify-content: space-between;
+}
+.launch-list {
+  gap: 0;
+}
+.launch-list > div {
+  border-top: 1px solid var(--line);
+  padding: 0.85rem 0.1rem;
+}
+.launch-list > div > button:first-child {
+  font-size: 0.88rem;
+  font-weight: 600;
+  text-align: left;
+  max-width: 100%;
+}
+.launch-list small {
+  display: block;
+  margin-top: 0.2rem;
+}
+.launch-brief[open] > summary {
+  margin-bottom: 1rem;
+}
+.launch-brief .form-grid {
+  margin-bottom: 1rem;
+}
+.launch-drop {
+  padding: 1rem;
+  border: 1px dashed var(--field-line);
+  border-radius: 10px;
+}
+.launch [role='alert'] {
+  color: var(--danger);
+}
+@media (max-width: 580px) {
+  .launch .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .launch-brief,
+  .launch-agent {
+    padding: 0.85rem;
+  }
+  .launch-banner .actions > * {
+    width: 100%;
+    justify-content: center;
+  }
+  .launch-list > div {
+    align-items: flex-start;
+  }
+}

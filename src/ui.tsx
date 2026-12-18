@@ -40,8 +40,9 @@ export function Modal({
   title,
   onClose,
   children,
-  wide = false,
+  wide = false,closeLabel='Close',
 }: {
+  closeLabel?:string
   title: string
   onClose: () => void
   children: ReactNode
@@ -69,7 +70,7 @@ export function Modal({
       <div className="modal-body">
         <div className="modal-heading">
           <h2>{title}</h2>
-          <button type="button" className="icon-btn" aria-label="Close" onClick={onClose}>
+          <button type="button" className="icon-btn" aria-label={closeLabel} onClick={onClose}>
             <X size={19} />
           </button>
         </div>

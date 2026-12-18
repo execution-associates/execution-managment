@@ -1,0 +1,189 @@
+.modal.wide:has(.support-desk) {
+  width: min(860px, calc(100% - 24px));
+}
+.support-desk,
+.support-desk fieldset,
+.sd-thread,
+.sd-channels {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.support-desk fieldset {
+  padding: 0;
+  margin: 0;
+  border: none;
+}
+.sd-row,
+.sd-list small {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.sd-row [aria-pressed='true'] {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--paper);
+}
+.sd-row .btn {
+  gap: 7px;
+}
+.sd-channels {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.sd-channels label,
+.sd-hint,
+.sd-start {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px;
+  font-weight: 550;
+  font-size: 13px;
+  cursor: pointer;
+}
+.sd-channels label:has(:checked) {
+  background: var(--accent-bg);
+  border-color: var(--accent-line);
+}
+.sd-channels small,
+.sd-thread > .sd-row button {
+  margin-left: auto;
+}
+.sd-hint {
+  font-weight: 400;
+  background: var(--canvas);
+  cursor: auto;
+}
+.sd-hint .sd-row,
+.sd-hint p,
+.sd-message .sd-row {
+  margin-top: 8px;
+}
+.sd-hint code {
+  font: 12px var(--mono);
+}
+.sd-start {
+  cursor: auto;
+  text-align: center;
+  padding: 44px 20px;
+  background: radial-gradient(ellipse at center top, var(--accent-bg), transparent 70%);
+}
+.sd-start svg {
+  color: var(--gold);
+}
+.sd-start h3 {
+  font: 500 2rem/1.1 var(--serif);
+  margin: 12px 0;
+}
+.sd-start p {
+  max-width: 44ch;
+  font-weight: 400;
+  margin: 0 auto 18px;
+}
+.sd-start .btn {
+  margin: 4px;
+}
+.sd-inbox {
+  display: grid;
+  grid-template-columns: 30% minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+.sd-list,
+.sd-messages {
+  max-height: 60dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.sd-list button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  width: 100%;
+  text-align: left;
+  gap: 4px;
+  padding: 14px 12px;
+  border-bottom: 1px solid var(--line);
+  outline-offset: -2px;
+}
+.sd-list button:hover {
+  background: var(--wash);
+}
+.sd-list button[aria-pressed='true'] {
+  background: var(--accent-bg);
+  border-radius: 10px;
+}
+.sd-list span,
+.sd-list strong {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sd-list span {
+  font-size: 13px;
+  color: var(--muted);
+}
+.sd-messages {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  height: clamp(180px, 36dvh, 440px);
+  padding: 13px;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.sd-message {
+  align-self: flex-end;
+  max-width: 92%;
+  padding: 11px 14px;
+  background: var(--wash);
+  border-radius: 13px 13px 2px 13px;
+}
+.sd-message > div:first-of-type {
+  white-space: pre-wrap;
+}
+.sd-user {
+  align-self: flex-start;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 13px 13px 13px 2px;
+}
+.sd-draft {
+  background: var(--accent-bg);
+  border: 1px dashed var(--accent-line);
+}
+.sd-error {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+.sd-thread {
+  gap: 10px;
+}
+@media (max-width: 650px) {
+  .sd-channels,
+  .sd-inbox {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sd-channels label {
+    padding: 10px;
+  }
+  .sd-list {
+    display: flex;
+    gap: 6px;
+  }
+  .sd-list button {
+    flex: 0 0 175px;
+    padding: 8px;
+  }
+  .sd-messages {
+    padding: 8px;
+    height: clamp(180px, 30dvh, 310px);
+  }
+  .sd-message {
+    padding: 8px;
+  }
+}

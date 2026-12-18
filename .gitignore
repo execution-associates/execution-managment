@@ -20,3 +20,5 @@ secrets*.json
 .envrc
 .npmrc
 *.tsbuildinfo
+crm-change*.json
+.crm-change-*/

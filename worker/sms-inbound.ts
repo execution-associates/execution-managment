@@ -1,3 +1,5 @@
+import { bridgeSupportSms } from './support-channels'
+import { receiveSupport } from './support'
 import type { Member, Message } from '../src/model'
 import { normalizeRecipient, recordAutomationOptOut } from './automation'
 import { HttpError, readBody } from './http'
@@ -117,6 +119,8 @@ export async function twilioInbound(request: Request, env: Env) {
     const delivered =
       stored.meta.changes ||
       (await env.DB.prepare('SELECT 1 FROM mailbox WHERE id=?').bind(message.id).first())
+    if (stored.meta.changes && env.SUPPORT_SMS_ENABLED === 'true')
+      await bridgeSupportSms(env, params, (event) => receiveSupport(env, event))
     if (delivered)
       return new Response('<Response/>', {
         headers: { 'Content-Type': 'text/xml', 'Cache-Control': 'no-store' },
