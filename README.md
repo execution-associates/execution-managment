@@ -10,7 +10,7 @@ In v0.4.1 or later, search for **upgrade** or open **Settings → General → So
 
 ## Start here
 
-For a new installation, use **Codex or Claude Code on your desktop** in a local session. Your agent can do the command-line work and ask before saving a [one-time sign-in file](docs/first-sign-in.md). You set your everyday password directly in the CRM.
+For a new installation, use **Codex or Claude Code on your desktop** in a local session. Your agent can do the command-line work and ask before saving a [password file](docs/first-sign-in.md). Sign in with your email and the saved password. It stays valid until you change it in your profile.
 
 Use the [interactive setup guide](https://execution.associates/crm) or pick a walkthrough below. A GitHub account is optional for downloading the public source.
 

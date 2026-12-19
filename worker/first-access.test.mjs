@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, it, expect } from 'vitest'
+import { afterEach, beforeEach, it, expect, vi } from 'vitest'
 import { mkdtempSync, rmSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -11,6 +11,24 @@ const origin = 'https://crm.example.org'
 const email = 'owner@example.org'
 let env, dir
 const passphrase = () => randomBytes(25).toString('hex')
+const ownerGrant = (password, site = origin) =>
+  'owner-v2.' +
+  createHash('sha256')
+    .update(JSON.stringify(['owner-v2', site, email, password]))
+    .digest('hex')
+const session = (response) => response.headers.get('set-cookie').split(';')[0]
+const changePassword = (cookie, currentPassword, newPassword, config = env) =>
+  runtime.fetch(
+    new Request(origin + '/api/password', {
+      method: 'POST',
+      headers: { origin, cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ currentPassword, newPassword }),
+    }),
+    config,
+    {},
+  )
+const workspace = (cookie) =>
+  runtime.fetch(new Request(origin + '/api/workspace', { headers: { origin, cookie } }), env, {})
 function grant(password, expires = Date.now() + 1799000, site = origin) {
   return (
     expires +
@@ -35,6 +53,7 @@ beforeEach(() => {
   env = { DB: openDatabase(dir), ADMIN_TOKEN: crypto.randomUUID(), PUBLIC_URL: origin }
 })
 afterEach(() => {
+  vi.useRealTimers()
   env.DB.close()
   rmSync(dir, { recursive: true, force: true })
 })
@@ -51,13 +70,43 @@ it('creates one private file only with an explicit destination and prints no pas
   expect(result.status).toBe(0)
   expect(files()).toHaveLength(1)
   const file = readFileSync(join(dir, files()[0]), 'utf8')
-  const password = file.match(/Temporary password\r?\n([A-Za-z0-9_-]{43})/)[1]
+  const password = file.match(/Password\r?\n([A-Za-z0-9_-]{43})/)[1]
   expect(file.includes(env.ADMIN_TOKEN)).toBe(false)
   expect((result.stdout + result.stderr).includes(password)).toBe(false)
   env.FIRST_ADMIN_SETUP = result.stdout.trim()
-  expect((await login({ email, setupPassword: password, passphrase: passphrase() })).status).toBe(200)
+  expect(env.FIRST_ADMIN_SETUP === ownerGrant(password)).toBe(true)
+  expect(file).not.toMatch(/temporary|use once|expires|30 minutes/i)
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(Date.now() + 90 * 86400000)
+  expect((await login({ email, passphrase: password })).status).toBe(200)
+  delete env.FIRST_ADMIN_SETUP
+  vi.setSystemTime(Date.now() + 365 * 86400000)
+  expect((await login({ email, passphrase: password })).status).toBe(200)
 }, 15000)
-it('binds the temporary password to email and site, rejects expiry and prevents password reuse', async () => {
+it('binds new files to one site and email and never overrides a password after an owner change', async () => {
+  const password = randomBytes(32).toString('base64url')
+  const body = { email, passphrase: password }
+  env.FIRST_ADMIN_SETUP = ownerGrant(password, 'https://other.example.org')
+  expect((await login(body)).status).toBe(401)
+  env.FIRST_ADMIN_SETUP = ownerGrant(password)
+  expect((await login({ ...body, email: 'other@example.org' })).status).toBe(401)
+  expect((await login({ ...body, setupPassword: password, passphrase: passphrase() })).status).toBe(401)
+  const current = session(await login(body))
+  const other = session(await login(body))
+  const chosen = passphrase()
+  expect((await changePassword('', password, chosen)).status).toBe(401)
+  expect((await changePassword(current, 'wrong', chosen)).status).toBe(403)
+  expect((await workspace(other)).status).toBe(200)
+  expect((await changePassword(current, password, chosen)).status).toBe(200)
+  expect((await workspace(current)).status).toBe(200)
+  expect((await workspace(other)).status).toBe(401)
+  expect((await login(body)).status).toBe(401)
+  const replacement = randomBytes(32).toString('base64url')
+  env.FIRST_ADMIN_SETUP = ownerGrant(replacement)
+  expect((await login({ email, passphrase: replacement })).status).toBe(401)
+  expect((await login({ email, passphrase: chosen })).status).toBe(200)
+})
+it('binds the legacy temporary password to email and site, rejects expiry and prevents password reuse', async () => {
   const setupPassword = randomBytes(32).toString('base64url')
   const body = { email, setupPassword, passphrase: passphrase() }
   expect((await login(body)).status).toBe(401)
@@ -96,7 +145,7 @@ it('preserves a configured owner and rejects a completed workspace', async () =>
   expect((await login(body)).status).toBe(401)
 })
 
-it('redeems a first sign-in once on Cloudflare D1 and accepts the chosen password', async () => {
+it('keeps the generated password on Cloudflare D1 until the owner changes it', async () => {
   const mf = new Miniflare({
     enableDevRegistry: false,
     telemetry: { enabled: false },
@@ -127,11 +176,14 @@ it('redeems a first sign-in once on Cloudflare D1 and accepts the chosen passwor
       await DB.batch(statements.map((s) => DB.prepare(s)))
     }
     const setupPassword = randomBytes(32).toString('base64url')
-    const config = { ...env, DB, FIRST_ADMIN_SETUP: grant(setupPassword) }
-    const body = { email, setupPassword, passphrase: passphrase() }
+    const config = { ...env, DB, FIRST_ADMIN_SETUP: ownerGrant(setupPassword) }
+    const body = { email, passphrase: setupPassword }
+    const current = session(await login(body, config))
     expect((await login(body, config)).status).toBe(200)
+    const chosen = passphrase()
+    expect((await changePassword(current, setupPassword, chosen, config)).status).toBe(200)
     expect((await login(body, config)).status).toBe(401)
-    expect((await login({ email, passphrase: body.passphrase }, config)).status).toBe(200)
+    expect((await login({ email, passphrase: chosen }, config)).status).toBe(200)
   } finally {
     await mf.dispose()
   }

@@ -75,7 +75,7 @@ try {
   await page.goto(url)
   await page.getByText('Welcome back').waitFor()
   // Password creation rules must not block existing accounts at login.
-  assert.equal(await page.getByLabel('Passphrase').getAttribute('minlength'), null)
+  assert.equal(await page.getByLabel('Password').getAttribute('minlength'), null)
   await shot('login')
   await click('Explore with sample data')
   await page.locator('.welcome').waitFor()

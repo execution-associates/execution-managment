@@ -1,6 +1,6 @@
 # Install Execution Managment on an existing VM
 
-**Installing with a desktop agent?** Use a local session in Codex desktop or Claude Code and follow [First sign-in](first-sign-in.md). The commands below are for your agent or deployment operator. The agent asks permission before saving a one-time password file. You sign in through your browser.
+**Installing with a desktop agent?** Use a local session in Codex desktop or Claude Code and follow [First sign-in](first-sign-in.md). The commands below are for your agent or deployment operator. The agent asks permission before saving your password in a text file. You sign in through your browser.
 
 Use this [interactive walkthrough](https://execution.associates/crm/?host=vm&setup=existing) to add a new CRM to a Linux VM you manage. The example uses Docker Compose and a reverse proxy. If your company already has an installation here, use its sign-in address or invitation. Stop before creating another instance or regenerating its keys.
 

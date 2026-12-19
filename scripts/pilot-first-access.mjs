@@ -5,12 +5,12 @@ import { join } from 'node:path'
 import { startPilot } from './pilot-lib.mjs'
 import { saveFirstAccess } from './first-access.mjs'
 const email = 'owner@example.org'
-const password = randomBytes(24).toString('base64url')
-let temporary
+const replacement = randomBytes(24).toString('base64url')
+let password
 const { url, page, stop } = await startPilot(async ({ url, dataDir }) => {
   const { filename, verifier } = await saveFirstAccess(url, email, dataDir)
   const file = join(dataDir, filename)
-  temporary = (await readFile(file, 'utf8')).match(/Temporary password\r?\n(\S+)/)[1]
+  password = (await readFile(file, 'utf8')).match(/Password\r?\n(\S+)/)[1]
   await unlink(file)
   return { FIRST_ADMIN_SETUP: verifier }
 })
@@ -20,30 +20,39 @@ try {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto(url + '/#first')
   await page.reload()
-  await page.getByRole('heading', { name: 'Set up your sign-in' }).waitFor()
+  await page.getByRole('heading', { name: 'Sign in to your workspace' }).waitFor()
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1))
-  await page.getByLabel('Email address').fill(email)
-  await page.getByLabel('Temporary password', { exact: true }).fill(temporary)
-  await page.getByLabel('New password', { exact: true }).fill(password)
-  await page.getByRole('button', { name: 'Save password and sign in' }).click()
+  const signIn = async (value) => {
+    await page.getByLabel('Email address').fill(email)
+    assert.equal(await page.locator('input[type=password]').count(), 1)
+    await page.getByLabel('Password', { exact: true }).fill(value)
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  }
+  const signOut = async () => {
+    await page.request.post(url + '/api/logout', { data: {} })
+    await page.goto(url)
+    await page.getByText('Welcome back').waitFor()
+  }
+  await signIn(password)
   await page.getByText('Start blank', { exact: true }).click()
   await page.locator('.welcome').waitFor()
-  assert.equal(
-    (
-      await page.request.post(url + '/api/login', {
-        data: { email, setupPassword: temporary, passphrase: password },
-      })
-    ).status(),
-    401,
-  )
-  await page.request.post(url + '/api/logout', { data: {} })
-  await page.goto(url)
-  await page.getByLabel('Email address').fill(email)
-  await page.getByLabel('Passphrase').fill(password)
-  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await signOut()
+  await signIn(password)
+  await page.locator('.welcome').waitFor()
+  await page.getByRole('button', { name: /Profile and appearance/ }).click()
+  await page.getByRole('button', { name: 'Change password' }).click()
+  await page.getByLabel('Current password').fill(password)
+  await page.getByLabel('New password').fill(replacement)
+  await page.getByLabel('Confirm password').fill(replacement)
+  await page.getByRole('button', { name: 'Save password' }).click()
+  await page.getByText(/Password updated/).waitFor()
+  await signOut()
+  await signIn(password)
+  await page.getByText('Check your email and password.').waitFor()
+  await signIn(replacement)
   await page.locator('.welcome').waitFor()
   assert.deepEqual(errors, [])
-  console.log('First sign-in, replay protection and ordinary owner sign-in passed on mobile.')
+  console.log('Reusable owner password and voluntary profile change passed on mobile.')
 } finally {
   await stop()
 }

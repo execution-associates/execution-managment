@@ -1,5 +1,5 @@
 // Agent-side only. The owner approves the destination before this runs.
-// stdout is a short-lived verifier for the deployment, never the password.
+// stdout is a first-login verifier for the deployment, never the password.
 import { createHash, randomBytes } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { lstat, open, realpath, unlink } from 'node:fs/promises'
@@ -45,9 +45,8 @@ export async function saveFirstAccess(address, owner, folder) {
   const dir = await realpath(folder)
   if (process.platform === 'win32' && dir.startsWith('\\\\')) throw Error('Network folder')
   const password = randomBytes(32).toString('base64url')
-  const expires = Date.now() + 30 * 60_000
   const hash = createHash('sha256')
-    .update(JSON.stringify([expires, url.origin, email, password]))
+    .update(JSON.stringify(['owner-v2', url.origin, email, password]))
     .digest('hex')
   const filename = 'Execution CRM - first sign-in ' + randomBytes(4).toString('hex') + '.txt'
   const path = join(dir, filename)
@@ -73,12 +72,12 @@ export async function saveFirstAccess(address, owner, folder) {
         'Work email',
         email,
         '',
-        'Temporary password',
+        'Password',
         password,
         '',
-        'Use once before ' + new Date(expires).toLocaleString() + ' on this computer.',
-        'Choose your everyday password in the CRM and save it in your password manager.',
-        'Delete this file after sign-in. Never share it or paste it into a chat.',
+        'This password stays valid until you change it. To change it, open your profile and select Change password.',
+        'Anyone with this file can sign in. We recommend saving the password in your password manager, then deleting this file.',
+        'Never share the file or paste it into a chat.',
       ].join('\r\n') + '\r\n',
     )
   } catch (error) {
@@ -87,7 +86,7 @@ export async function saveFirstAccess(address, owner, folder) {
     throw error
   }
   await handle.close()
-  return { filename, verifier: expires + '.' + hash }
+  return { filename, verifier: 'owner-v2.' + hash }
 }
 if (
   process.argv[1] &&
@@ -101,7 +100,7 @@ if (
     )
       throw Error()
     const result = await saveFirstAccess(address, owner, folder ?? desktop())
-    console.error('Created ' + result.filename + '. The owner has 30 minutes to use it.')
+    console.error('Created ' + result.filename + '. The owner can sign in with the saved password.')
     console.log(result.verifier)
   } catch {
     console.error(

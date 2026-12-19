@@ -100,7 +100,7 @@ async function signIn(tab, address) {
   await tab.goto(url)
   await heading(tab, 'Welcome back').waitFor()
   await tab.getByLabel('Email address').fill(address)
-  await tab.getByLabel('Passphrase').fill(passphrase)
+  await tab.getByLabel('Password').fill(passphrase)
   await button(tab, 'Sign in').click()
   await tab.locator('.welcome').waitFor()
 }

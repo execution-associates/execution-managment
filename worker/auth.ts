@@ -107,8 +107,9 @@ interface Credential {
 
 export async function login(request: Request, env: Env) {
   const input = await readJsonObject(request)
-  const first = typeof input.setupPassword === 'string'
-  const attempt = first
+  // Accept the previous release's two-password form only with its original grant.
+  const legacyForm = typeof input.setupPassword === 'string'
+  let attempt = legacyForm
     ? (input.setupPassword as string).trim()
     : typeof input.token === 'string'
       ? input.token.trim()
@@ -116,7 +117,7 @@ export async function login(request: Request, env: Env) {
   const email = typeof input.email === 'string' ? input.email.trim().toLowerCase().slice(0, 320) : ''
   const passphrase = typeof input.passphrase === 'string' ? input.passphrase : ''
   if (attempt.length > 256 || passphrase.length > 512) throw new HttpError(400, 'The credential is too long.')
-  if (!attempt && (first || !email || !passphrase))
+  if (!attempt && (legacyForm || !email || !passphrase))
     throw new HttpError(400, 'Enter an access token or your email and passphrase.')
   await checkAttempts(env, request, attempt ? '' : email)
 
@@ -125,7 +126,7 @@ export async function login(request: Request, env: Env) {
   const sessionToken = newToken()
   const sessionHash = await digest(sessionToken)
   const adminMatch =
-    !first &&
+    !legacyForm &&
     attempt &&
     (((env.ADMIN_TOKEN?.length ?? 0) >= 32 && (await matchesSecret(attempt, env.ADMIN_TOKEN))) ||
       (localDev(request, env) && (await matchesSecret(attempt, env.DEV_TOKEN))))
@@ -149,37 +150,44 @@ export async function login(request: Request, env: Env) {
   const invalid = () =>
     new HttpError(
       401,
-      first
-        ? 'Check the installation address, email and temporary password. If the password expired, ask your desktop agent for a new file. If already used, sign in with your email.'
-        : 'The sign-in credential is invalid or has expired.',
+      attempt ? 'The sign-in credential is invalid or has expired.' : 'Check your email and password.',
     )
-  let setupExpires = 0
-  if (first) {
-    const match = /^(\d{13})\.([a-f0-9]{64})$/.exec(env.FIRST_ADMIN_SETUP || '')
+  let state = await readWorkspace(env)
+  let first = false
+  let legacyExpiry = 0
+  if (env.FIRST_ADMIN_SETUP && (legacyForm || (!attempt && (!state || state.revision === 0)))) {
+    const match = /^(owner-v2|\d{13})\.([a-f0-9]{64})$/.exec(env.FIRST_ADMIN_SETUP)
     const address = new URL(request.url)
     const configuredEmail = env.ADMIN_EMAIL?.trim().toLowerCase()
-    setupExpires = Number(match?.[1])
+    const candidate = legacyForm ? attempt : passphrase
+    // Never revive a timed file that was issued under the previous policy.
+    const version = match?.[1] === 'owner-v2' ? 'owner-v2' : Number(match?.[1])
+    const validVersion =
+      version === 'owner-v2' ? !legacyForm : version > Date.now() && version <= Date.now() + 30 * 60_000
     if (
-      !match ||
-      setupExpires <= Date.now() ||
-      setupExpires > Date.now() + 30 * 60_000 ||
-      (address.protocol !== 'https:' && !localDev(request, env)) ||
-      !tokenPattern.test(attempt) ||
-      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
-      (configuredEmail && email !== configuredEmail) ||
-      !equalDigest(match[2], await digest(JSON.stringify([setupExpires, address.origin, email, attempt])))
-    )
-      throw invalid()
-    if (passphrase.length < 16 || passphrase.trim() === attempt)
-      throw new HttpError(400, 'Choose a different password of at least 16 characters.')
+      match &&
+      validVersion &&
+      (address.protocol === 'https:' || localDev(request, env)) &&
+      tokenPattern.test(candidate) &&
+      /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) &&
+      (!configuredEmail || email === configuredEmail) &&
+      equalDigest(match[2], await digest(JSON.stringify([version, address.origin, email, candidate]))) &&
+      !(await env.DB.prepare('SELECT 1 FROM member_credentials WHERE member_id=?').bind(adminId).first())
+    ) {
+      if (legacyForm && (passphrase.length < 16 || passphrase.trim() === candidate))
+        throw new HttpError(400, 'Choose a different password of at least 16 characters.')
+      first = true
+      legacyExpiry = typeof version === 'number' ? version : 0
+      attempt = candidate
+      state ??= await initializeWorkspace({ ...env, ADMIN_EMAIL: email })
+    }
   }
-  const state = first ? await initializeWorkspace({ ...env, ADMIN_EMAIL: email }) : await readWorkspace(env)
-  if (!state) throw invalid()
+  if (!state || (legacyForm && !first)) throw invalid()
   if (first && (state.workspace.setupComplete || state.revision !== 0)) throw invalid()
 
   if (attempt) {
     if (!tokenPattern.test(attempt)) throw invalid()
-    const tokenHash = await digest(attempt)
+    const tokenHash = first ? await digest(sessionHash) : await digest(attempt)
     const invitation = first
       ? { id: 'initial-owner', member_id: adminId, member_email: email }
       : await env.DB.prepare(
@@ -197,25 +205,14 @@ export async function login(request: Request, env: Env) {
     const hash = await passphraseHash(passphrase, salt)
     // Claim the first sign-in once, in the same transaction as password and session creation.
     // The fixed id also prevents a second setup file from replacing an existing credential.
-    if (first && setupExpires <= Date.now()) throw invalid()
+    if (legacyExpiry && legacyExpiry <= Date.now()) throw invalid()
     const claim = first
       ? env.DB.prepare(
           `INSERT OR IGNORE INTO member_invites
         (id,token_hash,member_id,member_email,created_by,created_at,expires_at,used_at,used_session_hash)
        SELECT ?,?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM workspace_state WHERE id=1 AND revision=0)
        AND NOT EXISTS (SELECT 1 FROM member_credentials WHERE member_id=?)`,
-        ).bind(
-          invitation.id,
-          tokenHash,
-          member.id,
-          email,
-          adminId,
-          now,
-          new Date(setupExpires).toISOString(),
-          now,
-          sessionHash,
-          member.id,
-        )
+        ).bind(invitation.id, tokenHash, member.id, email, adminId, now, now, now, sessionHash, member.id)
       : env.DB.prepare(
           `UPDATE member_invites SET used_at = ?, used_session_hash = ? WHERE id = ?
       AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?
@@ -268,6 +265,48 @@ export async function login(request: Request, env: Env) {
   return json(await fullSnapshot(env, state, member), 200, {
     'Set-Cookie': cookie(request, env, sessionToken, sessionLifetime),
   })
+}
+
+export async function changePassword(request: Request, env: Env, auth: AuthContext) {
+  if (request.method !== 'POST') throw new HttpError(405, 'Use POST.')
+  const { currentPassword, newPassword } = await readJsonObject(request)
+  if (typeof currentPassword !== 'string' || !currentPassword || currentPassword.length > 512)
+    throw new HttpError(400, 'Enter your current password.')
+  if (
+    typeof newPassword !== 'string' ||
+    newPassword.trim().length < 16 ||
+    newPassword.length > 512 ||
+    newPassword === currentPassword
+  )
+    throw new HttpError(400, 'Choose a different password of 16 to 512 characters.')
+  const email = memberEmail(auth.member)
+  await checkAttempts(env, request, email)
+  const credential = await env.DB.prepare(
+    'SELECT salt, passphrase_hash FROM member_credentials WHERE member_id=? AND member_email=?',
+  )
+    .bind(auth.member.id, email)
+    .first<Credential>()
+  if (!credential)
+    throw new HttpError(
+      403,
+      'This account uses a host access token. Manage it with your deployment operator.',
+    )
+  if (!equalDigest(await passphraseHash(currentPassword, credential.salt), credential.passphrase_hash))
+    throw new HttpError(403, 'Check your current password.')
+  const salt = newToken()
+  const hash = await passphraseHash(newPassword, salt)
+  const now = new Date().toISOString()
+  const [updated] = await env.DB.batch([
+    env.DB.prepare(
+      'UPDATE member_credentials SET salt=?,passphrase_hash=? WHERE member_id=? AND member_email=? AND passphrase_hash=? AND EXISTS (SELECT 1 FROM member_sessions WHERE token_hash=? AND revoked_at IS NULL AND expires_at>?)',
+    ).bind(salt, hash, auth.member.id, email, credential.passphrase_hash, auth.sessionHash, now),
+    env.DB.prepare(
+      'UPDATE member_sessions SET revoked_at=? WHERE member_id=? AND token_hash<>? AND revoked_at IS NULL AND EXISTS (SELECT 1 FROM member_credentials WHERE member_id=? AND passphrase_hash=?)',
+    ).bind(now, auth.member.id, auth.sessionHash, auth.member.id, hash),
+  ])
+  if (updated.meta.changes !== 1)
+    throw new HttpError(409, 'Your sign-in changed. Sign in again before changing your password.')
+  return json({ ok: true })
 }
 
 export async function logout(request: Request, env: Env) {

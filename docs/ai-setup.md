@@ -32,7 +32,7 @@ database and private R2 bucket, and set their bindings. Skip optional email setu
 for now. Generate and store separate production secrets privately on the host. Ask before
 creating resources, incurring costs, changing DNS or deploying. Leave automations
 and social publishing off. Check the deployed HTTPS URL and /api/health, then guide
-me through docs/first-sign-in.md. Ask before saving my temporary password on the Desktop. Handle the commands yourself and keep secrets out of chat.
+me through docs/first-sign-in.md. Ask before saving my password on the Desktop. Handle the commands yourself and keep secrets out of chat.
 ```
 
 ### Existing VM prompt
@@ -45,7 +45,7 @@ backups, ports and the HTTPS proxy. Ask for summaries only. Stop if an existing
 CRM installation is found. Plan an isolated directory, Compose project, volume,
 private port and hostname. Ask before making changes. Keep existing apps running,
 protect secrets and explain how to test and roll back each change. Never create
-or rebuild the VM. Follow docs/first-sign-in.md. Ask before saving my temporary password on the Desktop and handle the commands yourself.
+or rebuild the VM. Follow docs/first-sign-in.md. Ask before saving my password on the Desktop and handle the commands yourself.
 ```
 
 ### New VM prompt
@@ -53,7 +53,7 @@ or rebuild the VM. Follow docs/first-sign-in.md. Ask before saving my temporary 
 ```text
 Guide me through a new VM installation of
 https://github.com/execution-associates/execution-managment. Read docs/vm.md and
-DEPLOYMENT.md. Ask what computer, server provider and domain I use. Handle the commands yourself. Follow docs/first-sign-in.md and ask before saving a temporary password on my Desktop.
+DEPLOYMENT.md. Ask what computer, server provider and domain I use. Handle the commands yourself. Follow docs/first-sign-in.md and ask before saving my password on my Desktop.
 
 Help me set up a passphrase-protected SSH key, upload only its public half and
 verify the server fingerprint before connecting. Check for existing sites before
@@ -64,7 +64,7 @@ back up the data and keys, check /api/health and sign in. Keep all secrets out o
 chat and command output.
 ```
 
-**Checkpoint.** Have your agent verify the deployment and give you the [first sign-in](first-sign-in.md) link. Set your everyday password directly in the CRM.
+**Checkpoint.** Have your agent verify the deployment and give you the [first sign-in](first-sign-in.md) link. Sign in with your work email and the saved password. You can change it anytime from your profile.
 
 ## 3. Build your first pipeline in an ordinary chat
 

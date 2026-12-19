@@ -1,6 +1,6 @@
 # Deploy Execution Managment on Cloudflare
 
-**Installing with a desktop agent?** Use a local session in Codex desktop or Claude Code and follow [First sign-in](first-sign-in.md). The commands below are for your agent or deployment operator. The agent asks permission before saving a one-time password file. You sign in through your browser.
+**Installing with a desktop agent?** Use a local session in Codex desktop or Claude Code and follow [First sign-in](first-sign-in.md). The commands below are for your agent or deployment operator. The agent asks permission before saving your password in a text file. You sign in through your browser.
 
 This guide sets up **one company in your own Cloudflare account**. A Worker runs the app, a D1 database holds CRM records, and a private R2 bucket stores files and original email. You can sign in and test the CRM before you connect a domain, mail, Stripe or an AI assistant.
 
@@ -118,7 +118,7 @@ Confirm the two names appear. Keep secret values out of chat, source files, comm
 ## 7. Sign in and test
 
 1. Open the deployed HTTPS address with `/api/health` appended. Expect `{"ok":true}`. If the check fails, verify the D1 ID, the bucket name and the migration output. Use the address bar directly to avoid cross-site request checks.
-2. Follow [First sign-in with your desktop agent](first-sign-in.md). Approve a one-time password file, visit **First sign-in** and set your everyday password in the CRM. Keep the recovery token in your vault.
+2. Follow [First sign-in with your desktop agent](first-sign-in.md). If you approve the password file, use your work email and the saved password to sign in. You can change it later from your profile. Keep the recovery token in your vault.
 3. Select **Guide me through setup**, enter the company, your name, your work email and your sales stages, then select **Create workspace**. You can also choose **Start blank** or **Use my AI agent**.
 4. Add a fictional contact and reload the page. Upload a small harmless file in **Files** and download it again. These checks exercise both database and storage access. Remove the test data before inviting your team.
 

@@ -22,6 +22,83 @@ function Frame({ children }: { children: ReactNode }) {
     </div>
   )
 }
+export function PasswordSettings({ email }: { email: string }) {
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [done, setDone] = useState(false)
+  if (!open)
+    return (
+      <>
+        {done && <p role="status">Password updated. Other devices have been signed out.</p>}
+        <button
+          className="btn"
+          onClick={() => {
+            setDone(false)
+            setError('')
+            setOpen(true)
+          }}
+        >
+          Change password
+        </button>
+      </>
+    )
+  return (
+    <form
+      className="stack"
+      onSubmit={async (event) => {
+        event.preventDefault()
+        if (busy) return
+        const values = new FormData(event.currentTarget)
+        if (values.get('newPassword') !== values.get('confirm'))
+          return setError('The new passwords do not match.')
+        setBusy(true)
+        setError('')
+        try {
+          await api('password', {
+            currentPassword: values.get('currentPassword'),
+            newPassword: values.get('newPassword'),
+          })
+          setDone(true)
+          setOpen(false)
+        } catch (e) {
+          setError((e as Error).message)
+        } finally {
+          setBusy(false)
+        }
+      }}
+    >
+      <input type="text" hidden readOnly value={email} autoComplete="username" />
+      <Field label="Current password">
+        <input type="password" name="currentPassword" required autoComplete="current-password" />
+      </Field>
+      <Field label="New password">
+        <input
+          type="password"
+          name="newPassword"
+          minLength={16}
+          maxLength={512}
+          required
+          autoComplete="new-password"
+        />
+      </Field>
+      <small>Use at least 16 characters. Saving signs you out on other devices.</small>
+      <Field label="Confirm password">
+        <input type="password" name="confirm" required autoComplete="new-password" />
+      </Field>
+      {error && <div role="alert">{error}</div>}
+      <div className="actions">
+        <button className="btn primary" disabled={busy}>
+          Save password
+        </button>
+        <button type="button" className="btn" disabled={busy} onClick={() => setOpen(false)}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  )
+}
+
 export function Login({ onLogin, tryDemo }: { onLogin: (s: Snapshot) => void; tryDemo: () => void }) {
   const [token, setToken] = useState(() =>
     location.hash.startsWith('#invite=') ? location.hash.slice(8) : '',
@@ -37,7 +114,7 @@ export function Login({ onLogin, tryDemo }: { onLogin: (s: Snapshot) => void; tr
       <span className="kicker">Workspace access</span>
       <h2>
         {first
-          ? 'Set up your sign-in'
+          ? 'Sign in to your workspace'
           : mode === 'invite'
             ? 'Join your team'
             : mode === 'token'
@@ -46,12 +123,12 @@ export function Login({ onLogin, tryDemo }: { onLogin: (s: Snapshot) => void; tr
       </h2>
       <p>
         {first
-          ? 'Open the first sign-in file your desktop agent saved. Paste the temporary password here and choose a new password of at least 16 characters. Delete the file after signing in.'
+          ? 'Use the email and password from the file your desktop agent saved. You can change your password anytime from your profile.'
           : mode === 'invite'
             ? 'Choose a passphrase of at least 16 characters.'
             : mode === 'token'
               ? 'For recovery, use the administrator token from your vault. New installation? Choose First sign-in below.'
-              : 'Sign in with your work email and passphrase.'}
+              : 'Sign in with your work email and password.'}
       </p>
       <form
         className="stack"
@@ -62,13 +139,11 @@ export function Login({ onLogin, tryDemo }: { onLogin: (s: Snapshot) => void; tr
           try {
             const result = await api<Snapshot>(
               'login',
-              first
-                ? { email, setupPassword: token, passphrase }
-                : mode === 'email'
-                  ? { email, passphrase }
-                  : mode === 'token'
-                    ? { token }
-                    : { token, passphrase },
+              first || mode === 'email'
+                ? { email, passphrase }
+                : mode === 'token'
+                  ? { token }
+                  : { token, passphrase },
             )
             history.replaceState(null, '', location.pathname)
             onLogin(result)
@@ -90,24 +165,24 @@ export function Login({ onLogin, tryDemo }: { onLogin: (s: Snapshot) => void; tr
             />
           </Field>
         )}
-        {mode !== 'email' && (
-          <Field label={first ? 'Temporary password' : mode === 'token' ? 'Admin token' : 'Invitation code'}>
+        {mode !== 'email' && !first && (
+          <Field label={mode === 'token' ? 'Admin token' : 'Invitation code'}>
             <input
               required
               type="password"
-              autoComplete={first ? 'one-time-code' : 'off'}
+              autoComplete="off"
               value={token}
               onChange={(e) => setToken(e.target.value.trim())}
             />
           </Field>
         )}
         {mode !== 'token' && (
-          <Field label={first ? 'New password' : 'Passphrase'}>
+          <Field label={mode === 'invite' ? 'Passphrase' : 'Password'}>
             <input
               required
               type="password"
-              minLength={first || mode === 'invite' ? 16 : undefined}
-              autoComplete={mode === 'email' ? 'current-password' : 'new-password'}
+              minLength={mode === 'invite' ? 16 : undefined}
+              autoComplete={mode === 'invite' ? 'new-password' : 'current-password'}
               value={passphrase}
               onChange={(e) => setPass(e.target.value)}
             />
@@ -115,13 +190,7 @@ export function Login({ onLogin, tryDemo }: { onLogin: (s: Snapshot) => void; tr
         )}
         {error && <div role="alert">{error}</div>}
         <button className="btn primary big" disabled={busy}>
-          {busy
-            ? 'Signing in…'
-            : first
-              ? 'Save password and sign in'
-              : mode === 'invite'
-                ? 'Accept invitation'
-                : 'Sign in'}
+          {busy ? 'Signing in…' : mode === 'invite' ? 'Accept invitation' : 'Sign in'}
           <ArrowRight />
         </button>
       </form>

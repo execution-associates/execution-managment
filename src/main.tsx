@@ -32,7 +32,7 @@ import { NotificationCenter } from './DashboardTools'
 import { mergeById, type ContactPage, type DealPage } from './crm-data'
 const ImportModule = lazy(() => import('./ImportModule'))
 import { ContactEditor, Contacts, DealEditor, Pipeline } from './CRM'
-import { Login, Setup } from './Setup'
+import { Login, Setup, PasswordSettings } from './Setup'
 import Projects from './modules/Projects'
 import Calendar from './modules/Calendar'
 import Files from './modules/Files'
@@ -800,6 +800,7 @@ function App() {
                 disabled.
               </p>
             )}
+            {!demo && !hostedDemo && me.email && <PasswordSettings email={me.email} />}
             <AppearanceOptions appearance={appearance} />
             {can('Settings') && (
               <button className="btn" onClick={() => go('Settings')}>

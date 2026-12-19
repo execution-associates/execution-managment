@@ -14,6 +14,7 @@ import { mailboxRoute } from './mailbox'
 import { mergeScopedWorkspace, scopeWorkspace, validateWorkspace } from './access'
 import {
   authenticate,
+  changePassword,
   createInvite,
   listInvites,
   login,
@@ -193,6 +194,7 @@ async function api(request: Request, env: Env, pathname: string) {
   }
 
   const auth = await authenticate(request, env)
+  if (pathname === '/api/password') return changePassword(request, env, auth)
   if (pathname === '/api/updates') return updateRoute(request, env, auth)
   if (pathname === '/api/briefing') return briefingRoute(request, env, auth)
   if (pathname === '/api/reports/feeds') return manageFeeds(request, env, auth)
