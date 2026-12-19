@@ -24,7 +24,7 @@ export default {
         ? (source: URL, signal: AbortSignal) =>
             fetch(source.href, { redirect: 'manual', signal, headers: { Accept: 'text/html' } })
         : undefined
-    return runtime.fetch(request, { ...env, openMailSocket, readPublicPage }, ctx)
+    return runtime.fetch(request, { ...env, RUNTIME_HOST: 'Cloudflare', openMailSocket, readPublicPage }, ctx)
   },
   scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext) {
     return runtime.scheduled(event, { ...env, openMailSocket }, ctx)

@@ -1,4 +1,5 @@
 import { crmRoute } from './crm'
+import { updateRoute } from './update-check'
 import { importRoute } from './import'
 import { briefingRoute } from './briefing'
 import { manageFeeds, serveFeed } from './report-feeds'
@@ -192,6 +193,7 @@ async function api(request: Request, env: Env, pathname: string) {
   }
 
   const auth = await authenticate(request, env)
+  if (pathname === '/api/updates') return updateRoute(request, env, auth)
   if (pathname === '/api/briefing') return briefingRoute(request, env, auth)
   if (pathname === '/api/reports/feeds') return manageFeeds(request, env, auth)
   if (pathname === '/api/reports/operations') return operationsRoute(request, env, auth)

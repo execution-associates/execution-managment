@@ -1,0 +1,61 @@
+.update-check {
+  scroll-margin-top: 90px;
+  overflow-wrap: anywhere;
+}
+.update-check summary {
+  cursor: pointer;
+}
+.update-check > div {
+  margin-top: 18px;
+}
+.update-check section {
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+.update-check h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.update-check table {
+  width: 100%;
+  font-size: 14px;
+  min-width: 0;
+  border-collapse: collapse;
+}
+.update-check :is(td, th) {
+  text-align: right;
+  white-space: normal;
+  padding: 8px 4px;
+  font-variant-numeric: tabular-nums;
+  border-bottom: 1px solid var(--line);
+}
+.update-check th:first-child {
+  text-align: left;
+  text-transform: capitalize;
+}
+.update-check .changed {
+  background: var(--wash);
+  font-weight: 700;
+}
+.update-check .btn,
+.update-check input {
+  max-width: 100%;
+  white-space: normal;
+}
+.update-check small {
+  line-height: 1.5;
+}
+@media (max-width: 540px) {
+  .update-check table {
+    font-size: 12px;
+    table-layout: fixed;
+  }
+  .update-check th:first-child {
+    width: 30%;
+  }
+  .update-check :is(td, th) {
+    padding: 6px 2px;
+    letter-spacing: normal;
+  }
+}

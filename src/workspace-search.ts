@@ -23,6 +23,11 @@ export function workspaceSearch(
   if (term && can('Pipeline'))
     shortcut({ overlay: 'deal', label: 'New deal', detail: 'Create a deal' }, 'add opportunity')
   if (can('Settings')) {
+    if (term)
+      shortcut(
+        { section: 'Settings', id: 'updates', label: 'Software updates', detail: 'Version and record counts' },
+        'update upgrade release check compare backup',
+      )
     shortcut(
       { overlay: 'import', label: 'Import from another CRM', detail: 'Contacts and deals' },
       'csv migrate api import',

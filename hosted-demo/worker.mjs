@@ -145,6 +145,7 @@ export default {
         path,
       ) ||
       path === '/api/website/github' ||
+      path === '/api/updates' ||
       path.startsWith('/api/import') ||
       path.startsWith('/api/report-data/') ||
       path.startsWith('/api/reports/feeds') ||

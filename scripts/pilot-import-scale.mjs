@@ -266,6 +266,13 @@ try {
     )
     assert.deepEqual([other.imported, other.skipped, other.invalid], [1, 1, 1])
     const currentState = await login()
+    const { receipt } = await request('updates')
+    assert.equal(receipt.counts.contacts, count + 1)
+    assert.equal(
+      receipt.counts.deals,
+      Object.values(currentState.dealTotals).reduce((n, d) => n + d.count, 0),
+    )
+    assert.equal(JSON.stringify(receipt).includes('@'), false)
     const size = Buffer.byteLength(JSON.stringify(currentState))
     assert.equal(currentState.contactCount, count + 1)
     assert.equal(currentState.workspace.contacts.length, 100)

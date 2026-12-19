@@ -72,6 +72,8 @@ it('gates the actual workspace, scopes MCP per session and revokes it at logout'
   expect((await get('/api/workspace')).status).toBe(401)
   const a = await visitor(),
     b = await visitor()
+  expect((await get('/api/updates', a)).status).toBe(403)
+  expect((await get('/api/updates', a, { action: 'check' })).status).toBe(403)
   const res = await get('/api/workspace', a)
   if (res.status !== 200) throw Error((await res.text()).slice(0, 600))
   expect(res.status).toBe(200)

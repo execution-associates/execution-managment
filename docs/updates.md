@@ -4,7 +4,19 @@ For v0.1.0 and older checkouts, open the [upgrade prompt](https://execution.asso
 
 > Update my existing Execution Managment CRM to the newest stable release at https://github.com/execution-associates/execution-managment/releases/latest. Identify my current version, deployment target (Cloudflare or VM), and any custom changes. Keep my existing domain, database, files, secrets, integrations and branding. Never display secrets or ask for them in chat. Verify a restorable backup and show me a rollback plan. Review the release notes and migrations, merge safely in a separate branch, and test before deploying. Ask before changing production. After approval, upgrade the existing deployment, verify /api/health, sign-in, existing data, Connect AI and Files, and tell me the installed version. Help me connect my preferred AI privately and test chat with a harmless question. If you lack access, tell me exactly what is missing.
 
-## Upgrading from v0.3.0 to v0.4.0
+## Check a release and compare record counts
+
+From v0.4.1 an admin can search for **upgrade** or open **Settings → General → Software updates**. Opening the panel reads the running server version, host type and ten workspace counts. **Check for updates** asks GitHub for the latest public stable tag of the official repository. GitHub sees a standard request from the deployment server. No workspace records, incoming cookies, credentials or installed version go with it. A failed lookup leaves the latest version unverified. Demo workspaces cannot run the check.
+
+Use **Copy upgrade prompt for Claude or Codex** with an agent that has access to the deployment. It includes the version and host when available, and omits the counts. The check compares version numbers only. For customized builds review the Git diff and release notes before deploying. The panel cannot apply changes or verify your backup.
+
+Before the upgrade, pause writers, take a restorable backup and choose **Download counts**. Keep that JSON file with the matching backup. After deploying, use **Compare a saved counts file** on the same installation. The comparison runs locally in your browser. The file has no workspace identifier. It records totals for contacts, deals, pipelines, stages, projects, tasks, members, file entries, workflows and payments, plus the version and timestamp. Compare the differences with expected writes and sample a few older records and private files. Matching counts cannot prove the contents survived intact. If the old version predates this panel, record totals manually before the upgrade.
+
+## Upgrading from v0.4.0 to v0.4.1
+
+This patch adds no database migrations. Preserve existing configuration and data, take a backup, build the web app and deploy the matching server. For Workers keep the D1, R2, domain and email bindings in place. For a VM rebuild with the existing data directory mounted. Refresh the browser after deploying, then confirm the version in Settings. If the panel reports different browser and server versions, check the deployed assets and server build before proceeding.
+
+## Upgrading from v0.3.0 to v0.4.x
 
 This schema change requires a coordinated cutover. Pause writers including scheduled jobs, capture a matching backup of the database, files and private configuration, and record your current contact and deal totals. Rehearse the upgrade against a copy. Apply all pending migrations through `0027_stage_timing.sql` in order, even when optional reporting is off. The VM applies them on startup. On Cloudflare, keep the old Worker from writing while D1 is migrated and the new build is deployed.
 

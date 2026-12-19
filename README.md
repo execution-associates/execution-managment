@@ -4,6 +4,8 @@ A self-hosted CRM and team workspace by Execution Associates. Each installation 
 
 ## Already installed?
 
+In v0.4.1 or later, search for **upgrade** or open **Settings → General → Software updates**. Check the latest release, copy a prompt for Claude or Codex, and [compare record counts](docs/updates.md#check-a-release-and-compare-record-counts) before and after updating.
+
 [Copy the upgrade prompt](https://execution.associates/crm/#update) for Claude Code or Codex, or read the [upgrade guide](docs/updates.md). Version 0.4.0 adds [guided CRM imports](docs/import.md), indexed contacts and deals, and an optional [Reporting studio and Operations center](docs/reports.md). **Back up and coordinate the database cutover before upgrading.** Connect an API key or a local CLI in **Overview → Connect AI**.
 
 ## Start here

@@ -7,6 +7,7 @@ import { loadState, recordWrites, totals } from './records'
 export { canAccess } from './access'
 
 export interface Env extends AutomationEnv {
+  RUNTIME_HOST?: 'Cloudflare' | 'VM'
   DB: D1Database
   FILES: R2Bucket
   ASSETS?: Fetcher

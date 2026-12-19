@@ -58,6 +58,7 @@ const assets = {
 }
 const env = {
   ...process.env,
+  RUNTIME_HOST: 'VM',
   readPublicPage,
   DB,
   FILES: localFiles(directory),
