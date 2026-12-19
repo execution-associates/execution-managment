@@ -16,7 +16,7 @@ const config = {
   ...(worker ? {} : { PUBLIC_URL: url.origin }),
   ADMIN_TOKEN: generate(),
   CREDENTIALS_KEY: generate(),
-  MCP_TOKEN: generate(),
+  MCP_TOKEN: '',
   MCP_SCOPES: '',
   INBOX_SEND_DOMAIN: '',
   AUTOMATION_PUBLIC_URL: local ? '' : url.origin,

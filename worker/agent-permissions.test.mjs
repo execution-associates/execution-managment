@@ -1,3 +1,5 @@
+import { identifyMember } from './member-mcp'
+import { runPersonalTool } from './personal-tools'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -245,4 +247,240 @@ it('only allows toggling the author’s own email rule with a separate grant and
   expect(await toggle(author)).toBe(200)
   expect((await get()).workspace.rules[0].enabled).toBe(false)
   expect(fetch).not.toHaveBeenCalled()
+})
+
+const access = async (cookie, id = '') =>
+  (await api(cookie, 'mcp-access' + (id ? '?member=' + id : ''))).json()
+async function change(cookie, action, extra = {}, id = '') {
+  const { version } = await access(cookie, id)
+  return api(cookie, 'mcp-access' + (id ? '?member=' + id : ''), { action, version, ...extra })
+}
+async function allow(id, grants) {
+  const result = await change(owner, 'grant', { grants }, id)
+  if (!result.ok) throw Error(await result.text())
+}
+const issue = async (cookie) => (await (await change(cookie, 'issue')).json()).token
+const rpc = (token, name, args = {}) =>
+  worker.fetch(
+    new Request(origin + '/mcp', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: name ? 'tools/call' : 'tools/list',
+        params: name ? { name, arguments: args } : {},
+      }),
+    }),
+    env,
+    {},
+  )
+async function run(token, name, args) {
+  const data = await (await rpc(token, name, args)).json()
+  if (!data.result || data.result.isError) throw Error(JSON.stringify(data))
+  return JSON.parse(data.result.content[0].text)
+}
+it('starts empty even for admins and rechecks every personal grant without relying on tool discovery', async () => {
+  const user = await create('Mira')
+  expect((await change(owner, 'issue')).status).toBe(403)
+  expect((await change(user, 'grant', { grants: ['list_team'] })).status).toBe(403)
+  expect((await change(owner, 'grant', { grants: ['list_contacts'] }, 'Mira')).status).toBe(403)
+  expect((await change(owner, 'grant', { grants: ['run_report'] }, 'Mira')).status).toBe(403)
+  expect((await change(owner, 'grant', { grants: ['workspace_context'] }, 'Mira')).status).toBe(403)
+  await allow('Mira', ['list_team'])
+  expect((await change(owner, 'issue', {}, 'Mira')).status).toBe(403)
+  const userVersion = (await access(user)).version
+  const key = await issue(user)
+  expect((await change(user, 'issue', { version: userVersion })).status).toBe(409)
+  expect(JSON.stringify(await access(owner, 'Mira'))).not.toContain(key)
+  expect((await (await rpc(key)).json()).result.tools.map((t) => t.name)).toEqual(['list_team'])
+  for (const name of [
+    'create_contact',
+    'workspace_context',
+    'propose_onboarding',
+    'studio_read',
+    'request_onboarding',
+  ])
+    expect((await (await rpc(key, name)).json()).error.code).toBe(-32602)
+  expect((await run(key, 'list_team')).find((m) => m.id === 'Mira')).toEqual({ id: 'Mira', name: 'Mira' })
+  await allow('Mira', ['read_website'])
+  expect((await (await rpc(key, 'list_team')).json()).error.code).toBe(-32602)
+  expect((await run(key, 'read_website')).copy).toBeNull()
+  const rotated = await issue(user)
+  expect((await rpc(key)).status).toBe(401)
+  expect((await rpc(env.MCP_TOKEN)).status).toBe(200)
+  expect((await change(user, 'shared', { enabled: false })).status).toBe(403)
+  expect((await change(owner, 'shared', { enabled: false })).status).toBe(200)
+  expect((await rpc(env.MCP_TOKEN)).status).toBe(401)
+  expect((await rpc(rotated)).status).toBe(200)
+  await allow('Mira', [])
+  expect((await rpc(rotated)).status).toBe(401)
+  expect((await change(user, 'issue')).status).toBe(403)
+})
+it('keeps personal website changes in drafts, rejects routing changes and detects stale revisions', async () => {
+  env.MCP_TOKEN = ''
+  await allow('', ['draft_landing_page', 'edit_website_draft', 'read_website'])
+  const key = await issue(owner)
+  const slug = 'test'
+  await run(key, 'draft_landing_page', {
+    slug,
+    copy: { headline: 'First', action: 'Contact', introduction: 'Welcome' },
+  })
+  const read = () => run(key, 'read_website', { slug })
+  const draft = await read()
+  expect(draft.copy.headline).toBe('First')
+  expect(draft.copy.ownerId).toBeUndefined()
+  const update = (copy) => run(key, 'edit_website_draft', { slug, revision: draft.revision, copy })
+  await expect(update({ ownerId: 'new' })).rejects.toThrow()
+  await update({ headline: 'Updated', buttonColor: '#0033ff' })
+  await expect(update({ headline: 'Stale' })).rejects.toThrow()
+  expect((await read()).copy.headline).toBe('Updated')
+  expect((await env.DB.prepare('SELECT published FROM website_landing_pages').first()).published).toBeNull()
+  expect((await change(owner, 'revoke')).status).toBe(200)
+  expect((await rpc(key)).status).toBe(401)
+})
+it('binds invitations and suspensions to the signed-in person, pending request and live permission', async () => {
+  const user = await create('Mira')
+  await allow('Mira', ['request_onboarding'])
+  const key = await issue(user)
+  const hire = { name: 'Paula', email: 'paula@example.org' }
+  const request = () => run(key, 'request_onboarding', hire)
+  expect((await request()).status).toBe('pending_review')
+  expect((await get()).workspace.members.some((m) => m.name === 'Paula')).toBe(false)
+  const { pending } = await access(user)
+  expect((await access(owner, 'Mira')).pending).toBeUndefined()
+  expect((await change(owner, 'approve', { id: pending.id }, 'Mira')).status).toBe(403)
+  await allow('Mira', ['request_onboarding', 'request_offboarding'])
+  expect((await change(user, 'approve', { id: pending.id })).status).toBe(403)
+  await request()
+  const approve = async () => change(user, 'approve', { id: (await access(user)).pending.id })
+  expect((await (await approve()).json()).invitation.token).toBeTruthy()
+  expect((await access(user)).pending).toBeUndefined()
+  expect((await get()).workspace.members.find((m) => m.name === 'Paula').access).toEqual([
+    'Overview',
+    'Calendar',
+  ])
+  await run(key, 'request_offboarding', { name: 'Paula' })
+  expect((await approve()).status).toBe(200)
+  expect((await get()).workspace.members.find((m) => m.name === 'Paula').active).toBe(false)
+  await edit((w) => (w.members[1].active = false))
+  expect((await rpc(key)).status).toBe(401)
+  await edit((w) => (w.members[1].active = true))
+  expect((await access(owner, 'Mira')).grants).toEqual([])
+})
+it('keeps write responses minimal, mail personal, automation paused and removes keys on lost access', async () => {
+  const user = await create('Mira')
+  await edit((w) => w.members[1].access.push('Inbox', 'Contacts', 'Workflows'))
+  await allow('Mira', ['create_contact', 'draft_workflows', 'list_mail', 'list_contacts'])
+  const key = await issue(user)
+  const contact = await run(key, 'create_contact', {
+    name: 'Gina',
+    notes: 'hidden',
+    email: 'private@example.org',
+  })
+  expect(Object.keys(contact).sort()).toEqual(['id', 'status'])
+  expect(await run(key, 'list_contacts', { q: 'hidden' })).toEqual([])
+  expect(await run(key, 'list_contacts', { q: 'Gin' })).toContainEqual({
+    id: contact.id,
+    name: 'Gina',
+    company: '',
+  })
+  for (const id of ['Mira', 'other'])
+    await env.DB.prepare('INSERT INTO mailbox(id,member_id,sent,is_read,message) VALUES(?,?,0,0,?)')
+      .bind(id, id, JSON.stringify({ id, subject: id, body: 'body', bcc: 'secret' }))
+      .run()
+  expect(await run(key, 'list_mail')).toEqual([{ id: 'Mira', subject: 'Mira' }])
+  await expect(run(key, 'read_mail', { id: 'Mira' })).rejects.toThrow()
+  await allow('Mira', ['read_mail', 'draft_workflows'])
+  await expect(run(key, 'read_mail', { id: 'other' })).rejects.toThrow()
+  expect(await run(key, 'read_mail', { id: 'Mira' })).toEqual({ body: 'body' })
+  await run(key, 'draft_workflows', { rules: email.rules })
+  expect((await get()).workspace.rules.at(-1).enabled).toBe(false)
+  await edit((w) => (w.members[1].access = ['Overview']))
+  expect((await rpc(key)).status).toBe(401)
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it('scopes deals, tasks and events to member ownership and blocks alternate assignees', async () => {
+  const user = await create('Mira')
+  await edit((w) => {
+    const ownerId = w.members[0].id
+    w.members[1].access.push('Projects', 'Pipeline', 'Calendar', 'Social')
+    w.pipelines = [{ id: 'p', name: 'Sales' }]
+    w.stages = ['new', 'closed'].map((id) => ({
+      id,
+      pipelineId: 'p',
+      name: id,
+      color: '#0066aa',
+      outcome: 'open',
+    }))
+    for (const id of [ownerId, 'Mira']) {
+      w.projects.push({ id, ownerId: id, name: id, dealId: '', due: '', description: '' })
+      w.deals.push({
+        id,
+        ownerId: id,
+        contactId: '',
+        stageId: 'new',
+        title: id,
+        notes: 'hidden',
+        updatedAt: new Date().toISOString(),
+        value: 50,
+      })
+    }
+  })
+  await allow('Mira', [
+    'list_pipeline',
+    'list_deals',
+    'move_deal',
+    'list_tasks',
+    'create_task',
+    'set_task_done',
+    'list_events',
+    'create_event',
+    'list_projects',
+    'draft_social_post',
+    'list_social_posts',
+  ])
+  const key = await issue(user)
+  const ownerId = (await get()).workspace.members[0].id
+  expect(await run(key, 'list_projects')).toEqual([{ id: 'Mira', name: 'Mira' }])
+  expect(await run(key, 'list_deals')).toEqual([{ id: 'Mira', title: 'Mira', stageId: 'new', value: 50 }])
+  await expect(run(key, 'move_deal', { id: ownerId, stageId: 'closed' })).rejects.toThrow()
+  await run(key, 'move_deal', { id: 'Mira', stageId: 'closed' })
+  expect((await run(key, 'list_deals'))[0].stageId).toBe('closed')
+  await expect(run(key, 'create_task', { projectId: ownerId, title: 'hidden' })).rejects.toThrow()
+  await expect(
+    run(key, 'create_task', { projectId: 'Mira', assigneeId: ownerId, title: 'assign' }),
+  ).rejects.toThrow()
+  const task = await run(key, 'create_task', { projectId: 'Mira', title: 'write' })
+  await run(key, 'set_task_done', { id: task.id, done: true })
+  expect((await run(key, 'list_tasks'))[0].done).toBe(true)
+  await run(key, 'create_event', {
+    title: 'personal',
+    start: '2027-01-02T09:00:00Z',
+    end: '2027-01-02T10:00:00Z',
+  })
+  expect((await run(key, 'list_events'))[0].shared).toBe(false)
+  await run(key, 'draft_social_post', { platform: 'LinkedIn', text: 'hello' })
+  expect((await run(key, 'list_social_posts'))[0].status).toBe('draft')
+})
+
+it('checks the granting key again at the write, after a request has started', async () => {
+  await allow('', ['create_contact', 'draft_landing_page', 'request_onboarding'])
+  const key = await issue(owner)
+  const grant = await identifyMember(env, key)
+  await allow('', ['list_team'])
+  await expect(runPersonalTool(env, grant, 'create_contact', { name: 'Stale' })).rejects.toThrow()
+  await expect(
+    runPersonalTool(env, grant, 'draft_landing_page', {
+      slug: 'stale',
+      copy: { headline: 'Hi', introduction: 'Hello', action: 'Call' },
+    }),
+  ).rejects.toThrow()
+  await expect(
+    runPersonalTool(env, grant, 'request_onboarding', { name: 'Stale', email: 'stale@example.org' }),
+  ).rejects.toThrow()
+  expect((await access(owner)).pending).toBeUndefined()
+  expect((await get()).workspace.contacts).toEqual([])
+  expect(await env.DB.prepare("SELECT id FROM website_landing_pages WHERE id='stale'").first()).toBeNull()
 })

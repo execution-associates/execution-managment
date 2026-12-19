@@ -149,7 +149,11 @@ function pageFrom(request: Request) {
 function pageTable(page: string) {
   return page ? 'website_landing_pages' : 'website_settings'
 }
-export async function draftLandingPage(env: Env, args: Record<string, unknown>) {
+export async function draftLandingPage(
+  env: Env,
+  args: Record<string, unknown>,
+  guard?: { sql: string; params: (string | number)[] },
+) {
   const page = pageId(args.slug)
   if (!isObject(args.copy)) throw new HttpError(400, 'Provide landing page copy.')
   const { workspace } = await requireWorkspace(env)
@@ -172,10 +176,10 @@ export async function draftLandingPage(env: Env, args: Record<string, unknown>) 
   if (!draft.headline || !draft.action) throw new HttpError(400, 'Include a headline and action label.')
   const result = await env.DB.prepare(
     `INSERT INTO website_landing_pages (id,revision,draft)
-    SELECT ?,1,? WHERE (SELECT count(*) FROM website_landing_pages WHERE published IS NULL)<100
+    SELECT ?,1,? WHERE (SELECT count(*) FROM website_landing_pages WHERE published IS NULL)<100 AND (${guard?.sql ?? '1'})
     ON CONFLICT(id) DO NOTHING`,
   )
-    .bind(page, JSON.stringify(draft))
+    .bind(page, JSON.stringify(draft), ...(guard?.params ?? []))
     .run()
   if (!result.meta.changes)
     throw new HttpError(
@@ -194,6 +198,58 @@ async function readSettings(env: Env, page = '') {
   )
     .bind(page || 1)
     .first<SettingsRow>()
+}
+
+const copyFields = [
+  'headline',
+  'introduction',
+  'about',
+  'action',
+  'heroColor',
+  'buttonColor',
+  'services',
+  'sections',
+  'location',
+]
+export async function websiteCopy(
+  env: Env,
+  args: Record<string, unknown>,
+  guard?: { sql: string; params: (string | number)[] },
+) {
+  const page = args.slug === undefined || args.slug === '' ? '' : pageId(args.slug)
+  const row = await readSettings(env, page)
+  const draft = row ? JSON.parse(row.draft) : null
+  if (!guard) {
+    const pages = page
+      ? undefined
+      : (
+          await env.DB.prepare('SELECT id FROM website_landing_pages ORDER BY id LIMIT 500').all<{
+            id: string
+          }>()
+        ).results.map((p) => p.id)
+    return {
+      pages,
+      revision: row?.revision,
+      copy: draft ? Object.fromEntries(copyFields.map((k) => [k, draft[k]])) : null,
+    }
+  }
+  if (!row || args.revision !== row.revision)
+    throw new HttpError(409, 'Check the saved draft revision first.')
+  const patch = args.copy
+  if (
+    !isObject(patch) ||
+    !Object.keys(patch).length ||
+    Object.keys(patch).some((k) => !copyFields.includes(k))
+  )
+    throw new HttpError(400, 'Only page text and colors can change.')
+  const next = normalizeDraft({ ...draft, ...patch }, false)
+  const result = await env.DB.prepare(
+    `UPDATE ${pageTable(page)} SET draft=?,revision=revision+1 WHERE id=? AND revision=? AND (${guard.sql})`,
+  )
+    .bind(JSON.stringify(next), page || 1, row.revision, ...guard.params)
+    .run()
+  if (!result.meta.changes) throw new HttpError(409, 'Page or access changed. Review again.')
+  return { status: 'draft', revision: row.revision + 1 }
 }
 
 function origins(env: Env, request: Request, page = '') {

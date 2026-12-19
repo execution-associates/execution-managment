@@ -1,3 +1,4 @@
+import McpAccess from './McpAccess'
 import { lazy, Suspense, useState, useEffect, useRef, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
@@ -75,6 +76,7 @@ type Overlay =
   | 'contact'
   | 'deal'
   | 'profile'
+  | 'mcp'
   | 'import'
   | 'assistant'
   | 'website'
@@ -789,6 +791,7 @@ function App() {
           </div>
         </Modal>
       )}
+      {overlay === 'mcp' && !demo && !hostedDemo && <McpAccess me={me} close={close} refresh={refresh} />}
       {overlay === 'profile' && (
         <Modal title={me.name} onClose={close}>
           <div className="stack">
@@ -800,6 +803,11 @@ function App() {
                 This sample lives in this browser. Messages, publishing and payments are simulated or
                 disabled.
               </p>
+            )}
+            {!demo && !hostedDemo && (
+              <button className="btn" onClick={() => setOverlay('mcp')}>
+                Personal MCP
+              </button>
             )}
             {!demo && !hostedDemo && me.email && <PasswordSettings email={me.email} />}
             <AppearanceOptions appearance={appearance} />

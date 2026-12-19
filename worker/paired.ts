@@ -1,3 +1,4 @@
+import { sharedEnabled } from './member-mcp'
 import { digest, HttpError, json, readJsonObject, requiredText } from './http'
 import { requireWorkspace, type Env, type AuthContext } from './platform'
 import { allowed } from '../src/agent-permissions'
@@ -8,13 +9,14 @@ import { draftFormat, parseDraft } from './structured'
 import { sitePrompt } from './site-prompt'
 
 const ttl = 15 * 60_000
-export const canPair = (env: Env) =>
+export const canPair = async (env: Env) =>
   Boolean(
     env.MCP_TOKEN &&
     env.MCP_TOKEN.length >= 32 &&
     env.MCP_TOKEN !== env.ADMIN_TOKEN &&
     env.MCP_TOKEN !== env.DEV_TOKEN &&
-    env.MCP_SCOPES?.split(/[\s,]+/).includes('studio:chat'),
+    env.MCP_SCOPES?.split(/[\s,]+/).includes('studio:chat') &&
+    (await sharedEnabled(env)),
   )
 export async function pruneStudio(env: Env) {
   await env.DB.prepare('DELETE FROM studio_clients WHERE expires_at<=?').bind(Date.now()).run()
@@ -31,7 +33,8 @@ export async function pairedChat(
   auth: AuthContext,
   client?: { pair_hash: string; client: string },
 ) {
-  if (!client && !canPair(env)) throw new HttpError(403, 'Enable studio:chat on your MCP connection first.')
+  if (!client && !(await canPair(env)))
+    throw new HttpError(403, 'Enable studio:chat on your MCP connection first.')
   const body = await readJsonObject(request, client ? 160000 : 12000)
   const session = auth.sessionHash
   if (client && client.client !== body.client) throw new HttpError(409, 'Pair the selected CLI first.')

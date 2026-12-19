@@ -1,3 +1,5 @@
+import McpAccess from './McpAccess'
+import { hostedDemo } from './AIConnections'
 import { useEffect, useState, type FormEvent } from 'react'
 import {
   Ellipsis,
@@ -75,6 +77,7 @@ type ConfirmAction =
   { type: 'suspend' | 'sessions'; member: Member } | { type: 'invite'; member: Member; invite: Invitation }
 
 export default function Team({ data, me, save, notify, demo }: PageProps) {
+  const [mcp, setMcp] = useState(false)
   const [query, setQuery] = useState('')
   const [draft, setDraft] = useState<Member | null>(null)
   const [invites, setInvites] = useState<Invitation[]>([])
@@ -277,11 +280,19 @@ export default function Team({ data, me, save, notify, demo }: PageProps) {
         title="Team"
         description="Onboard employees and manage workspace access."
         actions={
-          <button className="btn primary" disabled={busy} onClick={() => edit(newMember())}>
-            <UserRoundPlus size={16} /> Add member
-          </button>
+          <div className="work-inline work-inline-wrap">
+            {!demo && !hostedDemo && (
+              <button className="btn" onClick={() => setMcp(true)}>
+                MCP access
+              </button>
+            )}
+            <button className="btn primary" disabled={busy} onClick={() => edit(newMember())}>
+              <UserRoundPlus size={16} /> Add member
+            </button>
+          </div>
         }
       />
+      {mcp && <McpAccess members={data.members} me={me} close={() => setMcp(false)} />}
 
       {error && !draft && !confirm && (
         <p className="work-error" role="alert">
@@ -498,8 +509,8 @@ export default function Team({ data, me, save, notify, demo }: PageProps) {
               </label>
               {draft.role === 'admin' ? (
                 <p className="work-small work-muted span-2">
-                  Administrators have all modules, AI connections and actions. Choose Manager or Member to
-                  limit access.
+                  Administrators have all modules and built-in AI actions. Personal MCP permissions start
+                  empty. Choose Manager or Member to limit access.
                 </p>
               ) : (
                 <fieldset className="work-team-permissions span-2">
@@ -538,7 +549,8 @@ export default function Team({ data, me, save, notify, demo }: PageProps) {
                   <legend>AI access & actions</legend>
                   <p className="work-small work-muted">
                     Choose how this person can chat, then what they can do. Leave both connections off to
-                    block AI chat. Permission changes disconnect paired CLIs.
+                    block built-in AI chat. Permission changes disconnect paired CLIs. Use Team → MCP access
+                    for external agents.
                   </p>
                   {agentKeys.map((key, index) => {
                     if (key === 'activate' && draft.role !== 'member') return null

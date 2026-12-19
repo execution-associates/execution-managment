@@ -144,6 +144,7 @@ export default {
       /^\/api\/(?:login|invites|members|inbound|checkout|twilio|stripe|unsubscribe|mail\/send|providers\/(?!status)|assistant\/connection|website\/read|support\/)/.test(
         path,
       ) ||
+      path === '/api/mcp-access' ||
       path === '/api/assistant/apply' ||
       path === '/api/website/github' ||
       path === '/api/updates' ||

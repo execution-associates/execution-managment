@@ -269,6 +269,33 @@ describe('Worker workspace', () => {
     expect(await (await submitAgain()).text()).toContain('pending_review')
   })
 
+  it('enforces personal tool grants on D1 even when the client ignores discovery', async () => {
+    const cookie = session(await call('/api/login', 'POST', { token: adminToken }))
+    const change = async (action: string, grants: string[] = []) => {
+      const { version } = (await (await call('/api/mcp-access', 'GET', undefined, cookie)).json()) as {
+        version: string
+      }
+      const result = await call('/api/mcp-access', 'POST', { action, grants, version }, cookie)
+      expect(result.status).toBe(200)
+      return (await result.json()) as { token?: string }
+    }
+    await change('grant', ['list_team'])
+    const { token } = await change('issue')
+    const team = () =>
+      call(
+        '/mcp',
+        'POST',
+        { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list_team' } },
+        undefined,
+        { Authorization: 'Bearer ' + token },
+      )
+    expect(await (await team()).text()).toContain('"result"')
+    await change('grant', ['list_contacts'])
+    expect(await (await team()).text()).toContain('Tool unavailable')
+    await change('grant', [])
+    expect((await team()).status).toBe(401)
+  })
+
   it('verifies relay signatures and MIME bodies and deduplicates accepted messages', async () => {
     const login = await call('/api/login', 'POST', { token: adminToken })
     const admin = session(login)

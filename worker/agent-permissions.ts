@@ -73,6 +73,17 @@ export async function applyAgentAction(request: Request, env: Env, auth: AuthCon
     if (error instanceof HttpError) throw error
     throw new HttpError(400, 'Check the proposal and try again.')
   }
+  return commitReviewedProposal(env, auth, proposal, body.memberId)
+}
+export async function commitReviewedProposal(
+  env: Env,
+  auth: AuthContext,
+  proposal: Suggestion,
+  memberId: unknown,
+  approval?: { pending: string; version: string },
+) {
+  const actor = auth.member
+  const ws = auth.state.workspace
   const { team, rules } = proposal
   const next = { ...ws }
   let invitation: { token: string; expiresAt: string } | undefined
@@ -105,14 +116,32 @@ export async function applyAgentAction(request: Request, env: Env, auth: AuthCon
       (m) => m.active && m.name.trim().toLowerCase() === team.name.toLowerCase(),
     )
     const target = matches[0]
-    if (matches.length !== 1 || !target || target.id !== body.memberId)
+    if (matches.length !== 1 || !target || target.id !== memberId)
       throw new HttpError(409, 'Choose one unambiguous active member. Ask an administrator if names match.')
     if (target.id === actor.id || target.role !== 'member' || target.agentAccess?.length) denied()
     next.members = ws.members.map((m) => (m.id === target.id ? { ...m, active: false } : m))
   } else if (rules?.length && rules.every((rule) => rule.channel === 'email' && !rule.enabled)) {
     next.rules = [...ws.rules, ...rules.map((rule) => ({ ...rule, draftedBy: actor.id }))]
   } else denied()
-  const saved = await writeWorkspace(env, auth.state, next, { sessionHash: auth.sessionHash, writes })
+  const saved = await writeWorkspace(env, auth.state, next, {
+    sessionHash: auth.sessionHash,
+    condition: approval
+      ? {
+          sql: 'EXISTS(SELECT 1 FROM member_mcp WHERE member_id=? AND pending=? AND version=? AND token_hash IS NOT NULL)',
+          params: [actor.id, approval.pending, approval.version],
+        }
+      : undefined,
+    writes: (writeId) => [
+      ...(writes?.(writeId) ?? []),
+      ...(approval
+        ? [
+            env.DB.prepare(
+              'UPDATE member_mcp SET pending=NULL WHERE member_id=? AND pending=? AND EXISTS (SELECT 1 FROM workspace_state WHERE id=1 AND last_write=?)',
+            ).bind(actor.id, approval.pending, writeId),
+          ]
+        : []),
+    ],
+  })
   if (!saved) throw new HttpError(409, 'The workspace changed. Refresh and review the proposal again.')
   return json({ ok: true, invitation })
 }

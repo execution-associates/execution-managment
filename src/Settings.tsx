@@ -196,13 +196,19 @@ export default function Settings({
           <h2 className="row">
             <Bot size={19} /> Connect your assistant
           </h2>
+          {!hostedDemo && !demo && (
+            <p>
+              <strong>Using your own AI app?</strong> Choose permissions under Team → MCP access, then connect
+              from Profile → Personal MCP. No local CLI is required.
+            </p>
+          )}
           <AIConnections demo={demo} choose={openStudio} />
           <button className="btn" onClick={() => openStudio('assistant')}>
             Open AI studio
           </button>
           {!hostedDemo && (
             <details>
-              <summary>Advanced MCP access and onboarding</summary>
+              <summary>Advanced MCP access and onboarding · shared service token</summary>
               <AgentInstructions />
             </details>
           )}

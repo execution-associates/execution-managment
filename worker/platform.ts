@@ -169,10 +169,18 @@ function memberChanges(
   const identityChanged: string[] = []
   const revoke: string[] = []
   const disconnect: string[] = []
+  const resetKeys: string[] = []
   for (const before of previous) {
     const after = members.get(before.id)
     const changed = !after || after.email.trim().toLowerCase() !== before.email.trim().toLowerCase()
     if (changed) identityChanged.push(before.id)
+    if (
+      changed ||
+      (!after?.active && before.active) ||
+      before.role !== after?.role ||
+      before.access.some((section) => !after?.access.includes(section))
+    )
+      resetKeys.push(before.id)
     if (
       before.role !== after?.role ||
       JSON.stringify(before.agentAccess ?? []) !== JSON.stringify(after?.agentAccess ?? [])
@@ -180,7 +188,7 @@ function memberChanges(
       disconnect.push(before.id)
     if (changed || (before.active && !after?.active)) revoke.push(before.id)
   }
-  if (!revoke.length && !disconnect.length) return []
+  if (!revoke.length && !disconnect.length && !resetKeys.length) return []
   const guarded = 'AND EXISTS (SELECT 1 FROM workspace_state WHERE id = 1 AND last_write = ?)'
   const resetAI = disconnect.length
     ? ['studio_turns', 'studio_clients'].map((table) =>
@@ -192,6 +200,12 @@ function memberChanges(
         ).bind(JSON.stringify(disconnect), writeId),
       )
     : []
+  if (resetKeys.length)
+    resetAI.push(
+      env.DB.prepare(
+        'DELETE FROM member_mcp WHERE member_id IN (SELECT value FROM json_each(?)) ' + guarded,
+      ).bind(JSON.stringify(resetKeys), writeId),
+    )
   if (!revoke.length) return resetAI
   const revoked = JSON.stringify(revoke)
   const retainedMember =

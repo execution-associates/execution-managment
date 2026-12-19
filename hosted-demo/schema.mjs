@@ -24,6 +24,7 @@ import m22 from '../migrations/0024_workflow_conditions.sql'
 import m23 from '../migrations/0025_mail.sql'
 import m24 from '../migrations/0026_report_feeds.sql'
 import m25 from '../migrations/0027_stage_timing.sql'
+import m26 from '../migrations/0028_member_mcp.sql'
 export default [
   m0,
   m1,
@@ -51,4 +52,5 @@ export default [
   m23,
   m24,
   m25,
+  m26,
 ]

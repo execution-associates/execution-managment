@@ -90,7 +90,9 @@ The optional [website builder](docs/website.md) in **Create → Website** publis
 
 Use [Workflows](docs/workflows.md) to build delayed email, SMS, Slack and Mattermost sequences. A new trigger or action can be developed in a trusted checkout with the Advanced CLI export.
 
-Set a separate `MCP_TOKEN` of at least 32 random characters. Use a client that supports remote MCP over HTTP with a custom bearer credential. Set the endpoint to `https://your-host/mcp`, with the token in its credential store. A local assistant can use the loopback URL. A hosted assistant must be able to reach the endpoint over HTTPS. If the client sends an Origin header from a different site, allow the exact trusted origin with `MCP_ORIGIN`.
+**For staff, use [personal MCP keys](docs/personal-mcp.md).** Choose tools in Team → MCP access. Members connect from Profile → Personal MCP. No CLI or shared token is needed. Personal tools are off until granted. Disable any existing shared token after migrating its clients.
+
+**Optional shared service connection for administrator setup.** Set a separate `MCP_TOKEN` of at least 32 random characters. Use a client that supports remote MCP over HTTP with a custom bearer credential. Set the endpoint to `https://your-host/mcp`, with the token in its credential store. A local assistant can use the loopback URL. A hosted assistant must be able to reach the endpoint over HTTPS. If the client sends an Origin header from a different site, allow the exact trusted origin with `MCP_ORIGIN`.
 
 **Settings → AI agents** supplies a copyable prompt. By default the assistant can call `workspace_schema`, `workspace_context`, `propose_onboarding` and `integration_setup`. A proposal waits for administrator review. Refresh the setup screen to see it. One pending proposal is allowed. `integration_setup` supplies instructions, field names, and any callback URL for a selected provider. The admin enters credentials and approves Google access directly.
 

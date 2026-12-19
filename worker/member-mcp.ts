@@ -1,0 +1,159 @@
+import { eligible, personalTools, type PersonalTool, type AccessInfo } from '../src/mcp-policy'
+import type { Member } from '../src/model'
+import { requireAdmin } from './auth'
+import { digest, HttpError, json, newToken, readJsonObject } from './http'
+import { requireWorkspace, type AuthContext, type Env, type WorkspaceState } from './platform'
+import { commitReviewedProposal } from './agent-permissions'
+
+interface Row {
+  member_id: string
+  version: string
+  grants: string
+  token_hash: string | null
+  issued_at: string | null
+  last_used: string | null
+  last_tool: PersonalTool | null
+  pending: string | null
+}
+export interface PersonalGrant {
+  member: Member
+  state: WorkspaceState
+  hash: string
+  version: string
+  grants: PersonalTool[]
+}
+function effective(row: Row, member: Member) {
+  const granted: unknown = JSON.parse(row.grants)
+  return personalTools.filter(
+    (key) => Array.isArray(granted) && granted.includes(key) && eligible(member, key),
+  )
+}
+const denied = () => new HttpError(403, 'This MCP action is not permitted.')
+const stale = () => new HttpError(409, 'Access changed. Reopen MCP access and try again.')
+const currentSession =
+  'EXISTS (SELECT 1 FROM member_sessions WHERE token_hash=? AND revoked_at IS NULL AND expires_at>?) AND EXISTS (SELECT 1 FROM workspace_state WHERE id=1 AND revision=?)'
+export const activeKey = 'EXISTS(SELECT 1 FROM member_mcp WHERE member_id=? AND version=? AND token_hash=?)'
+export function keyGuard(grant: PersonalGrant) {
+  return { sql: activeKey, params: [grant.member.id, grant.version, grant.hash] }
+}
+export async function sharedEnabled(env: Env) {
+  return (
+    (await env.DB.prepare('SELECT block_shared FROM mcp_policy WHERE id=1').first<{ block_shared: number }>())
+      ?.block_shared === 0
+  )
+}
+export async function identifyMember(env: Env, token: string): Promise<PersonalGrant | null> {
+  if (!/^exa_mcp_[\w-]{43}$/.test(token)) return null
+  const hash = await digest(token)
+  const row = await env.DB.prepare('SELECT * FROM member_mcp WHERE token_hash=?').bind(hash).first<Row>()
+  if (!row) return null
+  const state = await requireWorkspace(env)
+  const member = state.workspace.members.find((m) => m.id === row.member_id && m.active)
+  if (!member) return null
+  const grants = effective(row, member)
+  if (!grants.length) return null
+  return { hash, version: row.version, member, state, grants }
+}
+export async function recordCall(env: Env, grant: PersonalGrant, name: string) {
+  const updated = await env.DB.prepare(
+    'UPDATE member_mcp SET last_tool=?,last_used=? WHERE member_id=? AND version=? AND token_hash=? AND EXISTS(SELECT 1 FROM workspace_state WHERE id=1 AND revision=?)',
+  )
+    .bind(name, new Date().toISOString(), grant.member.id, grant.version, grant.hash, grant.state.revision)
+    .run()
+  if (updated.meta.changes !== 1) throw stale()
+}
+export async function memberMcpRoute(request: Request, env: Env, auth: AuthContext) {
+  const url = new URL(request.url)
+  const memberId = url.searchParams.get('member') ?? auth.member.id
+  const self = memberId === auth.member.id
+  if (!self) requireAdmin(auth)
+  const member = auth.state.workspace.members.find((m) => m.id === memberId)
+  if (!member) throw new HttpError(404, 'Member unavailable.')
+  const row = await env.DB.prepare('SELECT * FROM member_mcp WHERE member_id=?').bind(memberId).first<Row>()
+  const grants = row ? effective(row, member) : []
+  const version = row?.version ?? ''
+  if (request.method === 'GET') {
+    const result: AccessInfo = {
+      grants,
+      version,
+      connected: !!row?.token_hash,
+      issuedAt: row?.issued_at ?? undefined,
+      lastUsed: row?.last_used ?? undefined,
+      lastTool: row?.last_tool ?? undefined,
+      ...(auth.member.role === 'admin'
+        ? { shared: await sharedEnabled(env), sharedConfigured: (env.MCP_TOKEN?.length ?? 0) >= 32 }
+        : {}),
+      ...(self && row?.pending ? { pending: JSON.parse(row.pending) } : {}),
+    }
+    return json(result)
+  }
+  if (request.method !== 'POST') throw new HttpError(405, 'Use GET or POST.')
+  const input = await readJsonObject(request, 8192)
+  const now = new Date().toISOString()
+  const guard = [auth.sessionHash, now, auth.state.revision]
+  const next = crypto.randomUUID()
+  if (input.action === 'shared') {
+    requireAdmin(auth)
+    if (typeof input.enabled !== 'boolean') throw denied()
+    const result = await env.DB.prepare(
+      'UPDATE mcp_policy SET block_shared=? WHERE id=1 AND ' + currentSession,
+    )
+      .bind(input.enabled ? 0 : 1, ...guard)
+      .run()
+    if (result.meta.changes !== 1) throw stale()
+    return json({ ok: true })
+  }
+  if (input.version !== version) throw stale()
+  if (input.action === 'grant') {
+    requireAdmin(auth)
+    const keys = input.grants
+    if (!Array.isArray(keys) || keys.some((k) => !personalTools.includes(k) || !eligible(member, k)))
+      throw denied()
+    const selected = personalTools.filter((k) => keys.includes(k))
+    const result = await env.DB.prepare(
+      `INSERT INTO member_mcp(member_id,version,grants)
+       SELECT ?,?,? WHERE ${currentSession} AND (?='' OR EXISTS(SELECT 1 FROM member_mcp WHERE member_id=? AND version=?))
+       ON CONFLICT(member_id) DO UPDATE SET grants=excluded.grants,version=excluded.version,pending=NULL,
+       token_hash=CASE WHEN excluded.grants='[]' THEN NULL ELSE member_mcp.token_hash END,
+       issued_at=CASE WHEN excluded.grants='[]' THEN NULL ELSE member_mcp.issued_at END
+       WHERE member_mcp.version=?`,
+    )
+      .bind(memberId, next, JSON.stringify(selected), ...guard, version, memberId, version, version)
+      .run()
+    if (result.meta.changes !== 1) throw stale()
+    return json({ ok: true })
+  }
+  if (!row) throw denied()
+  if (input.action === 'approve' || input.action === 'reject') {
+    if (!self || !row.pending) throw denied()
+    const pending = JSON.parse(row.pending)
+    if (input.id !== pending.id) throw stale()
+    if (input.action === 'approve') {
+      const permission = pending.team.type === 'onboard' ? 'request_onboarding' : 'request_offboarding'
+      if (!row.token_hash || !grants.includes(permission)) throw denied()
+      return commitReviewedProposal(env, auth, { team: pending.team, reply: 'Reviewed' }, pending.memberId, {
+        pending: row.pending,
+        version,
+      })
+    }
+    const result = await env.DB.prepare(
+      'UPDATE member_mcp SET pending=NULL WHERE member_id=? AND pending=? AND version=? AND ' +
+        currentSession,
+    )
+      .bind(memberId, row.pending, version, ...guard)
+      .run()
+    if (result.meta.changes !== 1) throw stale()
+    return json({ ok: true })
+  }
+  if (input.action !== 'issue' && input.action !== 'revoke') throw denied()
+  if (input.action === 'issue' && (!self || !grants.length)) throw denied()
+  const token = input.action === 'issue' ? 'exa_mcp_' + newToken() : null
+  const result = await env.DB.prepare(
+    'UPDATE member_mcp SET token_hash=?,issued_at=?,version=?,pending=NULL,last_used=NULL,last_tool=NULL WHERE member_id=? AND version=? AND ' +
+      currentSession,
+  )
+    .bind(token ? await digest(token) : null, token ? now : null, next, memberId, version, ...guard)
+    .run()
+  if (result.meta.changes !== 1) throw stale()
+  return json(token ? { token } : { ok: true })
+}

@@ -1,3 +1,4 @@
+import { memberMcpRoute } from './member-mcp'
 import { crmRoute } from './crm'
 import { updateRoute } from './update-check'
 import { importRoute } from './import'
@@ -194,6 +195,7 @@ async function api(request: Request, env: Env, pathname: string) {
   }
 
   const auth = await authenticate(request, env)
+  if (pathname === '/api/mcp-access') return memberMcpRoute(request, env, auth)
   if (pathname === '/api/password') return changePassword(request, env, auth)
   if (pathname === '/api/updates') return updateRoute(request, env, auth)
   if (pathname === '/api/briefing') return briefingRoute(request, env, auth)

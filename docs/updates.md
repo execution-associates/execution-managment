@@ -1,5 +1,11 @@
 ﻿# Updating an existing CRM
 
+## v0.4.6 personal AI permissions
+
+Apply migration `0028_member_mcp.sql` before deploying the Worker. VM startup applies it automatically. Existing shared integrations keep working. Start each person with the tools you select in **Team → MCP access**, then connect them through **Profile → Personal MCP**. Disable the shared token once its users have switched. See [personal MCP access](personal-mcp.md).
+
+## Upgrade with your agent
+
 For v0.1.0 and older checkouts, open the [upgrade prompt](https://execution.associates/crm/#update) in the setup guide, or copy the text below to Claude Code or Codex in the existing checkout. Use a deployment operator who can access the host. Older versions lack the update script.
 
 > Update my existing Execution Managment CRM to the newest stable release at https://github.com/execution-associates/execution-managment/releases/latest. Identify my current version, deployment target (Cloudflare or VM), and any custom changes. Keep my existing domain, database, files, secrets, integrations and branding. Never display secrets or ask for them in chat. Verify a restorable backup and show me a rollback plan. Review the release notes and migrations, merge safely in a separate branch, and test before deploying. Ask before changing production. After approval, upgrade the existing deployment, verify /api/health, sign-in, existing data, Connect AI and Files, and tell me the installed version. Help me connect my preferred AI privately and test chat with a harmless question. If you lack access, tell me exactly what is missing.

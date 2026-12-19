@@ -45,7 +45,7 @@ export async function assistantRoute(
       .bind(...Object.values(aiFields).flat())
       .all<{ name: string }>()
     return json({
-      pair: admin && canPair(env),
+      pair: admin && (await canPair(env)),
       editable: admin && (env.CREDENTIALS_KEY?.length ?? 0) >= 32,
       connections: Object.fromEntries(
         Object.entries(aiFields).map(([provider, [key, model]]) => [

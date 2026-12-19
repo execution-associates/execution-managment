@@ -108,6 +108,36 @@ try {
   await tab.reload()
   await tab.locator('.shell').waitFor()
   assert.equal(await button(tab, 'Open AI studio').count(), 0)
+  await button(page, 'MCP access').click()
+  const dialog = page.getByRole('dialog', { name: 'MCP access' })
+  const id = await dialog.locator('option').filter({ hasText: 'Demo trainer' }).getAttribute('value')
+  await dialog.getByLabel('Team member').selectOption(id)
+  const grantTeam = dialog.getByRole('checkbox', { name: /Active teammate names/ })
+  await grantTeam.check()
+  await button(dialog, 'Save permissions').click()
+  await dialog.getByText(/Permissions saved/).waitFor()
+  await tab.getByRole('button', { name: /Profile and appearance/ }).click()
+  await button(tab, 'Personal MCP').click()
+  await button(tab, 'Create personal key').click()
+  const bearer = await tab.getByLabel('Personal bearer token').inputValue()
+  const tools = () =>
+    tab.request.post(url + '/mcp', {
+      headers: { Authorization: 'Bearer ' + bearer },
+      data: { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+    })
+  assert.deepEqual(
+    (await (await tools()).json()).result.tools.map((t) => t.name),
+    ['list_team'],
+  )
+  assert(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1))
+  await button(dialog, 'Close').click()
+  await button(page, 'MCP access').click()
+  await dialog.getByLabel('Team member').selectOption(id)
+  await dialog.getByText('Active key', { exact: true }).waitFor()
+  await button(dialog, 'Clear all').click()
+  await button(dialog, 'Save permissions').click()
+  await dialog.getByText(/Permissions saved/).waitFor()
+  assert.equal((await tools()).status(), 401)
   assert.deepEqual(errors, [])
   console.log(
     'Passed member grant, restricted mobile CLI, new invite, paused email, explicit activation, pause and immediate CLI revocation.',

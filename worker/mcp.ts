@@ -1,3 +1,6 @@
+import { permissions, type PersonalTool } from '../src/mcp-policy'
+import { identifyMember, recordCall, sharedEnabled } from './member-mcp'
+import { runPersonalTool } from './personal-tools'
 import { operationsData, operationQuestion } from './operations'
 import { agentReport } from './reports'
 import { interview, staging } from '../src/cutover'
@@ -253,6 +256,71 @@ const tools = [
     'tasks:write',
   ),
 ]
+
+function personalDefinition(name: PersonalTool) {
+  const label =
+    permissions[name].label +
+    (name === 'draft_workflows'
+      ? '. Use email only. Example rule {"name":"Welcome","trigger":"contact.created","channel":"email","provider":"cloudflare","subject":"Welcome","body":"Hello","delayMinutes":0}. Stage filters require list_pipeline.'
+      : '')
+  const integer = { type: 'integer', minimum: 0 }
+  const id = { id: string }
+  switch (name) {
+    case 'list_contacts':
+      return tool(name, label, { q: string, offset: integer })
+    case 'get_contact':
+    case 'read_mail':
+      return tool(name, label, id, ['id'])
+    case 'update_contact':
+      return tool(name, label, { ...id, company: string, notes: string }, ['id'])
+    case 'move_deal':
+      return tool(name, label, { ...id, stageId: string }, ['id', 'stageId'])
+    case 'create_task':
+      return tool(name, label, { title: string, projectId: string, due: string }, ['title', 'projectId'])
+    case 'set_task_done':
+      return tool(name, label, { ...id, done: { type: 'boolean' } }, ['id', 'done'])
+    case 'list_mail':
+      return tool(name, label, { offset: integer })
+    case 'create_event':
+      return tool(
+        name,
+        label + '. Use ISO timestamps with timezone offsets.',
+        { title: string, start: string, end: string, notes: string },
+        ['title', 'start', 'end'],
+      )
+    case 'request_onboarding':
+      return tool(name, label + '. Requires browser confirmation.', { name: string, email: string }, [
+        'name',
+        'email',
+      ])
+    case 'request_offboarding':
+      return tool(name, label + '. Requires exact full name and browser confirmation.', { name: string }, [
+        'name',
+      ])
+    case 'read_website':
+      return tool(name, label + '. Omit slug for the homepage and landing page list.', { slug: string })
+    case 'edit_website_draft':
+      return tool(
+        name,
+        label +
+          '. Omit slug for homepage. Patch headline, introduction, about, action, location, heroColor, buttonColor, services or sections. Cannot publish.',
+        { slug: string, revision: integer, copy: { type: 'object' } },
+        ['revision', 'copy'],
+      )
+    case 'create_contact':
+    case 'list_deals':
+    case 'draft_landing_page':
+    case 'draft_social_post':
+    case 'draft_workflows':
+    case 'operations_summary':
+    case 'run_report': {
+      const schema = tools.find((t) => t.name === name)!.inputSchema
+      return tool(name, label, schema.properties, schema.required)
+    }
+    default:
+      return tool(name, label)
+  }
+}
 
 function availableTools(env: Env) {
   const scopes = new Set(env.MCP_SCOPES?.split(/[\s,]+/) ?? [])
@@ -522,20 +590,30 @@ export async function handleMcp(request: Request, env: Env) {
   if (origin !== null && origin !== new URL(request.url).origin && origin !== env.MCP_ORIGIN) {
     return rpcError(null, -32000, 'Origin is unavailable.', 403)
   }
+  const token = request.headers.get('Authorization')?.match(/^Bearer ([^\s]+)$/i)?.[1] ?? ''
+  const personal = token.startsWith('exa_mcp_') ? await identifyMember(env, token) : null
   if (
-    !env.MCP_TOKEN ||
-    env.MCP_TOKEN.length < 32 ||
-    env.MCP_TOKEN === env.ADMIN_TOKEN ||
-    env.MCP_TOKEN === env.DEV_TOKEN
+    !personal &&
+    !token.startsWith('exa_mcp_') &&
+    (!env.MCP_TOKEN ||
+      env.MCP_TOKEN.length < 32 ||
+      env.MCP_TOKEN === env.ADMIN_TOKEN ||
+      env.MCP_TOKEN === env.DEV_TOKEN)
   ) {
     return json({ error: 'The MCP endpoint is unavailable.' }, 404)
   }
-  const token = request.headers.get('Authorization')?.match(/^Bearer ([^\s]+)$/i)?.[1] ?? ''
-  if (!(await matchesSecret(token, env.MCP_TOKEN))) {
+  if (
+    !personal &&
+    (token.startsWith('exa_mcp_') ||
+      !env.MCP_TOKEN ||
+      !(await matchesSecret(token, env.MCP_TOKEN)) ||
+      !(await sharedEnabled(env)))
+  ) {
     return json({ error: 'MCP authentication is required.' }, 401, {
       'WWW-Authenticate': 'Bearer realm="execution-mcp"',
     })
   }
+  const choices = personal ? personal.grants.map(personalDefinition) : availableTools(env)
   if (request.method !== 'POST') return new Response(null, { status: 405, headers: { Allow: 'POST' } })
   const requestedVersion = request.headers.get('MCP-Protocol-Version')
   if (requestedVersion && !versions.includes(requestedVersion))
@@ -582,14 +660,14 @@ export async function handleMcp(request: Request, env: Env) {
       return respond({})
     case 'tools/list':
       return respond({
-        tools: availableTools(env).map(({ name, description, inputSchema }) => ({
+        tools: choices.map(({ name, description, inputSchema }) => ({
           name,
           description,
           inputSchema,
         })),
       })
     case 'tools/call': {
-      const chosen = availableTools(env).find((item) => item.name === params.name)
+      const chosen = choices.find((item) => item.name === params.name)
       if (!chosen) return rpcError(id, -32602, 'Tool unavailable.')
       if (params.arguments !== undefined && !isObject(params.arguments))
         return rpcError(id, -32602, 'Expected tool arguments as an object.')
@@ -597,6 +675,12 @@ export async function handleMcp(request: Request, env: Env) {
       if (Object.keys(args).some((key) => !Object.hasOwn(chosen.inputSchema.properties, key)))
         return rpcError(id, -32602, 'Unexpected tool argument.')
       try {
+        if (personal) {
+          if (chosen.inputSchema.required.some((k) => !Object.hasOwn(args, k)))
+            return rpcError(id, -32602, 'Missing required tool argument.')
+          await recordCall(env, personal, chosen.name)
+          return respond(callResult(await runPersonalTool(env, personal, chosen.name as PersonalTool, args)))
+        }
         return respond(await runTool(env, chosen.name, args, new URL(request.url).origin))
       } catch (error) {
         if (error instanceof HttpError) return respond(callResult({ error: error.message }, true))

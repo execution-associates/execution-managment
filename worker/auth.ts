@@ -371,9 +371,14 @@ export async function revokeInvite(id: string, env: Env, auth: AuthContext) {
 
 export async function revokeSessions(memberId: string, env: Env, auth: AuthContext) {
   requireAdmin(auth)
-  await env.DB.prepare('UPDATE member_sessions SET revoked_at = ? WHERE member_id = ? AND revoked_at IS NULL')
-    .bind(new Date().toISOString(), memberId)
-    .run()
+  await env.DB.batch([
+    env.DB.prepare(
+      'UPDATE member_sessions SET revoked_at = ? WHERE member_id = ? AND revoked_at IS NULL',
+    ).bind(new Date().toISOString(), memberId),
+    env.DB.prepare(
+      'UPDATE member_mcp SET token_hash=NULL,issued_at=NULL,pending=NULL,version=? WHERE member_id=?',
+    ).bind(crypto.randomUUID(), memberId),
+  ])
   return new Response(null, { status: 204 })
 }
 

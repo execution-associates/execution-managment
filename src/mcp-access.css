@@ -1,0 +1,65 @@
+.mcp-access {
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.mcp-access .mcp-status,
+.mcp-grid fieldset {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px;
+  min-width: 0;
+  margin: 0;
+}
+.mcp-status small {
+  display: block;
+  color: var(--muted);
+}
+.mcp-status .btn {
+  margin: 6px 4px 0 0;
+}
+.mcp-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--paper);
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.mcp-control strong {
+  margin-right: auto;
+}
+.mcp-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+  gap: 12px;
+}
+.mcp-grid legend {
+  font-weight: 600;
+  padding: 0 6px;
+}
+.mcp-grid label {
+  display: grid;
+  grid-template-columns: 18px 52px 1fr;
+  gap: 6px;
+  align-items: start;
+  font-weight: 400;
+  padding: 7px 0;
+  font-size: 13px;
+}
+.mcp-grid label:has(:disabled) {
+  color: var(--muted);
+}
+.mcp-grid input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  margin: 2px 0;
+}
+.mcp-access select {
+  width: 100%;
+  min-width: 0;
+}

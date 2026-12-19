@@ -29,10 +29,9 @@ Set `database_id` on the existing `DB` entry in `wrangler.jsonc` to the returned
 npm run cf:deploy
 npx wrangler secret put ADMIN_TOKEN
 npx wrangler secret put CREDENTIALS_KEY
-npx wrangler secret put MCP_TOKEN
 ```
 
-The deploy script applies remote D1 migrations and publishes the Worker, built assets and minute cron. Set independent, high-entropy production secrets using your password manager. The admin token and encryption key each require at least 32 characters. Omit the MCP token to disable agent access. Local development secrets are separate. Check `/api/health` and sign in via HTTPS. Set non-secret configuration under `vars` in the Wrangler file and redeploy. Keep secrets out of source control. For a build-only check run `npm run build:web` then `npx wrangler deploy --dry-run`.
+The deploy script applies remote D1 migrations and publishes the Worker, built assets and minute cron. Set independent, high-entropy production secrets using your password manager. The admin token and encryption key each require at least 32 characters. Leave MCP_TOKEN unset for [personal MCP keys](docs/personal-mcp.md) only. An optional shared MCP_TOKEN enables the legacy service connection independently of member grants. Local development secrets are separate. Check `/api/health` and sign in via HTTPS. Set non-secret configuration under `vars` in the Wrangler file and redeploy. Keep secrets out of source control. For a build-only check run `npm run build:web` then `npx wrangler deploy --dry-run`.
 
 ## VM or Docker Compose
 
