@@ -1,6 +1,13 @@
 // AdaptlyPost publishing adapter. See docs/adaptlypost.md for the documented API surface and limitations.
 import type { SocialPost } from '../src/model'
-import { publicSocialMediaUrl, socialMediaType, type SocialAccount, type SocialPlatform } from '../src/social'
+import {
+  socialPostError,
+  tiktokVisibility,
+  publicSocialMediaUrl,
+  socialMediaType,
+  type SocialAccount,
+  type SocialPlatform,
+} from '../src/social'
 import { isObject } from './http'
 import { ProviderError } from './providers'
 
@@ -8,8 +15,9 @@ const apiBase = 'https://post.adaptlypost.com/post/api/v1'
 const maxResponseBytes = 1_000_000
 const dashboard = 'Check the AdaptlyPost dashboard.'
 
-// TikTok is omitted on purpose: AdaptlyPost documents no field for the creator consent this CRM records.
+// Consent is confirmed in the CRM. AdaptlyPost validates the destination before submission.
 const platforms = {
+  TikTok: { name: 'TIKTOK', ids: 'tiktokConnectionIds', textOnly: false },
   Facebook: { name: 'FACEBOOK', ids: 'pageIds', textOnly: true },
   Instagram: { name: 'INSTAGRAM', ids: 'instagramConnectionIds', textOnly: false },
   LinkedIn: { name: 'LINKEDIN', ids: 'linkedinConnectionIds', textOnly: true },
@@ -151,7 +159,50 @@ function requestBody(value: unknown): Json | undefined {
     if (!Array.isArray(mediaUrls) || mediaUrls.length !== 1 || typeof mediaUrls[0] !== 'string') return
     if (publicSocialMediaUrl(mediaUrls[0]) !== mediaUrls[0]) return
   } else if (mediaUrls !== undefined || text === undefined || !platform.textOnly) return
+  let config
+  if (platform.name === 'TIKTOK') {
+    if (contentType !== 'VIDEO' || !Array.isArray(value.tiktokConfigs) || value.tiktokConfigs.length !== 1)
+      return
+    const c = value.tiktokConfigs[0]
+    if (
+      !isObject(c) ||
+      c.connectionId !== ids[0] ||
+      typeof c.privacyLevel !== 'string' ||
+      !Object.hasOwn(tiktokVisibility, c.privacyLevel) ||
+      c.sendAsDraft !== false
+    )
+      return
+    const {
+      connectionId,
+      privacyLevel,
+      allowComments,
+      allowDuet,
+      allowStitch,
+      aiGenerated,
+      brandedContent,
+      brandedContentOwnBrand,
+    } = c
+    if (
+      [allowComments, allowDuet, allowStitch, aiGenerated, brandedContent, brandedContentOwnBrand].some(
+        (v) => typeof v !== 'boolean',
+      ) ||
+      (brandedContent && (privacyLevel === 'SELF_ONLY' || brandedContentOwnBrand))
+    )
+      return
+    config = {
+      connectionId,
+      privacyLevel,
+      allowComments,
+      allowDuet,
+      allowStitch,
+      aiGenerated,
+      brandedContent,
+      brandedContentOwnBrand,
+      sendAsDraft: false,
+    }
+  }
   return {
+    ...(config ? { tiktokConfigs: [config] } : {}),
     platforms: [platform.name],
     [platform.ids]: [ids[0]],
     contentType,
@@ -163,10 +214,9 @@ function requestBody(value: unknown): Json | undefined {
 }
 
 export async function preparePost(key: string, post: SocialPost): Promise<object> {
-  if (post.platform === 'TikTok')
-    throw new ProviderError('Use a Zernio account for TikTok creator controls.', 400)
-  if (!supported(post.platform))
-    throw new ProviderError('AdaptlyPost publishing supports Facebook, Instagram and LinkedIn.', 400)
+  if (post.platform === 'TikTok' && (post.provider !== 'adaptlypost' || socialPostError(post)))
+    throw new ProviderError('Choose a video, visibility and confirm TikTok consent for AdaptlyPost.', 400)
+  if (!supported(post.platform)) throw new ProviderError('Choose a supported AdaptlyPost network.', 400)
   const platform = platforms[post.platform]
   const accountId = post.accountId ?? ''
   if (!providerId(accountId)) throw new ProviderError('Select a valid AdaptlyPost account.', 400)
@@ -186,7 +236,25 @@ export async function preparePost(key: string, post: SocialPost): Promise<object
         : `${post.platform} requires a public image or video.`,
       400,
     )
+  const t = post.platform === 'TikTok' ? post.tiktok : undefined
   const body = requestBody({
+    ...(t
+      ? {
+          tiktokConfigs: [
+            {
+              connectionId: accountId,
+              privacyLevel: t.privacyLevel,
+              allowComments: t.allowComment,
+              allowDuet: t.allowDuet,
+              allowStitch: t.allowStitch,
+              aiGenerated: t.videoMadeWithAi,
+              brandedContent: t.commercialContentType === 'brand_content',
+              brandedContentOwnBrand: t.commercialContentType === 'brand_organic',
+              sendAsDraft: false,
+            },
+          ],
+        }
+      : {}),
     platforms: [platform.name],
     [platform.ids]: [accountId],
     contentType: media ? (media.type === 'image' ? 'IMAGE' : 'VIDEO') : 'TEXT',
@@ -249,7 +317,12 @@ export async function checkPost(
 ): Promise<{ status: 'publishing' | 'published' | 'review'; url: string | null; error: string | null }> {
   const platform = post.platform
   const accountId = post.accountId
-  if (!providerId(id) || !supported(platform) || !providerId(accountId))
+  if (
+    !providerId(id) ||
+    !supported(platform) ||
+    !providerId(accountId) ||
+    (platform === 'TikTok' && post.provider !== 'adaptlypost')
+  )
     throw new ProviderError('AdaptlyPost post metadata is unavailable. ' + dashboard)
   const review = (error: string) => ({ status: 'review' as const, url: null, error })
   const data = unwrapObject(await adaptly(key, 'read', '/social-posts/' + id), 'id')

@@ -1,3 +1,4 @@
+import { isDirect } from './providers'
 import { useDealPicker } from './deal-picker'
 import Updates from './Updates'
 import { useEffect, useState } from 'react'
@@ -26,7 +27,9 @@ import { AIConnections, hostedDemo, type Connection } from './AIConnections'
 import { AgentInstructions } from './Setup'
 import { ProviderDialog, useIntegrationStatus, type StorageStatus } from './ProviderDialog'
 
-const providerList = Object.keys(names) as Provider[]
+const providerList = (Object.keys(names) as Provider[]).sort(
+  (a, b) => Number(isDirect(a)) - Number(isDirect(b)),
+)
 const providerIcons = {
   cloudflare: Cloud,
   twilio: MessageSquare,
@@ -39,6 +42,10 @@ const providerIcons = {
   zernio: Network,
   adaptlypost: Network,
   robinreach: Network,
+  facebook: Network,
+  instagram: Network,
+  linkedin: Network,
+  x: Network,
 }
 
 export default function Settings({
@@ -229,6 +236,10 @@ export default function Settings({
             <Bot />
             Connect AI · API keys and CLI sign-in
           </button>
+          <p>
+            Connect directly with a provider, or use a publishing service to manage multiple profiles. Each
+            setup includes private credential entry and instructions for your AI.
+          </p>
           <div className="provider-grid">
             {providerList.map((key) => {
               const Icon = providerIcons[key]
@@ -245,6 +256,7 @@ export default function Settings({
                   </span>
                   <span>
                     <b>{names[key]}</b>
+                    {isDirect(key) && <small>Direct connection</small>}
                     <small>
                       {ready
                         ? 'Configured'

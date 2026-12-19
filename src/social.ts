@@ -1,6 +1,8 @@
+import { isDirect, directNetworks, type DirectNetwork } from './providers'
 import type { SocialPost } from './model'
 
 export const socialPlatforms = {
+  X: 'x',
   Instagram: 'instagram',
   TikTok: 'tiktok',
   Facebook: 'facebook',
@@ -10,12 +12,18 @@ export const socialPlatforms = {
 export type SocialPlatform = keyof typeof socialPlatforms
 
 export interface SocialAccount {
-  provider?: 'zernio' | 'adaptlypost' | 'robinreach'
+  provider?: DirectNetwork | 'zernio' | 'adaptlypost' | 'robinreach'
   id: string
   platform: SocialPlatform
   label: string
 }
 
+export const tiktokVisibility = {
+  PUBLIC_TO_EVERYONE: 'Everyone',
+  MUTUAL_FOLLOW_FRIENDS: 'Friends',
+  FOLLOWER_OF_CREATOR: 'Followers',
+  SELF_ONLY: 'Only me',
+}
 export interface TikTokOptions {
   creator: string
   canPostMore: boolean
@@ -26,8 +34,15 @@ export interface TikTokOptions {
   maxVideoDurationSec?: number
 }
 
-export const captionLimits = { Instagram: 2200, TikTok: 2200, Facebook: 63206, LinkedIn: 3000 } as const
+export const captionLimits = {
+  X: 280,
+  Instagram: 2200,
+  TikTok: 2200,
+  Facebook: 63206,
+  LinkedIn: 3000,
+} as const
 const formats: Record<SocialPlatform, { image: string[]; video: string[] }> = {
+  X: { image: [], video: [] },
   Instagram: { image: ['jpg', 'jpeg', 'png'], video: ['mov', 'mp4'] },
   TikTok: { image: ['jpg', 'jpeg', 'png', 'webp'], video: ['mov', 'mp4', 'webm'] },
   Facebook: { image: ['jpg', 'jpeg', 'png'], video: ['mov', 'mp4'] },
@@ -122,8 +137,9 @@ export function socialPostError(
       ? 'LinkedIn post text must contain 1 to 3,000 characters.'
       : undefined
   }
-  if (post.platform === 'TikTok' && post.provider !== 'zernio')
-    return 'Use a Zernio account for TikTok creator controls.'
+  if (post.platform === 'X' && post.provider !== 'x') return 'Choose a direct X account.'
+  if (isDirect(post.provider) && directNetworks[post.provider] !== post.platform)
+    return 'Select the matching network.'
   if (!post.accountId) return 'Select a publishing account.'
   const url = publicSocialMediaUrl(post.mediaUrl ?? '', blockedOrigins)
   const media = url && socialMediaType(post.platform, url)
@@ -131,6 +147,30 @@ export function socialPostError(
     return 'Enter a direct public HTTPS media URL in a supported format and confirm it is approved for publication.'
   if (!media && (post.platform === 'Instagram' || post.platform === 'TikTok'))
     return `${post.platform} requires a public image or video.`
+  if (post.provider === 'facebook' && media === 'video')
+    return 'Use a photo or text for direct Facebook posts.'
+  if (
+    post.provider === 'instagram' &&
+    media === 'image' &&
+    !/\.jpe?g$/i.test(new URL(post.mediaUrl!).pathname)
+  )
+    return 'Direct Instagram photos require a JPEG.'
+  if (post.provider === 'linkedin' && media) return 'Direct LinkedIn supports text only.'
+  if (post.platform === 'TikTok' && post.provider !== 'zernio') {
+    if (!['adaptlypost', 'robinreach'].includes(post.provider) || media !== 'video')
+      return 'Choose AdaptlyPost, RobinReach or Zernio for video. Use Zernio for TikTok photos.'
+    if (!post.tiktok || !Object.hasOwn(tiktokVisibility, post.tiktok.privacyLevel))
+      return 'Choose TikTok visibility.'
+    if (
+      post.provider === 'robinreach' &&
+      (post.tiktok.commercialContentType !== 'none' ||
+        post.tiktok.allowComment ||
+        post.tiktok.allowDuet ||
+        post.tiktok.allowStitch ||
+        !post.tiktok.acceptProviderDefaults)
+    )
+      return 'Confirm RobinReach interaction defaults for a non-commercial video or choose another publisher.'
+  }
   if (!post.text.trim() && !media) return 'Enter post text or add media.'
   const limit = post.platform === 'TikTok' && media === 'image' ? 90 : captionLimits[post.platform]
   if (post.text.length > limit)

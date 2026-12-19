@@ -82,6 +82,7 @@ export interface CalendarEvent {
   notes: string
 }
 export interface TikTokSettings {
+  acceptProviderDefaults?: boolean
   privacyLevel: string
   allowComment: boolean
   allowDuet: boolean
@@ -99,7 +100,7 @@ export interface SocialPost {
   scheduledAt: string
   status: 'draft' | 'scheduled' | 'publishing' | 'published' | 'failed' | 'review'
   fileId: string
-  provider?: 'zernio' | 'composio' | 'adaptlypost' | 'robinreach'
+  provider?: import('./providers').DirectNetwork | 'zernio' | 'composio' | 'adaptlypost' | 'robinreach'
   accountId?: string
   mediaUrl?: string
   mediaApproved?: boolean

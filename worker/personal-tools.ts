@@ -1,3 +1,5 @@
+import { draftDestination } from './tiktok-destination'
+import { providerFields, providerGuide, type Provider } from '../src/providers'
 import { draftRules, parseSuggestion } from '../src/assistant'
 import type { PersonalTool } from '../src/mcp-policy'
 import type { Message, Workspace } from '../src/model'
@@ -21,6 +23,7 @@ export async function runPersonalTool(
   grant: PersonalGrant,
   name: PersonalTool,
   args: Record<string, unknown>,
+  origin?: string,
 ) {
   const { member, state } = grant
   if (!grant.grants.includes(name)) throw missing()
@@ -241,6 +244,7 @@ export async function runPersonalTool(
             id: uid,
             status: 'draft',
             platform: args.platform as SocialPlatform,
+            ...(await draftDestination(env, args)),
             text: requiredText(args.text, 'caption', 2200),
             scheduledAt: now,
             fileId: '',
@@ -249,6 +253,10 @@ export async function runPersonalTool(
       })
       return { status: 'draft', id: uid }
     }
+    case 'integration_setup':
+      if (!origin || typeof args.provider !== 'string' || !Object.hasOwn(providerFields, args.provider))
+        throw invalid()
+      return providerGuide(args.provider as Provider, origin)
     case 'read_website':
       return websiteCopy(env, args)
     case 'edit_website_draft':

@@ -157,18 +157,18 @@ function checkDelivery(delivery: Delivery, payloadHash: string) {
   }
   throw new HttpError(
     409,
-    'Email delivery could not be confirmed. Check Cloudflare Email Activity before sending again.',
+    'Email delivery could not be confirmed. Check Cloudflare Email Activity or Gmail Sent before sending again.',
   )
 }
 
-async function saveSentMessage(env: Env, message: MailMessage) {
+async function saveSentMessage(env: Env, message: MailMessage, ownerEmail: string) {
   try {
     const { workspace } = await requireWorkspace(env)
     if (
       workspace.members
         .find((m) => m.id === message.memberId)
         ?.email.trim()
-        .toLowerCase() !== message.from
+        .toLowerCase() !== ownerEmail
     )
       throw Error('Sender changed.')
     await env.DB.prepare(
@@ -178,7 +178,7 @@ async function saveSentMessage(env: Env, message: MailMessage) {
       .run()
   } catch (error) {
     if (error instanceof HttpError && error.status === 403) throw error
-    throw new HttpError(503, 'Cloudflare accepted this email. Retry this request to save its Sent copy.')
+    throw new HttpError(503, 'The provider accepted this email. Retry this request to save its Sent copy.')
   }
 }
 
@@ -187,14 +187,21 @@ export async function sendMail(request: Request, env: Env, auth: AuthContext): P
   requireSameOrigin(request)
   if (!canAccess(auth.member, 'Inbox')) throw new HttpError(403, 'Inbox access is required to send email.')
 
+  const input = await readJsonObject(request, 65_536)
+  if (input.provider !== undefined && input.provider !== 'gmail' && input.provider !== 'cloudflare')
+    throw new HttpError(400, 'Choose an email provider.')
+  const gmail = input.provider === 'gmail'
+  if (gmail && auth.member.role !== 'admin')
+    throw new HttpError(403, 'Only admins can send from the connected Gmail account.')
+  const provider = gmail ? 'gmail' : 'cloudflare'
   const domain = env.INBOX_SEND_DOMAIN?.trim().toLowerCase()
-  if (!domain || !domainPattern.test(domain)) throw new HttpError(503, 'An inbox sending domain is required.')
+  if (!gmail && (!domain || !domainPattern.test(domain)))
+    throw new HttpError(503, 'An inbox sending domain is required.')
   const from = mailAddress(auth.member.email)?.toLowerCase()
-  if (!from || from.split('@')[1] !== domain) {
+  if (!from || (!gmail && from.split('@')[1] !== domain)) {
     throw new HttpError(403, 'Your inbox email address must belong to the configured sending domain.')
   }
 
-  const input = await readJsonObject(request, 65_536)
   const requestId = requiredText(input.requestId, 'send request ID', 36).toLowerCase()
   if (!uuid.test(requestId)) throw new HttpError(400, 'A UUID is required for the send request ID.')
   const recipients = checkRecipients(
@@ -204,7 +211,7 @@ export async function sendMail(request: Request, env: Env, auth: AuthContext): P
   )
   if (!recipients.ok) throw new HttpError(400, recipients.error)
   const { to, cc, bcc } = recipients
-  if ((cc.length || bcc.length) && !supportsEmailCopies('cloudflare'))
+  if ((cc.length || bcc.length) && !supportsEmailCopies(provider))
     throw new HttpError(
       501,
       'Cc and Bcc are not available with this email provider. Send separate emails instead.',
@@ -231,18 +238,23 @@ export async function sendMail(request: Request, env: Env, auth: AuthContext): P
 
   const memberId = auth.member.id
   const fileIds = attachmentIds(input.fileIds)
+  if (gmail && (fileIds.length || replyToId))
+    throw new HttpError(400, 'Use Gmail for a new plain-text email without attachments.')
   // The claim pins attached IDs to the version read at this revision.
   // Preserve hashes of older, attachment-free retries.
   // Copies and the reply link join the hash only when used, so older retries keep their hash.
   const extra = cc.length || bcc.length || replyToId ? [{ cc, bcc, replyToId: replyToId ?? null }] : []
-  const payloadHash = await digest(JSON.stringify([from, to, subject, body, ...fileIds, ...extra]))
+  const payloadHash = await digest(
+    JSON.stringify([from, to, subject, body, ...fileIds, ...extra, ...(gmail ? [{ provider }] : [])]),
+  )
   const providerEnv = { ...env, EMAIL_FROM: from }
   let delivery = await findDelivery(env, memberId, requestId)
   let claimed = false
   let attachments: Awaited<ReturnType<typeof readAttachments>> | undefined
   let headers: Record<string, string> | undefined
   if (!delivery) {
-    if (!getProviderStatus(providerEnv).cloudflare) {
+    if (gmail && !getProviderStatus(env).gmail) throw new HttpError(503, 'Connect Gmail first.')
+    if (!gmail && !getProviderStatus(providerEnv).cloudflare) {
       throw new HttpError(503, 'Configure Cloudflare Email Sending to send from the inbox.')
     }
     if (fileIds.length) attachments = await readAttachments(env, auth, fileIds)
@@ -270,7 +282,7 @@ export async function sendMail(request: Request, env: Env, auth: AuthContext): P
         now,
         fileIds.length ? JSON.stringify(fileIds) : null,
         ...authorizationArgs(auth, from, now),
-        attachments ? auth.state.revision : null,
+        attachments || gmail ? auth.state.revision : null,
         auth.state.revision,
         memberId,
         now - hourMs,
@@ -294,14 +306,14 @@ export async function sendMail(request: Request, env: Env, auth: AuthContext): P
       if (cc.length) outbound.cc = cc
       if (bcc.length) outbound.bcc = bcc
       if (headers) outbound.headers = headers
-      accepted = await sendMessage(providerEnv, 'cloudflare', outbound)
+      accepted = await sendMessage(providerEnv, provider, outbound)
     } catch (error) {
       const knownFailure = error instanceof ProviderError && error.kind !== 'uncertain'
       const status = knownFailure ? 'failed' : 'uncertain'
       const code = knownFailure ? (error.kind === 'retry' ? 503 : 502) : 409
       const message = knownFailure
         ? error.message
-        : 'Email delivery could not be confirmed. Check Cloudflare Email Activity before sending again.'
+        : 'Email delivery could not be confirmed. Check Cloudflare Email Activity or Gmail Sent before sending again.'
       await env.DB.prepare(
         `
         UPDATE inbox_mail_deliveries SET status = ?, error_status = ?, error = ?
@@ -333,20 +345,25 @@ export async function sendMail(request: Request, env: Env, auth: AuthContext): P
     confirmedAt = delivery.confirmedAt
   }
 
-  await saveSentMessage(env, {
-    id: delivery.messageId,
-    memberId,
+  await saveSentMessage(
+    env,
+    {
+      id: delivery.messageId,
+      memberId,
+      from: gmail ? 'Connected Gmail' : from,
+      ...(gmail ? { provider: 'gmail' } : {}),
+      to,
+      ...(cc.length ? { cc } : {}),
+      ...(bcc.length ? { bcc } : {}),
+      ...(replyToId ? { replyToId } : {}),
+      subject,
+      body,
+      read: true,
+      fileIds,
+      direction: 'sent',
+      createdAt: new Date(confirmedAt ?? delivery.createdAt).toISOString(),
+    },
     from,
-    to,
-    ...(cc.length ? { cc } : {}),
-    ...(bcc.length ? { bcc } : {}),
-    ...(replyToId ? { replyToId } : {}),
-    subject,
-    body,
-    read: true,
-    fileIds,
-    direction: 'sent',
-    createdAt: new Date(confirmedAt ?? delivery.createdAt).toISOString(),
-  })
+  )
   return json({ ok: true })
 }

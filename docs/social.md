@@ -1,16 +1,18 @@
 # Social publishing
 
-The CRM can schedule Instagram, Facebook Page and LinkedIn posts through AdaptlyPost, RobinReach or Zernio. Zernio also handles TikTok. Existing Composio connections can continue publishing LinkedIn text posts. The calendar stores drafts and scheduled posts in the CRM. The scheduled job submits each post when its publish time arrives.
+The CRM can schedule Instagram, Facebook Page and LinkedIn posts through AdaptlyPost, RobinReach or Zernio. All three can schedule TikTok videos. [Compare plans and direct connections](direct-connections.md) for Facebook Pages, Instagram, LinkedIn and X. Existing Composio connections can continue publishing LinkedIn text posts. The calendar stores drafts and scheduled posts in the CRM. The scheduled job submits each post when its publish time arrives.
 
 ## Choose a publishing service
 
 Open **Social calendar → Connect accounts** or **Manage accounts**. Use **Settings → Integrations** to change stored keys. You can connect several services. Each scheduled post uses the selected provider and account even if account IDs match. A failed connection never routes a post through another service. Anyone with Social access can schedule to the destinations you expose.
 
-- [AdaptlyPost](adaptlypost.md) supports Facebook Pages, Instagram and LinkedIn. Set `ADAPTLYPOST_API_KEY` or save the key in Settings. Confirm that the provider accepts your media URL during validation.
-- [RobinReach](robinreach.md) supports those same networks. Use a brand key in `ROBINREACH_API_KEY` or Settings. At the selected time the CRM schedules a RobinReach post about two minutes ahead, so allow for this delay. Media is added to the brand's library.
-- Use Zernio for TikTok creator settings, previews and explicit consent. Composio handles LinkedIn text.
+- [AdaptlyPost](adaptlypost.md) supports Facebook Pages, Instagram, LinkedIn and TikTok video. Set `ADAPTLYPOST_API_KEY` or save the key in Settings. Confirm that the provider accepts your media URL during validation.
+- [RobinReach](robinreach.md) supports those same networks, with TikTok limited to noncommercial video using the account’s interaction defaults. Use a brand key in `ROBINREACH_API_KEY` or Settings. At the selected time the CRM schedules a RobinReach post about two minutes ahead, so allow for this delay. Media is added to the brand's library.
+- Zernio also supports TikTok photos and live creator settings. All three require a preview and consent for TikTok. Composio handles LinkedIn text.
 
 Keep `SOCIAL_PUBLISH_ENABLED` off until the account list, permission scopes and schedule have been reviewed. Never repeat a submission after an uncertain result before checking the destination.
+
+For TikTok, the MCP `draft_social_post` tool requires your chosen `provider` (`adaptlypost`, `robinreach` or `zernio`). Supply `accountId` if it has more than one TikTok profile. The tool verifies the profile before storing a caption. Review media and approve scheduling in the calendar.
 
 ## Connect Zernio
 
@@ -29,7 +31,7 @@ Review the calendar before changing the Facebook Page or LinkedIn destination fo
 
 - Instagram and TikTok require one image or video. Facebook Pages and LinkedIn through Zernio can use text alone or attach one image or video.
 - Upload the image or video in the post editor, or enter a direct public HTTPS URL on your own media host. Confirm that the media is approved for publication. Zernio checks accessibility, file type and provider size limits before dispatch. CRM files are available for planning attachments only and are never sent to a publishing service.
-- TikTok displays visibility and interaction settings for the selected creator and media type. After loading and checking the preview, explicitly consent to publishing and choose any required commercial or AI disclosure. TikTok photo text is limited to 90 characters in the CRM. Video privacy and duration depend on the account. See [TikTok publishing rules](https://docs.zernio.com/platforms/tiktok/posts).
+- Choose TikTok visibility and review the controls supported by the selected provider. AdaptlyPost and RobinReach have no live creator lookup in this integration. Confirm that visibility is available on your profile. After loading and checking the preview, explicitly consent to publishing and choose any required commercial or AI disclosure. TikTok photo text is limited to 90 characters in the CRM. Video privacy and duration depend on the account. See [TikTok publishing rules](https://docs.zernio.com/platforms/tiktok/posts).
 
 ## Upload post media
 

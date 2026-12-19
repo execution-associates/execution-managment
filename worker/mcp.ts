@@ -1,3 +1,4 @@
+import { draftDestination } from './tiktok-destination'
 import { permissions, type PersonalTool } from '../src/mcp-policy'
 import { identifyMember, recordCall, sharedEnabled } from './member-mcp'
 import { runPersonalTool } from './personal-tools'
@@ -152,6 +153,15 @@ const tools = [
     'Create an unscheduled caption draft. Choose an account and review media in the calendar before scheduling.',
     {
       platform: { type: 'string', enum: Object.keys(socialPlatforms) },
+      provider: {
+        type: 'string',
+        enum: ['adaptlypost', 'robinreach', 'zernio'],
+        description: 'Required for TikTok. Ask the user which publisher to use.',
+      },
+      accountId: {
+        type: 'string',
+        description: 'TikTok profile ID, required if the publisher has multiple TikTok profiles.',
+      },
       text: string,
     },
     ['platform', 'text'],
@@ -297,6 +307,10 @@ function personalDefinition(name: PersonalTool) {
       return tool(name, label + '. Requires exact full name and browser confirmation.', { name: string }, [
         'name',
       ])
+    case 'integration_setup':
+      return tool(name, label, { provider: { type: 'string', enum: Object.keys(providerFields) } }, [
+        'provider',
+      ])
     case 'read_website':
       return tool(name, label + '. Omit slug for the homepage and landing page list.', { slug: string })
     case 'edit_website_draft':
@@ -374,6 +388,7 @@ async function runTool(env: Env, name: string, args: Record<string, unknown>, or
       id: crypto.randomUUID(),
       status: 'draft' as const,
       platform: args.platform as SocialPlatform,
+      ...(await draftDestination(env, args)),
       text: requiredText(args.text, 'caption', 2200),
       scheduledAt: new Date().toISOString(),
       fileId: '',
@@ -679,7 +694,17 @@ export async function handleMcp(request: Request, env: Env) {
           if (chosen.inputSchema.required.some((k) => !Object.hasOwn(args, k)))
             return rpcError(id, -32602, 'Missing required tool argument.')
           await recordCall(env, personal, chosen.name)
-          return respond(callResult(await runPersonalTool(env, personal, chosen.name as PersonalTool, args)))
+          return respond(
+            callResult(
+              await runPersonalTool(
+                env,
+                personal,
+                chosen.name as PersonalTool,
+                args,
+                new URL(request.url).origin,
+              ),
+            ),
+          )
         }
         return respond(await runTool(env, chosen.name, args, new URL(request.url).origin))
       } catch (error) {

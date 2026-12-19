@@ -1,5 +1,11 @@
 import type { SocialPost } from '../src/model'
-import { publicSocialMediaUrl, socialMediaType, type SocialAccount, type SocialPlatform } from '../src/social'
+import {
+  socialPostError,
+  publicSocialMediaUrl,
+  socialMediaType,
+  type SocialAccount,
+  type SocialPlatform,
+} from '../src/social'
 import { isObject } from './http'
 import { ProviderError } from './providers'
 
@@ -10,8 +16,13 @@ const maxResponseBytes = 512 * 1024
 // RobinReach's own scheduler publishes it, so one POST decides the outcome.
 const leadMs = 2 * 60_000
 
-// TikTok is absent on purpose: RobinReach documents no comment, duet, stitch or disclosure settings.
-const platforms = { Facebook: 'facebook', Instagram: 'instagram', LinkedIn: 'linkedin' } as const
+// RobinReach uses its own interaction defaults. Only explicitly confirmed, non-commercial video is eligible.
+const platforms = {
+  TikTok: 'tiktok',
+  Facebook: 'facebook',
+  Instagram: 'instagram',
+  LinkedIn: 'linkedin',
+} as const
 type Platform = keyof typeof platforms
 
 const isPlatform = (value: unknown): value is Platform =>
@@ -114,8 +125,9 @@ export async function listAccounts(key: string): Promise<SocialAccount[]> {
 
 export async function preparePost(key: string, post: SocialPost): Promise<object> {
   const platform = post.platform
-  if (!isPlatform(platform))
-    throw new ProviderError('RobinReach publishing supports Facebook, Instagram and LinkedIn only.', 400)
+  if (!isPlatform(platform)) throw new ProviderError('Choose a supported RobinReach network.', 400)
+  if (platform === 'TikTok' && (post.provider !== 'robinreach' || socialPostError(post)))
+    throw new ProviderError('Confirm privacy and RobinReach defaults for a non-commercial TikTok video.', 400)
   const accountId = profileId(post.accountId)
   if (!accountId) throw new ProviderError('Select a valid RobinReach account.', 400)
   const matches = (await listAccounts(key)).filter((account) => account.id === accountId)
@@ -131,7 +143,8 @@ export async function preparePost(key: string, post: SocialPost): Promise<object
       throw new ProviderError('Enter a direct public HTTPS media URL in a supported format.', 400)
     // RobinReach downloads the file itself, so this call is given more time.
     const attachment = await robinreach(key, '/attachments', { file_url: source }, 25_000)
-    const hosted = isObject(attachment) && typeof attachment.url === 'string' ? URL.parse(attachment.url) : null
+    const hosted =
+      isObject(attachment) && typeof attachment.url === 'string' ? URL.parse(attachment.url) : null
     if (
       !isObject(attachment) ||
       attachment.media_type !== type ||
@@ -154,6 +167,18 @@ export async function preparePost(key: string, post: SocialPost): Promise<object
     status: 'scheduled',
     timezone: 'UTC',
     ...(mediaUrl ? { media_urls: [mediaUrl] } : {}),
+    ...(platform === 'TikTok'
+      ? {
+          platform_options: {
+            tiktok: {
+              content: post.text,
+              privacy: post.tiktok!.privacyLevel,
+              add_music: false,
+              is_aigc: post.tiktok!.videoMadeWithAi,
+            },
+          },
+        }
+      : {}),
     ...(platform === 'Instagram'
       ? { platform_options: { instagram: { post_type: type === 'video' ? 'reels' : 'post' } } }
       : {}),
@@ -171,7 +196,10 @@ export async function submitPost(key: string, prepared: object, requestId: strin
     !Array.isArray(prepared.social_profile_ids) ||
     prepared.social_profile_ids.length !== 1
   )
-    throw new ProviderError('The RobinReach post could not be prepared. Open the post and save it again.', 400)
+    throw new ProviderError(
+      'The RobinReach post could not be prepared. Open the post and save it again.',
+      400,
+    )
   const data = await robinreach(key, '/posts', {
     ...prepared,
     publish_time: new Date(Date.now() + leadMs).toISOString(),
@@ -207,13 +235,14 @@ export async function checkPost(
   post: SocialPost,
 ): Promise<{ status: 'publishing' | 'published' | 'review'; url: string | null; error: string | null }> {
   const platform = post.platform
-  if (!postId(id) || !isPlatform(platform))
+  if (!postId(id) || !isPlatform(platform) || (platform === 'TikTok' && post.provider !== 'robinreach'))
     throw new ProviderError('RobinReach post metadata is unavailable. Check the publishing dashboard.')
   const data = await robinreach(key, '/posts/' + id)
   const review = (error: string) => ({ status: 'review' as const, url: null, error })
   const unconfirmed =
     'RobinReach did not confirm the publishing result. Check the post in RobinReach before scheduling again.'
-  if (!isObject(data) || data.id !== Number(id) || !Array.isArray(data.social_profiles)) return review(unconfirmed)
+  if (!isObject(data) || data.id !== Number(id) || !Array.isArray(data.social_profiles))
+    return review(unconfirmed)
   // The post was created for exactly one profile. Anything else is not the post this CRM submitted.
   const profiles = data.social_profiles
   const profile = profiles.length === 1 && isObject(profiles[0]) ? profiles[0] : undefined
@@ -225,10 +254,18 @@ export async function checkPost(
     return review(unconfirmed)
 
   const state = profile.status ?? null
-  if (state === 'failed' || state === 'deleted' || ['failed', 'incomplete', 'deleted', 'rejected'].includes(data.status as string))
-    return review('RobinReach reports that publishing failed. Open the post in RobinReach to review or retry it.')
+  if (
+    state === 'failed' ||
+    state === 'deleted' ||
+    ['failed', 'incomplete', 'deleted', 'rejected'].includes(data.status as string)
+  )
+    return review(
+      'RobinReach reports that publishing failed. Open the post in RobinReach to review or retry it.',
+    )
   if (data.status === 'draft' || data.status === 'pending_approval')
-    return review('RobinReach is holding this post as a draft or for approval. Approve or publish it in RobinReach.')
+    return review(
+      'RobinReach is holding this post as a draft or for approval. Approve or publish it in RobinReach.',
+    )
   if (state === 'published' || (state === null && data.status === 'published'))
     return { status: 'published', url: permalink(profile.remote_post_url, platform), error: null }
   if (

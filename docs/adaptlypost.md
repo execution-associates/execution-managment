@@ -12,7 +12,7 @@ Sources (read 2026-12-18): `https://adaptlypost.com/docs/` pages `introduction`,
 
 | Export | Behaviour |
 | --- | --- |
-| `listAccounts(key)` | Active Facebook Page, Instagram and LinkedIn accounts, each with `provider: 'adaptlypost'`. |
+| `listAccounts(key)` | Active Facebook Page, Instagram, TikTok and LinkedIn accounts, each with `provider: 'adaptlypost'`. |
 | `preparePost(key, post)` | Validates the post, verifies the account ID and platform, runs the provider dry run, returns the request body. |
 | `submitPost(key, prepared, requestId)` | Rebuilds the body from allowed fields, creates the post, returns the remote post ID. |
 | `checkPost(key, id, post)` | Returns `publishing`, `published` or `review` for the submitted account. |
@@ -47,7 +47,7 @@ The create body holds exactly one destination:
 - Facebook uses `pageIds`, Instagram uses `instagramConnectionIds`, LinkedIn uses `linkedinConnectionIds`.
 - `contentType` is `TEXT`, `IMAGE` or `VIDEO`. Media posts add `mediaUrls` with the single `post.mediaUrl`.
 - `scheduledAt` is never sent, so AdaptlyPost publishes immediately. `timezone` is required by the API.
-- No per-platform config objects are sent. AdaptlyPost defaults apply (for example the Instagram post type).
+- Only TikTok sends a per-platform config. AdaptlyPost defaults apply on the other networks.
 
 The API key needs `accounts.read`, `posts.read`, `posts.draft` and `posts.publish`. The adapter does not
 send `X-Workspace-Id`; the key's default workspace is used.
@@ -59,12 +59,9 @@ send `X-Workspace-Id`; the key's default workspace is used.
 | Facebook Pages | Yes | Yes |
 | LinkedIn | Yes | Yes |
 | Instagram | No | Yes (required) |
-| TikTok | Not supported | Not supported |
+| TikTok | No | Video only |
 
-TikTok stays on Zernio. AdaptlyPost's `tiktokConfigs` has `privacyLevel`, `allowComments`, `allowDuet`,
-`allowStitch`, `aiGenerated`, `brandedContent` and `brandedContentOwnBrand`, but documents no creator
-publishing-limits lookup and no field for the content preview and express consent that this CRM records.
-The settings do not map exactly, so `preparePost` rejects TikTok.
+The CRM requires an approved preview and explicit consent. It sends one `tiktokConnectionIds` destination and [TikTok settings](https://adaptlypost.com/docs/platform-configs) including visibility, interactions, AI and brand disclosures, with `sendAsDraft: false`. Confirm the allowed options on your profile before scheduling. If the service indicates a manual or draft fallback, check the provider before trying again.
 
 A Facebook Page is listed under its `pageId` when AdaptlyPost returns one, because post status responses
 identify the Page by `pageId`.

@@ -39,6 +39,10 @@ export interface ProviderEnv {
   ADAPTLYPOST_API_KEY?: string
   ROBINREACH_API_KEY?: string
   ZERNIO_API_KEY?: string
+  FACEBOOK_PAGE_TOKEN?: string
+  INSTAGRAM_USER_TOKEN?: string
+  LINKEDIN_MEMBER_TOKEN?: string
+  X_USER_TOKEN?: string
 }
 
 export type MessageProvider = 'cloudflare' | 'twilio' | 'textlink' | 'resend' | 'gmail'
@@ -97,6 +101,10 @@ export function getProviderStatus(env: ProviderEnv) {
       env.COMPOSIO_API_KEY && env.COMPOSIO_LINKEDIN_CONNECTED_ACCOUNT_ID && env.COMPOSIO_LINKEDIN_AUTHOR_URN,
     ),
     zernio: Boolean(env.ZERNIO_API_KEY),
+    facebook: !!env.FACEBOOK_PAGE_TOKEN,
+    instagram: !!env.INSTAGRAM_USER_TOKEN,
+    linkedin: !!env.LINKEDIN_MEMBER_TOKEN,
+    x: !!env.X_USER_TOKEN,
     adaptlypost: Boolean(env.ADAPTLYPOST_API_KEY),
     robinreach: Boolean(env.ROBINREACH_API_KEY),
   }

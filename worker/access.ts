@@ -128,7 +128,9 @@ const collections = {
     scheduledAt: text,
     status: option('draft', 'scheduled', 'publishing', 'published', 'failed', 'review'),
     fileId: text,
-    provider: optional(option('zernio', 'composio', 'adaptlypost', 'robinreach')),
+    provider: optional(
+      option('zernio', 'composio', 'adaptlypost', 'robinreach', 'facebook', 'instagram', 'linkedin', 'x'),
+    ),
     accountId: optional(identifier),
     mediaUrl: optional(text),
     mediaApproved: optional(bool),
@@ -140,6 +142,7 @@ const collections = {
         allowStitch: bool,
         contentPreviewConfirmed: bool,
         expressConsentGiven: bool,
+        acceptProviderDefaults: optional(bool),
         commercialContentType: option('none', 'brand_organic', 'brand_content'),
         videoMadeWithAi: bool,
       }),
@@ -405,6 +408,12 @@ function safePostChange(before?: Workspace['posts'][number], after?: Workspace['
   // the old attempt immutable to prevent resubmitting an uncertain send.
   if (before?.status === 'review') return !after || equal(before, after)
   if (!after) return true
+  if (
+    after.platform === 'TikTok' &&
+    (after.status === 'draft' || after.status === 'scheduled') &&
+    (!after.accountId || !['adaptlypost', 'robinreach', 'zernio'].includes(after.provider ?? ''))
+  )
+    return Boolean(before && equal(before, after))
   if (
     after.status === 'published' ||
     after.status === 'publishing' ||

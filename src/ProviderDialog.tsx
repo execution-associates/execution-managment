@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { PageProps } from './model'
 import { api, CopyButton, Field, Modal } from './ui'
-import { names, docs, providerGuide, providerFields, type Provider, type Status } from './providers'
+import { isDirect, names, docs, providerGuide, providerFields, type Provider, type Status } from './providers'
 
 export type StorageStatus = {
   editable: boolean
@@ -12,6 +12,10 @@ export type StorageStatus = {
 }
 
 const fieldNames: Record<string, string> = {
+  FACEBOOK_PAGE_TOKEN: 'Page access token',
+  INSTAGRAM_USER_TOKEN: 'Instagram user access token',
+  LINKEDIN_MEMBER_TOKEN: 'LinkedIn member access token',
+  X_USER_TOKEN: 'OAuth 2.0 user access token',
   CLOUDFLARE_ACCOUNT_ID: 'Cloudflare account ID',
   CLOUDFLARE_EMAIL_API_TOKEN: 'Cloudflare Email API token',
   GOOGLE_CLIENT_ID: 'Client ID',
@@ -137,6 +141,12 @@ export function ProviderDialog({ provider, me, demo, notify, initialVault, onClo
             value={providerGuide(provider, location.origin).instructions}
           />
         </div>
+        {isDirect(provider) && (
+          <p>
+            We verify the account before saving. Use one account per network. Replace expiring tokens here
+            before posts are due. Keep tokens out of chat.
+          </p>
+        )}
         {providerFields[provider]
           .filter((key) => !vault?.binding || !key.startsWith('CLOUDFLARE_'))
           .map((key) => (

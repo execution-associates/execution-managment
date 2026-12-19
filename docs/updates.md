@@ -1,5 +1,9 @@
 ﻿# Updating an existing CRM
 
+## v0.4.7 connection choices
+
+No migration is needed from v0.4.6. [Compare the connection options](direct-connections.md) for TikTok, direct social publishing and sending from Gmail. Existing connections stay in place. Check scheduled destinations before changing tokens. Grant the optional `integration_setup` tool to members who want setup guidance from their AI.
+
 ## v0.4.6 personal AI permissions
 
 Apply migration `0028_member_mcp.sql` before deploying the Worker. VM startup applies it automatically. Existing shared integrations keep working. Start each person with the tools you select in **Team → MCP access**, then connect them through **Profile → Personal MCP**. Disable the shared token once its users have switched. See [personal MCP access](personal-mcp.md).

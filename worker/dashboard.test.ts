@@ -23,6 +23,10 @@ const member: Member = { ...admin, id: 'member', role: 'member', access: ['Proje
 const time = Date.parse('2026-11-03T16:00:00Z')
 const services: ServiceStatus = {
   configured: {
+    facebook: false,
+    instagram: false,
+    linkedin: false,
+    x: false,
     cloudflare: true,
     resend: false,
     twilio: false,

@@ -8,6 +8,7 @@ import {
   socialUploadAccept,
   socialUploadLimits,
   type SocialAccount,
+  tiktokVisibility,
   type TikTokOptions,
   type UploadedSocialMedia,
 } from '../social'
@@ -106,9 +107,21 @@ export function SocialComposer({
   // CRM-hosted media is public only once the post is due, so preview it through the session.
   const hostedId = hostedSocialMediaId(publicUrl)
   const previewUrl = hostedId ? '/api/social/media/' + hostedId : publicUrl
-  const tikTokId = post.platform === 'TikTok' && post.provider === 'zernio' ? post.accountId : undefined
+  const tikTokId = post.platform === 'TikTok' ? post.accountId : undefined
   const settings = post.tiktok ?? defaultTikTokSettings
-  const options = demo && tikTokId ? demoTikTokOptions : tikTok
+  const managed = post.provider === 'adaptlypost' || post.provider === 'robinreach'
+  const options =
+    demo && tikTokId
+      ? demoTikTokOptions
+      : managed
+        ? {
+            ...demoTikTokOptions,
+            creator:
+              destinations.find((a) => a.provider === post.provider && a.id === tikTokId)?.label ??
+              'Selected profile',
+            privacyLevels: Object.entries(tiktokVisibility).map(([value, label]) => ({ value, label })),
+          }
+        : tikTok
   const maxDuration = Math.min(600, options?.maxVideoDurationSec ?? 600)
   const durationError =
     tikTokId &&
@@ -125,10 +138,14 @@ export function SocialComposer({
       : post.platform === 'LinkedIn' && composio
         ? 'composio'
         : ''
-  const showPublicMedia = isSocialPlatform(post.platform) && post.provider !== 'composio'
+  const showPublicMedia =
+    isSocialPlatform(post.platform) &&
+    post.provider !== 'composio' &&
+    post.provider !== 'linkedin' &&
+    post.provider !== 'x'
 
   useEffect(() => {
-    if (demo || !tikTokId || !mediaType) return
+    if (demo || managed || !tikTokId || !mediaType) return
     let active = true
     setTikTok(null)
     setOptionsError('')
@@ -143,7 +160,7 @@ export function SocialComposer({
     return () => {
       active = false
     }
-  }, [demo, tikTokId, mediaType, revision])
+  }, [demo, managed, tikTokId, mediaType, revision])
 
   function updateContent(patch: Partial<SocialPost>) {
     change({
@@ -319,8 +336,36 @@ export function SocialComposer({
       )}
       {post.platform === 'TikTok' && (
         <small className="span-2">
-          TikTok requires a Zernio connection for creator settings and publishing consent.
+          {!tikTokId
+            ? 'Choose a TikTok publisher. Connect AdaptlyPost, RobinReach or Zernio to schedule videos. Check that your plan includes API access.'
+            : managed
+              ? 'Video publishing. Choose visibility allowed by your account. The provider checks access when the post is due.'
+              : 'Zernio checks current creator settings before publishing.'}{' '}
+          Compare plans for{' '}
+          <a className="link" target="_blank" rel="noreferrer" href="https://adaptlypost.com/pricing">
+            AdaptlyPost
+          </a>
+          ,{' '}
+          <a className="link" target="_blank" rel="noreferrer" href="https://robinreach.com/en/pricing">
+            RobinReach
+          </a>{' '}
+          and{' '}
+          <a className="link" target="_blank" rel="noreferrer" href="https://zernio.com/pricing">
+            Zernio
+          </a>
+          .
         </small>
+      )}
+      {post.provider === 'instagram' && (
+        <small className="span-2">
+          Use a JPEG photo or a Reel. The post stays in Publishing while Instagram processes the media.
+        </small>
+      )}
+      {post.provider === 'facebook' && (
+        <small className="span-2">Direct Facebook supports Page text and photos.</small>
+      )}
+      {(post.provider === 'linkedin' || post.provider === 'x') && (
+        <small className="span-2">Direct posts are text only.</small>
       )}
       {!showPublicMedia && post.mediaUrl && (
         <div className="span-2 work-small work-inline work-inline-wrap">
@@ -481,47 +526,64 @@ export function SocialComposer({
                   ))}
                 </select>
               </label>
-              <div className="work-inline work-inline-wrap">
-                {(
-                  [
-                    ['allowComment', 'Allow comments'],
-                    ...(mediaType === 'video'
-                      ? [
-                          ['allowDuet', 'Allow duets'],
-                          ['allowStitch', 'Allow stitches'],
-                        ]
-                      : []),
-                  ] as ['allowComment' | 'allowDuet' | 'allowStitch', string][]
-                ).map(([key, label]) => (
-                  <label key={key} className="work-inline work-small">
-                    <input
-                      type="checkbox"
-                      disabled={!options[key]}
-                      checked={options[key] && settings[key]}
+              {post.provider === 'robinreach' ? (
+                <label className="work-inline work-small">
+                  <input
+                    type="checkbox"
+                    checked={!!settings.acceptProviderDefaults}
+                    onChange={(e) =>
+                      updateTikTok({ acceptProviderDefaults: e.target.checked, expressConsentGiven: false })
+                    }
+                  />
+                  This is a non-commercial video. Use RobinReach’s defaults for comments, duets and stitches.
+                  For custom controls or brand disclosures choose AdaptlyPost or Zernio.
+                </label>
+              ) : (
+                <>
+                  <div className="work-inline work-inline-wrap">
+                    {(
+                      [
+                        ['allowComment', 'Allow comments'],
+                        ...(mediaType === 'video'
+                          ? [
+                              ['allowDuet', 'Allow duets'],
+                              ['allowStitch', 'Allow stitches'],
+                            ]
+                          : []),
+                      ] as ['allowComment' | 'allowDuet' | 'allowStitch', string][]
+                    ).map(([key, label]) => (
+                      <label key={key} className="work-inline work-small">
+                        <input
+                          type="checkbox"
+                          disabled={!options[key]}
+                          checked={options[key] && settings[key]}
+                          onChange={(event) =>
+                            updateTikTok({ [key]: event.target.checked, expressConsentGiven: false })
+                          }
+                        />{' '}
+                        {label}
+                      </label>
+                    ))}
+                  </div>
+                  <label className="field">
+                    Commercial disclosure
+                    <select
+                      value={settings.commercialContentType}
                       onChange={(event) =>
-                        updateTikTok({ [key]: event.target.checked, expressConsentGiven: false })
+                        updateTikTok({
+                          commercialContentType: event.target
+                            .value as TikTokSettings['commercialContentType'],
+                          expressConsentGiven: false,
+                        })
                       }
-                    />{' '}
-                    {label}
+                    >
+                      <option value="none">No commercial content</option>
+                      <option value="brand_organic">My brand</option>
+                      <option value="brand_content">Paid partnership</option>
+                    </select>
                   </label>
-                ))}
-              </div>
-              <label className="field">
-                Commercial disclosure
-                <select
-                  value={settings.commercialContentType}
-                  onChange={(event) =>
-                    updateTikTok({
-                      commercialContentType: event.target.value as TikTokSettings['commercialContentType'],
-                      expressConsentGiven: false,
-                    })
-                  }
-                >
-                  <option value="none">No commercial content</option>
-                  <option value="brand_organic">My brand</option>
-                  <option value="brand_content">Paid partnership</option>
-                </select>
-              </label>
+                </>
+              )}
               <label className="work-inline work-small">
                 <input
                   type="checkbox"
@@ -549,7 +611,11 @@ export function SocialComposer({
               <label className="work-inline work-small">
                 <input
                   type="checkbox"
-                  disabled={!settings.contentPreviewConfirmed || !options.canPostMore}
+                  disabled={
+                    !settings.contentPreviewConfirmed ||
+                    !options.canPostMore ||
+                    (post.provider === 'robinreach' && !settings.acceptProviderDefaults)
+                  }
                   checked={settings.expressConsentGiven}
                   onChange={(event) => updateTikTok({ expressConsentGiven: event.target.checked })}
                 />{' '}

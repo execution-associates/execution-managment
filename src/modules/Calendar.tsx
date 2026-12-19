@@ -12,7 +12,7 @@ import {
 } from 'lucide-react'
 import { newId, type CalendarEvent, type PageProps, type SocialPost } from '../model'
 import { ProviderDialog, useIntegrationStatus } from '../ProviderDialog'
-import { names, type Provider } from '../providers'
+import { directKeys, names, type Provider } from '../providers'
 import {
   hostedSocialMediaId,
   isSocialPlatform,
@@ -132,7 +132,10 @@ function CalendarScreen({ data, me, save, refresh, section, demo, openId, notify
   const [accountsError, setAccountsError] = useState('')
   const composio = Boolean(status?.configured.composio)
   const hasProvider = Boolean(
-    status?.configured.zernio || status?.configured.adaptlypost || status?.configured.robinreach,
+    directKeys.some((k) => status?.configured[k]) ||
+    status?.configured.zernio ||
+    status?.configured.adaptlypost ||
+    status?.configured.robinreach,
   )
   const configured = composio || hasProvider
   const ready = demo || status?.socialEnabled === true
@@ -289,6 +292,10 @@ function CalendarScreen({ data, me, save, refresh, section, demo, openId, notify
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!editor || !editable || working || uploading) return
+    if (post?.platform === 'TikTok' && !connected) {
+      setError('Connect AdaptlyPost, RobinReach or Zernio and choose a TikTok account first.')
+      return
+    }
     const fields = new FormData(event.currentTarget)
     const field = (name: string) => String(fields.get(name) ?? '').trim()
     setError('')
@@ -747,7 +754,11 @@ function CalendarScreen({ data, me, save, refresh, section, demo, openId, notify
                   Cancel
                 </button>
                 {!confirmRemove && (
-                  <button className="btn primary" type="submit" disabled={working || uploading}>
+                  <button
+                    className="btn primary"
+                    type="submit"
+                    disabled={working || uploading || (post?.platform === 'TikTok' && !connected)}
+                  >
                     {working
                       ? 'Saving…'
                       : editor.type === 'event'
@@ -859,9 +870,10 @@ function CalendarScreen({ data, me, save, refresh, section, demo, openId, notify
         <Modal title="Publishing connections" onClose={() => setConnecting(null)}>
           <div className="stack">
             <p>
-              Connect the accounts in your provider first. Choose the provider and destination on each
-              scheduled post.
+              Choose a service for TikTok or multiple profiles, or connect directly with credentials from each
+              network. Choose the account on each post.
             </p>
+            <h3>Publishing services</h3>
             <div className="result-list">
               {(['adaptlypost', 'robinreach', 'zernio', 'composio'] as const).map((key) => (
                 <button key={key} aria-label={names[key]} onClick={() => setConnecting(key)}>
@@ -873,8 +885,27 @@ function CalendarScreen({ data, me, save, refresh, section, demo, openId, notify
                       : key === 'composio'
                         ? 'LinkedIn text'
                         : key === 'zernio'
-                          ? 'Includes TikTok'
-                          : 'API key'}
+                          ? 'TikTok photos & video'
+                          : 'TikTok video'}
+                  </small>
+                </button>
+              ))}
+            </div>
+            <h3>Connect directly</h3>
+            <div className="result-list">
+              {directKeys.map((key) => (
+                <button key={key} aria-label={names[key]} onClick={() => setConnecting(key)}>
+                  <Network size={16} />
+                  {names[key]}
+                  <small>
+                    {status?.configured[key]
+                      ? 'Manage'
+                      : {
+                          instagram: 'JPEG & Reels',
+                          facebook: 'Text & photos',
+                          linkedin: 'Text',
+                          x: 'Text',
+                        }[key]}
                   </small>
                 </button>
               ))}

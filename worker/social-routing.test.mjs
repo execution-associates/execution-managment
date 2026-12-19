@@ -1,3 +1,4 @@
+import { draftDestination } from './tiktok-destination'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -50,6 +51,19 @@ beforeEach(() => {
   for (const { api } of routes)
     api.listAccounts.mockResolvedValue([shared, { ...shared, platform: 'TikTok' }])
 })
+it('verifies the requested TikTok publisher without choosing a different one or leaking profiles', async () => {
+  const args = { platform: 'TikTok', provider: 'adaptlypost' }
+  expect(await draftDestination(env, args)).toEqual({ provider: 'adaptlypost', accountId: shared.id })
+  expect(robinreach.listAccounts).not.toHaveBeenCalled()
+  const a = { ...shared, platform: 'TikTok' }
+  adaptlypost.listAccounts.mockResolvedValue([a, { ...a, id: 'new' }])
+  await expect(draftDestination(env, args)).rejects.toThrow()
+  await expect(draftDestination(env, { ...args, accountId: 'wrong' })).rejects.toThrow()
+  expect(await draftDestination(env, { ...args, accountId: 'new' })).toEqual({
+    provider: 'adaptlypost',
+    accountId: 'new',
+  })
+})
 afterEach(() => {
   env.DB.close()
   rmSync(dir, { recursive: true, force: true })
@@ -93,9 +107,15 @@ async function tick() {
   return workspace.posts[0]
 }
 
-it('keeps account IDs distinct by provider and reserves TikTok creator controls for Zernio', async () => {
+it('keeps account IDs distinct by provider and offers each connected TikTok publisher', async () => {
   expect(await publishingAccounts(env)).toEqual({
-    accounts: ['zernio', 'adaptlypost', 'robinreach'].map((provider) => ({ ...shared, provider })),
+    accounts: [
+      { ...shared, provider: 'zernio' },
+      ...routes.flatMap(({ provider }) => [
+        { ...shared, provider },
+        { ...shared, platform: 'TikTok', provider },
+      ]),
+    ],
     errors: [],
   })
   for (const { api, variable } of routes) expect(api.listAccounts).toHaveBeenCalledWith(env[variable])
@@ -108,7 +128,7 @@ it.each(routes)(
     const { accounts, errors } = await publishingAccounts(env)
     expect(accounts.map((account) => account.provider)).toEqual([
       'zernio',
-      ...routes.map((r) => r.provider).filter((name) => name !== provider),
+      ...routes.filter((r) => r.provider !== provider).flatMap((r) => [r.provider, r.provider]),
     ])
     expect(errors).toHaveLength(1)
     expect(errors[0].toLowerCase()).toContain(provider)

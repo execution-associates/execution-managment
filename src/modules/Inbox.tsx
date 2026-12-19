@@ -55,10 +55,14 @@ const channels = [
 type Channel = (typeof channels)[number][0]
 const connections = [
   ['cloudflare', 'Send workspace email from a verified domain. Incoming mail needs Email Routing.'],
+  ['google', 'Authorize Gmail API for admin emails and workflows. Send-only access, no mailbox import.'],
+  ['gmail', 'Use an eligible Gmail app password for admin emails and workflows.'],
+  ['resend', 'Send workflow emails from a verified domain.'],
   ['twilio', 'Send workflow texts. Route incoming texts to one member with a signed webhook.'],
   ['textlink', 'Send workflow texts from a connected device.'],
 ] as const
 type ComposeDraft = {
+  gmail?: boolean
   to: string
   cc: string
   bcc: string
@@ -72,10 +76,18 @@ type ComposeDraft = {
 }
 type SendingStatus = 'checking' | 'ready' | 'disabled' | 'unavailable'
 
-async function getSendingStatus(): Promise<{ email: SendingStatus; receiving: boolean }> {
+async function getSendingStatus(): Promise<{ email: SendingStatus; receiving: boolean; gmail?: boolean }> {
   try {
-    const status = await api<{ inboxSending: boolean; inboxSmsReceiving: boolean }>('integrations')
-    return { email: status.inboxSending ? 'ready' : 'disabled', receiving: status.inboxSmsReceiving }
+    const status = await api<{
+      inboxSending: boolean
+      inboxSmsReceiving: boolean
+      configured?: { gmail: boolean }
+    }>('integrations')
+    return {
+      email: status.inboxSending ? 'ready' : 'disabled',
+      receiving: status.inboxSmsReceiving,
+      gmail: status.configured?.gmail,
+    }
   } catch {
     return { email: 'unavailable', receiving: false }
   }
@@ -123,7 +135,7 @@ export default function Inbox({
   const uploaded = useRef(new WeakMap<File, string>())
   const canAttach = me.role === 'admin' || me.access.includes('Files')
   const [sending, setSending] = useState(false)
-  const [{ email: sendingStatus, receiving }, setSendingStatus] = useState<
+  const [{ email: sendingStatus, receiving, gmail: hasGmail }, setSendingStatus] = useState<
     Awaited<ReturnType<typeof getSendingStatus>>
   >({ email: 'checking', receiving: false })
   const [sendError, setSendError] = useState('')
@@ -232,8 +244,11 @@ export default function Inbox({
       ? replyAllRecipients(message, me.email, full ? [...full.to, ...full.cc] : [])
       : undefined
   const canReplyAll = Boolean(everyone?.cc.length)
-  const provider = message?.provider && names[message.provider as Provider]
-  const canSend = demo || sendingStatus === 'ready'
+  const provider =
+    message?.provider === 'gmail' ? 'Gmail' : message?.provider && names[message.provider as Provider]
+  const gmailAvailable = !demo && me.role === 'admin' && hasGmail && !compose?.reply && !compose?.forward
+  const gmail = !!(gmailAvailable && compose?.gmail)
+  const canSend = gmail || demo || sendingStatus === 'ready'
   const sendingNotice = demo
     ? 'This message will be saved in the sample workspace.'
     : sendingStatus === 'checking'
@@ -370,8 +385,15 @@ export default function Inbox({
       return
     }
     const { to, cc, bcc } = recipients
+    if (gmail && (cc.length || bcc.length || chosen.length)) {
+      setSendError(
+        'Gmail supports one recipient and no attachments here. Remove copies and files or choose Cloudflare.',
+      )
+      return
+    }
     const replyToId = compose?.replyToId
     const copies = {
+      ...(gmail ? { provider: 'gmail' } : {}),
       ...(cc.length ? { cc } : {}),
       ...(bcc.length ? { bcc } : {}),
       ...(replyToId ? { replyToId } : {}),
@@ -795,7 +817,7 @@ export default function Inbox({
           <div className="inbox-providers">
             {connections.map(([key, description]) => (
               <button key={key} onClick={() => setConnect(key)}>
-                {key === 'cloudflare' ? <Mail size={18} /> : <MessageSquare size={18} />}
+                {key !== 'twilio' && key !== 'textlink' ? <Mail size={18} /> : <MessageSquare size={18} />}
                 <span>
                   <strong>{names[key]}</strong>
                   <small>{description}</small>
@@ -831,12 +853,31 @@ export default function Inbox({
           onClose={closeComposer}
         >
           <form className="work-inbox-compose" onSubmit={(event) => void send(event)} aria-busy={sending}>
-            {me.email && (
+            {gmailAvailable && (
+              <label className="field">
+                Send with
+                <select
+                  aria-label="Send with"
+                  disabled={sending}
+                  value={gmail ? 'gmail' : 'cloudflare'}
+                  onChange={(e) => setCompose({ ...compose, gmail: e.target.value === 'gmail' })}
+                >
+                  <option value="cloudflare">Cloudflare · my work address</option>
+                  <option value="gmail">Gmail · connected workspace account</option>
+                </select>
+              </label>
+            )}
+            {gmail && (
+              <p className="work-small">
+                Sending as the workspace Gmail account. One recipient, plain text only. Replies go to Gmail.
+              </p>
+            )}
+            {me.email && !gmail && (
               <p className="work-small">
                 <span className="work-muted">From</span> {me.email}
               </p>
             )}
-            {sendingNotice && (
+            {!gmail && sendingNotice && (
               <p className="work-small work-muted" role="status">
                 {sendingNotice}
               </p>

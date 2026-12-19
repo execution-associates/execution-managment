@@ -33,6 +33,7 @@ it('lists only supported, well-formed accounts over the fixed endpoint',async()=
   {provider:'robinreach',id:'101',platform:'Instagram',label:'Northwind Instagram'},
   {provider:'robinreach',id:'102',platform:'LinkedIn',label:'Northwind LinkedIn'},
   {provider:'robinreach',id:'103',platform:'Facebook',label:'103'},
+  {provider:'robinreach',id:'104',platform:'TikTok',label:'Northwind TikTok'},
  ])
  const {url,init}=calls[0]
  expect(url).toBe(base+'/social_profiles')
@@ -66,7 +67,7 @@ it('verifies the account ID and platform before preparing a text post',async()=>
  expect((await failure(preparePost(key,post()))).status).toBe(400)
 })
 
-it('leaves TikTok and X to other providers',async()=>{
+it('rejects unconfirmed TikTok posts and unsupported X posts',async()=>{
  for(const patch of [{platform:'TikTok',accountId:'104'},{platform:'X',accountId:'105'}])
   expect((await failure(preparePost(key,post(patch)))).status).toBe(400)
  expect(calls).toHaveLength(0)
@@ -165,7 +166,15 @@ it('reports publishing, published and review states for the submitted profile on
   expect(result.error).not.toContain('private detail')
  }
  const before=calls.length
- for(const [id,patch] of [['../brands',{}],['0',{}],['42',{platform:'TikTok'}]])
+ for(const [id,patch] of [['../brands',{}],['0',{}],['42',{platform:'X'}]])
   expect((await failure(checkPost(key,id,post(patch)))).name).toBe('ProviderError')
  expect(calls).toHaveLength(before)
+})
+
+it('publishes RobinReach TikTok videos only after accepting defaults and explicit visibility',async()=>{
+ routes['POST /attachments']=()=>json({url:'https://media.robinreach.com/a/file',media_type:'video'},201)
+ const p=post({platform:'TikTok',accountId:'104',mediaUrl:'https://cdn.acme.com/clip.mp4',mediaApproved:true,tiktok:{privacyLevel:'SELF_ONLY',contentPreviewConfirmed:true,expressConsentGiven:true,allowComment:false,allowDuet:false,allowStitch:false,commercialContentType:'none',videoMadeWithAi:true,acceptProviderDefaults:true}})
+ for(const patch of [{privacyLevel:''},{allowComment:true},{commercialContentType:'brand_organic'},{acceptProviderDefaults:false},{contentPreviewConfirmed:false},{expressConsentGiven:false}])await failure(preparePost(key,{...p,tiktok:{...p.tiktok,...patch}}))
+ expect(calls).toHaveLength(0)
+ expect(await preparePost(key,p)).toMatchObject({social_profile_ids:[104],status:'scheduled',platform_options:{tiktok:{content:'Hello',privacy:'SELF_ONLY',add_music:false,is_aigc:true}}})
 })

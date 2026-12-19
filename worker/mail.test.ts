@@ -93,6 +93,36 @@ describe('inbox sending', () => {
     vi.useRealTimers()
   })
 
+  it('limits manual Gmail to admins and sends only plain messages once', async () => {
+    const data = { ...draft(), provider: 'gmail' }
+    await expect(sendMail(post(data), env, auth)).rejects.toMatchObject({ status: 403 })
+    auth.member = admin
+    sqlite.prepare('UPDATE member_sessions SET member_id=?,member_email=?').run(admin.id, admin.email)
+    Object.assign(env, {
+      INBOX_SEND_DOMAIN: undefined,
+      GOOGLE_CLIENT_ID: 'id',
+      GOOGLE_CLIENT_SECRET: 'secret',
+      GMAIL_REFRESH_TOKEN: 'refresh',
+    })
+    const network = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ access_token: 'stub' }))
+      .mockResolvedValueOnce(Response.json({ id: 'gmail-1' }))
+    vi.stubGlobal('fetch', network)
+    try {
+      await expect(sendMail(post({ ...data, fileIds: ['file'] }), env, auth)).rejects.toMatchObject({
+        status: 400,
+      })
+      expect(network).not.toHaveBeenCalled()
+      expect((await sendMail(post(data), env, auth)).status).toBe(200)
+      expect((await sendMail(post(data), env, auth)).status).toBe(200)
+      expect(network).toHaveBeenCalledTimes(2)
+      expect(network.mock.calls[1][0]).toBe('https://gmail.googleapis.com/gmail/v1/users/me/messages/send')
+      expect(savedMessages()[0]).toMatchObject({ provider: 'gmail', from: 'Connected Gmail' })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
   it('uses the authorized member address, records a read Sent copy, and deduplicates replays', async () => {
     const data = draft()
     env.EMAIL_FROM = 'other-sender@example.com'

@@ -21,14 +21,29 @@ function mockProviders(directory) {
   let resendAttempts = 0
   globalThis.fetch = async (address, options) => {
     const url = String(address)
+    const profiles = {
+      'https://graph.facebook.com/v24.0/me?fields=id,name,category': {
+        id: '3456',
+        name: 'Page',
+        category: 'Retail',
+      },
+      'https://graph.instagram.com/v24.0/me?fields=user_id,username': { user_id: '2345', username: 'Pilot' },
+      'https://api.linkedin.com/v2/userinfo': { sub: 'abc', name: 'Tester' },
+      'https://api.x.com/2/users/me': { data: { id: '123', username: 'pilot' } },
+    }
+    if (Object.hasOwn(profiles, url)) return Response.json(profiles[url])
     if (url === 'https://robinreach.com/api/v1/social_profiles') {
       assert.equal(new Headers(options.headers).get('Authorization'), 'Bearer synthetic-robin-key')
-      return Response.json([{ id: 'pilot-facebook', platform: 'facebook', name: 'Robin Page' }])
+      return Response.json([
+        { id: 'pilot-facebook', platform: 'facebook', name: 'Robin Page' },
+        { id: 104, platform: 'tiktok', name: 'TikTok Robin' },
+      ])
     }
     if (url === 'https://post.adaptlypost.com/post/api/v1/social-accounts') {
       assert.equal(new Headers(options.headers).get('Authorization'), 'Bearer synthetic-adapt-key')
       return Response.json([
         { id: 'pilot-facebook', platform: 'FACEBOOK', displayName: 'Adapt Page', status: 'active' },
+        { id: 'tt-adapt', platform: 'TIKTOK', displayName: 'TikTok Adapt', status: 'active' },
       ])
     }
     if (url.startsWith('https://api.zernio.com/v2/')) {
@@ -42,7 +57,13 @@ function mockProviders(directory) {
       switch (new URL(url).pathname) {
         case '/v2/accounts':
           assert.equal(options?.method, 'GET')
-          return Response.json({ data: [facebook], pagination: { hasMore: false } })
+          return Response.json({
+            data: [
+              facebook,
+              { id: 'tt-zernio', platform: 'tiktok', status: 'connected', displayName: 'TikTok Zernio' },
+            ],
+            pagination: { hasMore: false },
+          })
         case '/v2/accounts/pilot-facebook':
           return Response.json(facebook)
         case '/v2/posts':
@@ -380,11 +401,18 @@ async function runPilot() {
     await field('Status').selectOption('scheduled')
     await click('Cancel', dialog)
     await button('Manage accounts').waitFor()
-    await page.getByText('1 publishing account available', { exact: true }).waitFor()
+    await page.getByText('2 publishing accounts available', { exact: true }).waitFor()
     console.log('Passed in-place Stripe and Zernio setup, mobile layout and draft retention.')
     await showSettings()
     await saveCredential('AdaptlyPost', { ADAPTLYPOST_API_KEY: 'synthetic-adapt-key' })
     await saveCredential('RobinReach', { ROBINREACH_API_KEY: 'synthetic-robin-key' })
+    for (const [name, field] of [
+      ['Facebook Pages', 'FACEBOOK_PAGE_TOKEN'],
+      ['Instagram Direct API', 'INSTAGRAM_USER_TOKEN'],
+      ['LinkedIn Direct API', 'LINKEDIN_MEMBER_TOKEN'],
+      ['X Direct API', 'X_USER_TOKEN'],
+    ])
+      await saveCredential(name, { [field]: 'synthetic-direct-token' })
     await saveCredential('Composio', {
       COMPOSIO_API_KEY: 'synthetic-composio-key',
       COMPOSIO_LINKEDIN_CONNECTED_ACCOUNT_ID: 'ca_pilot',
@@ -408,13 +436,13 @@ async function runPilot() {
     await api(callback, { status: 403 })
     const stored = await json('providers/status')
     assert.equal(stored.oauth, true)
-    assert.equal(stored.stored.length, 23)
+    assert.equal(stored.stored.length, 27)
     assert.ok(stored.stored.includes('ZERNIO_API_KEY'))
     assert.doesNotMatch(JSON.stringify(stored), /synthetic-/)
     assert.ok(Object.values((await json('integrations')).configured).every(Boolean))
     await click('Close', dialog)
     console.log(
-      'Passed all eleven provider setup panels, OAuth PKCE, rejected state and replay, and secret-free status.',
+      'Passed all fifteen provider setup panels, OAuth PKCE, rejected state and replay, and secret-free status.',
     )
 
     await createContact({ name: 'Avery Pilot', email: 'AVERY@example.invalid', phone: '+1 (415) 555-0101' })
@@ -712,9 +740,25 @@ async function runPilot() {
       return new Date(time - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
     }
     await go('Social calendar')
-    await page.getByText('4 publishing accounts available', { exact: true }).waitFor()
+    await page.getByText('11 publishing accounts available', { exact: true }).waitFor()
+    await button('New post').first().click()
+    await field('Platform').selectOption('TikTok')
+    const options = await field('Publishing account').locator('option').allTextContents()
+    for (const name of ['AdaptlyPost', 'RobinReach', 'Zernio'])
+      assert.ok(options.some((t) => t.includes(name)))
+    await field('Publishing account').selectOption('adaptlypost:tt-adapt')
+    await fill('Public media URL', 'https://cdn.example.org/pilot.mp4')
+    await dialog.getByText('Commercial disclosure', { exact: false }).first().waitFor()
+    await field('Publishing account').selectOption('robinreach:104')
+    await dialog
+      .getByText(/non-commercial video/)
+      .first()
+      .waitFor()
+    assert.equal(await dialog.getByText('Commercial disclosure', { exact: false }).count(), 0)
+    await click('Cancel', dialog)
     await button('New post').first().click()
     await fill('Post text', 'Synthetic scheduled post')
+    await field('Publishing account').selectOption('composio')
     await dialog.locator('select:has(option[value="scheduled"])').selectOption('scheduled')
     await dialog.locator('input[name="scheduledAt"]').fill(localInput(Date.now() + 10 * 60_000))
     await click('Schedule post', dialog)
@@ -749,7 +793,7 @@ async function runPilot() {
     assert.equal((await logs('linkedin')).length, 3)
 
     await click('Refresh publishing')
-    await page.getByText('4 publishing accounts available', { exact: true }).waitFor()
+    await page.getByText('11 publishing accounts available', { exact: true }).waitFor()
     await page.locator('.work-agenda-item').filter({ hasText: 'Synthetic unknown outcome' }).first().click()
     assert.ok(await dialog.getByRole('button', { name: 'Return to drafts' }).isDisabled())
     await dialog.getByLabel('I checked the original publishing result').check()
@@ -849,7 +893,15 @@ async function runPilot() {
     assert.equal(sent.messages[0].from, 'admin@example.invalid')
     assert.equal(sent.messages[0].to, 'customer@example.invalid')
     assert.equal((await logs('cloudflare')).at(-1).data.from, 'admin@example.invalid')
-    console.log('Passed personal inbox composition, sender selection and Sent storage.')
+    await click('Compose')
+    await field('Send with').selectOption('gmail')
+    await fill('To', 'contact@example.invalid')
+    await fill('Subject', 'Direct Gmail pilot')
+    await fill('Message', 'Synthetic test from Gmail.')
+    await click('Send email', dialog)
+    await dialog.waitFor({ state: 'hidden' })
+    assert.equal((await json('mail?folder=sent')).messages[0].provider, 'gmail')
+    console.log('Passed manual Gmail, personal inbox composition, sender selection and Sent storage.')
     assert.deepEqual(await logs('blocked'), [])
     assert.deepEqual(uiErrors, [])
     console.log(

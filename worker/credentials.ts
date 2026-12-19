@@ -1,3 +1,5 @@
+import { directAccount } from './direct-social'
+import { isDirect } from '../src/providers'
 import { providerFields, type Provider } from '../src/providers'
 import { type AuthContext, type Env, readWorkspace } from './platform'
 import { HttpError, digest, json, newToken, readJsonObject } from './http'
@@ -117,6 +119,19 @@ export async function credentialsRoute(request: Request, env: Secrets, auth: Aut
   )
     throw new HttpError(400, 'Unknown provider.')
   const provider = input.provider as Provider
+  if (isDirect(provider) && input.remove !== true) {
+    const token = input[providerFields[provider][0]]
+    if (typeof token !== 'string' || !token.trim() || token.length > 2048 || /[\r\n]/.test(token))
+      throw new HttpError(400, 'Enter the access token.')
+    try {
+      await directAccount(provider, token.trim())
+    } catch {
+      throw new HttpError(
+        400,
+        'Could not verify this profile. Check the account type, permissions and token expiry. Nothing was saved.',
+      )
+    }
+  }
   const actions: D1PreparedStatement[] = []
   for (const name of providerFields[provider]) {
     if (input.remove === true || (provider === 'cloudflare' && env.EMAIL && name !== 'EMAIL_FROM'))

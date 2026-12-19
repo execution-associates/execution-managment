@@ -136,9 +136,7 @@ it('keeps operations questions separate from chat context and rejects model acti
     contacts: ['Confidential contact'],
   }
   const reply = (value) =>
-    fetch.mockResolvedValueOnce(
-      Response.json({ choices: [{ message: { content: JSON.stringify(value) } }] }),
-    )
+    fetch.mockResolvedValueOnce(Response.json({ choices: [{ message: { content: JSON.stringify(value) } }] }))
   const query = { topic: 'pipeline', rank: 'value', quiet: 14, days: 30 }
   reply({ ...query, action: 'start', rules: [rule] })
   expect(await (await api('assistant', request)).json()).toEqual({ query })
@@ -197,6 +195,7 @@ it('validates draft tools and prevents auto-enablement, scheduling and unintende
     expect((await rpc('draft_workflows', { rules: [{ ...rule, ...change }] })).error).toBeTruthy()
   }
   expect((await rpc('draft_workflows', { rules: [{ ...rule, enabled: true }] })).status).toBe('paused')
+  expect((await rpc('draft_social_post', { platform: 'TikTok', text: 'Hello' })).error).toBeTruthy()
   expect((await rpc('draft_social_post', { platform: 'Instagram', text: 'Hello' })).status).toBe('draft')
   const { workspace } = await requireWorkspace(env)
   expect(workspace.rules).toHaveLength(1)

@@ -15,7 +15,7 @@ real key.
 
 | Function | RobinReach call | Result |
 | --- | --- | --- |
-| `listAccounts(key)` | `GET /social_profiles` | Facebook, Instagram and LinkedIn profiles as `SocialAccount` with `provider: 'robinreach'` |
+| `listAccounts(key)` | `GET /social_profiles` | Facebook, Instagram, TikTok and LinkedIn profiles as `SocialAccount` with `provider: 'robinreach'` |
 | `preparePost(key, post)` | `GET /social_profiles`, then `POST /attachments` when the post has media | Request body for `submitPost` |
 | `submitPost(key, prepared, requestId)` | `POST /posts` | Remote post ID as a string |
 | `checkPost(key, id, post)` | `GET /posts/{id}` | `publishing`, `published` or `review` |
@@ -53,10 +53,7 @@ and its behaviour on a post that is already scheduled is not documented.
 - **No idempotency.** RobinReach documents no idempotency key, so `requestId` is not sent. An
   `uncertain` submit result can mean the post exists in RobinReach. It must be reviewed in the
   RobinReach dashboard before the post is scheduled again, or it may publish twice.
-- **TikTok is not supported.** RobinReach's TikTok options are `title`, `content`, `privacy`,
-  `add_music` and `is_aigc`. There are no comment, duet, stitch or commercial-disclosure settings, so
-  the CRM's TikTok consent settings do not map exactly. TikTok stays on Zernio. X is not supported
-  either.
+- **TikTok video** requires a preview, consent and acceptance of the account interaction defaults. The [API schema](https://robinreach.com/api-docs/v1/components/schemas.yaml) exposes privacy and AI labeling. For commercial disclosures or custom interactions choose AdaptlyPost or Zernio. X uses a separate direct connection.
 - **Use a brand API key.** The adapter never sends `brand_id`. Without it, RobinReach scopes a request
   to the company that owns the key. What a master key lists across several brands is not documented.
 - **Account ID type is ambiguous.** The spec gives a profile `id` as a string in the list response and

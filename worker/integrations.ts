@@ -1,3 +1,5 @@
+import { directKeys, directNetworks, isDirect } from '../src/providers'
+import { checkDirect, directAccounts, submitDirect } from './direct-social'
 import type { Payment, Rule, Section, SocialPost, Workspace } from '../src/model'
 import * as adaptlypost from './adaptlypost'
 import * as robinreach from './robinreach'
@@ -435,6 +437,7 @@ async function recordSocialOutcome(env: AutomationEnv, outcome: SocialAttempt) {
 
 export async function publishingAccounts(env: AutomationEnv) {
   const sources = [
+    ...directKeys.map((k) => [k, directNetworks[k], directAccounts(env, k)] as const),
     ['zernio', 'Zernio', listZernioAccounts(env)],
     [
       'adaptlypost',
@@ -453,9 +456,7 @@ export async function publishingAccounts(env: AutomationEnv) {
   result.forEach((r, i) => {
     const [provider, name] = sources[i]
     if (r.status === 'rejected') errors.push('Could not load ' + name + ' accounts. Check the connection.')
-    else
-      for (const a of r.value)
-        if (provider === 'zernio' || a.platform !== 'TikTok') accounts.push({ ...a, provider })
+    else for (const a of r.value) accounts.push({ ...a, provider })
   })
   return { accounts, errors }
 }
@@ -511,9 +512,19 @@ async function reconcileSocialPosts(env: AutomationEnv, workspace: Workspace, no
     } else {
       try {
         const dest = otherPublisher(env, post)
-        const result = dest
-          ? await dest.api.checkPost(dest.key, attempt.providerPostId!, post)
-          : await checkZernioPost(env, attempt.providerPostId!, post)
+        const result = isDirect(post.provider)
+          ? await checkDirect(env, post.provider, post, attempt.providerPostId!, async () =>
+              Boolean(
+                await env.DB.prepare(
+                  "UPDATE social_publish_attempts SET provider_post_id=NULL WHERE post_id=? AND fingerprint=? AND status='sending' AND provider_post_id=? AND updated_at=? RETURNING post_id",
+                )
+                  .bind(post.id, attempt.fingerprint, attempt.providerPostId, now)
+                  .first(),
+              ),
+            )
+          : dest
+            ? await dest.api.checkPost(dest.key, attempt.providerPostId!, post)
+            : await checkZernioPost(env, attempt.providerPostId!, post)
         outcome = { ...attempt, ...result }
       } catch (error) {
         if (!(error instanceof ProviderError) || [408, 429].includes(error.status) || error.status >= 500)
@@ -579,7 +590,7 @@ export async function dispatchSocialPosts(
         if (dest) {
           const body = await dest.api.preparePost(dest.key, post)
           alternate = (id) => dest.api.submitPost(dest.key, body, id)
-        } else if (post.provider && post.provider !== 'composio')
+        } else if (post.provider && post.provider !== 'composio' && !isDirect(post.provider))
           throw new ProviderError('Unsupported publisher.', 400)
       }
     } catch (error) {
@@ -632,7 +643,9 @@ export async function dispatchSocialPosts(
     let outcome: SocialAttempt
     try {
       if (preparationError) throw new ProviderError(preparationError, 400)
-      if (prepared || alternate) {
+      if (isDirect(post.provider)) {
+        outcome = { postId: post.id, fingerprint, ...(await submitDirect(env, post.provider, post)) }
+      } else if (prepared || alternate) {
         const requestId = await digest(post.id + ':' + fingerprint)
         const providerPostId = alternate
           ? await alternate(requestId)

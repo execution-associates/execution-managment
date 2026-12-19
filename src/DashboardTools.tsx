@@ -73,6 +73,10 @@ const setup: Record<Provider, string> = {
   zernio: 'Link the profile you want to publish to.',
   adaptlypost: 'Review publishing permissions and linked profiles.',
   robinreach: 'Use a brand key for the correct social profiles.',
+  facebook: 'Connect a Page for text and photos.',
+  instagram: 'Connect a professional account.',
+  linkedin: 'Connect a member profile.',
+  x: 'Connect your X account for text posts.',
 }
 
 function StatusRow({
@@ -175,7 +179,16 @@ function HealthRows({
         note="Review scheduled posts before enabling publishing on the host."
         open={() => go('Social')}
       />
-      {providers('composio', 'zernio', 'adaptlypost', 'robinreach')}
+      {providers(
+        'composio',
+        'zernio',
+        'adaptlypost',
+        'robinreach',
+        'facebook',
+        'instagram',
+        'linkedin',
+        'x',
+      )}
       <h3>Workflows</h3>
       <StatusRow
         label="Workflow delivery"

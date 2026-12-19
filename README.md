@@ -48,7 +48,7 @@ Admins can reopen setup from Overview while the workspace has no pipeline. Setti
 
 - **Inbox → Connect accounts** opens Cloudflare Email, Twilio or TextLink setup. **All messages** combines your incoming and sent messages. Choose Email or Texts to narrow the list, then filter or search within that channel. Admins also see workflow sends accepted by providers, including historical sends. Acceptance does not confirm delivery. Other members' private messages stay in their own inboxes.
 - **[Inbox](docs/inbox.md)** supports formatted reading, downloads, composing, replying and forwarding. Attach private uploads or files you can access. Text sending runs through Workflows. Twilio can route incoming texts to a designated member after [webhook setup](DEPLOYMENT.md#receive-text-messages-in-inbox). TextLink supports outgoing workflow texts only.
-- **Social calendar → Connect accounts** offers AdaptlyPost, RobinReach and Zernio for Instagram, Facebook Pages and LinkedIn. Use Zernio for TikTok. The calendar also supports text posts through an existing Composio LinkedIn connection. **Payments → Connect Stripe** opens Checkout setup. See the [social publishing guide](docs/social.md).
+- **Social calendar → Connect accounts** offers AdaptlyPost, RobinReach and Zernio for TikTok videos, Instagram, Facebook Pages and LinkedIn. [Compare publishing and Gmail options](docs/direct-connections.md), including direct connections for Facebook Pages, Instagram, LinkedIn and X, or use Composio for LinkedIn text. **Payments → Connect Stripe** opens Checkout setup. See the [social publishing guide](docs/social.md).
 
 ## Add an employee
 

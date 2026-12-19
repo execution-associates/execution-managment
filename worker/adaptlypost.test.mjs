@@ -57,6 +57,7 @@ it('lists active supported accounts with fixed HTTPS requests and no redirects',
     { provider: 'adaptlypost', id: '1234567890', platform: 'Facebook', label: 'Acme Page' },
     { provider: 'adaptlypost', id: 'acc_ig', platform: 'Instagram', label: 'acme' },
     { provider: 'adaptlypost', id: 'acc_li', platform: 'LinkedIn', label: 'Acme Ltd' },
+    { provider: 'adaptlypost', id: 'acc_tt', platform: 'TikTok', label: 'Acme TikTok' },
   ])
   expect(calls[0]).toMatchObject({
     url: base + '/social-accounts',
@@ -193,7 +194,12 @@ it('submits the prepared body once and returns the remote post ID', async () => 
     { ...prepared, pageIds: ['1234567890'] },
     { ...prepared, linkedinConnectionIds: ['acc_li', 'acc_2'] },
     { ...prepared, contentType: 'IMAGE', mediaUrls: ['http://cdn.acme.org/a.jpg'] },
-    { ...prepared, platforms: ['INSTAGRAM'], linkedinConnectionIds: undefined, instagramConnectionIds: ['a'] },
+    {
+      ...prepared,
+      platforms: ['INSTAGRAM'],
+      linkedinConnectionIds: undefined,
+      instagramConnectionIds: ['a'],
+    },
   ])
     expect((await failure(submitPost(key, bad, 'req-1'))).status).toBe(400)
   expect((await failure(submitPost(key, prepared, ''))).status).toBe(400)
@@ -277,7 +283,12 @@ it('maps post status for the submitted account only', async () => {
           id: 'post_1',
           status: 'COMPLETED',
           platforms: [
-            { platform: 'FACEBOOK', pageId: '1234567890', status: 'PUBLISHED', postUrl: 'https://fb.watch/abc' },
+            {
+              platform: 'FACEBOOK',
+              pageId: '1234567890',
+              status: 'PUBLISHED',
+              postUrl: 'https://fb.watch/abc',
+            },
           ],
         },
       },
@@ -305,13 +316,65 @@ it('maps post status for the submitted account only', async () => {
     expect(result.error).toMatch(/^AdaptlyPost /)
     expect(result.error).not.toContain(key)
   }
-  expect(calls.every(({ url, method }) => url === base + '/social-posts/post_1' && method === 'GET')).toBe(true)
+  expect(calls.every(({ url, method }) => url === base + '/social-posts/post_1' && method === 'GET')).toBe(
+    true,
+  )
 })
 
 it('refuses status checks with unusable identifiers', async () => {
   const calls = mock({})
   await failure(checkPost(key, '../social-accounts', post()))
-  await failure(checkPost(key, 'post_1', post({ platform: 'TikTok' })))
+  await failure(checkPost(key, 'post_1', post({ platform: 'X' })))
   await failure(checkPost(key, 'post_1', post({ accountId: undefined })))
   expect(calls).toHaveLength(0)
+})
+
+it('uses a single approved TikTok video with explicit controls and no draft fallback', async () => {
+  const calls = mock({
+    'GET /social-accounts': () => json(accounts),
+    'POST /social-posts/validate': () => json(valid),
+    'POST /social-posts': () => json({ postId: 'video1' }, 201),
+  })
+  const p = post({
+    platform: 'TikTok',
+    accountId: 'acc_tt',
+    mediaUrl: 'https://cdn.acme.org/a.mp4',
+    mediaApproved: true,
+    tiktok: {
+      privacyLevel: 'PUBLIC_TO_EVERYONE',
+      contentPreviewConfirmed: true,
+      expressConsentGiven: true,
+      allowComment: true,
+      allowDuet: false,
+      allowStitch: false,
+      commercialContentType: 'brand_content',
+      videoMadeWithAi: true,
+    },
+  })
+  await failure(preparePost(key, { ...p, tiktok: { ...p.tiktok, expressConsentGiven: false } }))
+  expect(calls).toHaveLength(0)
+  const prepared = await preparePost(key, p)
+  expect(prepared.tiktokConnectionIds).toEqual(['acc_tt'])
+  expect(prepared.tiktokConfigs).toEqual([
+    {
+      connectionId: 'acc_tt',
+      privacyLevel: 'PUBLIC_TO_EVERYONE',
+      allowComments: true,
+      allowDuet: false,
+      allowStitch: false,
+      aiGenerated: true,
+      brandedContent: true,
+      brandedContentOwnBrand: false,
+      sendAsDraft: false,
+    },
+  ])
+  await failure(
+    submitPost(
+      key,
+      { ...prepared, tiktokConfigs: [{ ...prepared.tiktokConfigs[0], sendAsDraft: true }] },
+      'request',
+    ),
+  )
+  expect(await submitPost(key, prepared, 'request')).toBe('video1')
+  expect(calls.at(-1).body).toEqual(prepared)
 })

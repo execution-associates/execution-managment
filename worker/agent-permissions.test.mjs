@@ -461,6 +461,9 @@ it('scopes deals, tasks and events to member ownership and blocks alternate assi
     end: '2027-01-02T10:00:00Z',
   })
   expect((await run(key, 'list_events'))[0].shared).toBe(false)
+  await expect(
+    run(key, 'draft_social_post', { platform: 'TikTok', provider: 'adaptlypost', text: 'Hello' }),
+  ).rejects.toThrow()
   await run(key, 'draft_social_post', { platform: 'LinkedIn', text: 'hello' })
   expect((await run(key, 'list_social_posts'))[0].status).toBe('draft')
 })

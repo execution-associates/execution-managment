@@ -37,6 +37,7 @@ export const permissions = {
   draft_workflows: define('Automations', 'Write', 'Create paused email rules', 'Workflows'),
   list_social_posts: define('Social', 'Read', 'Post captions and schedule', 'Social'),
   draft_social_post: define('Social', 'Write', 'Save unscheduled captions', 'Social'),
+  integration_setup: define('Integrations', 'Read', 'Setup instructions and required field names only'),
   read_website: define('Website', 'Read', 'Read page drafts and revisions'),
   draft_landing_page: define('Website', 'Write', 'Create unpublished landing pages'),
   edit_website_draft: define('Website', 'Write', 'Edit page text and colors in drafts'),

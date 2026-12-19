@@ -2,6 +2,10 @@
 
 Set up the [Cloudflare sending domain and mail routing](../DEPLOYMENT.md) first. The Inbox uses the signed-in member’s address. Each email has one **To** address and can add people in **Cc** and **Bcc**, up to 20 recipients in total. Plain-text sends, replies and forwards all use the same limit of 20 attempts per member per rolling hour. Cloudflare’s account limits also apply.
 
+## Gmail sending
+
+Admins can [connect Gmail](direct-connections.md#send-with-gmail) using send-only OAuth or an eligible app password. Choose **Send with** in a new message to send plain text to one recipient. Replies go to Gmail. Mailbox history stays in Google.
+
 ## Read and forward
 
 1. Choose **Inbox → Email**, then select a message. Search covers addresses, subjects and the stored text preview. The message list also includes sent messages. Choose **Incoming** to focus on received mail.

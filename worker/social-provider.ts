@@ -68,7 +68,7 @@ function socialAccount(value: unknown): SocialAccount | undefined {
   const platform = (Object.keys(socialPlatforms) as SocialPlatform[]).find(
     (name) => socialPlatforms[name] === value.platform,
   )
-  if (!platform) return
+  if (!platform || platform === 'X') return
   return {
     id: value.id,
     platform,
@@ -82,7 +82,9 @@ export async function listZernioAccounts(env: ProviderEnv): Promise<SocialAccoun
   const query = new URLSearchParams({
     limit: '100',
     status: 'connected',
-    platforms: Object.values(socialPlatforms).join(','),
+    platforms: Object.values(socialPlatforms)
+      .filter((p) => p !== 'x')
+      .join(','),
   })
   for (let page = 0; page < 10; page++) {
     const data = await zernio(env, '/accounts?' + query)
