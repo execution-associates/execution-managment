@@ -39,7 +39,7 @@ export default function OfficePage({
   const [version, setVersion] = useState<Version>({ file: initial, revision })
   const [session, setSession] = useState<Session | undefined>(() => (fileId ? undefined : blank(kind)))
   const [error, fail] = useState('')
-  const url = initial && '/api/files/' + encodeURIComponent(initial.id)
+  const url = fileId && '/api/files/' + encodeURIComponent(fileId)
   const owner = version.file?.ownerId === me.id
   const close = () => go('Files')
 
@@ -48,18 +48,29 @@ export default function OfficePage({
     const controller = new AbortController()
     async function load() {
       if (demo) throw Error('Open sample files from the Files tab where you created them.')
-      if (!initial || !url) throw Error('This file is unavailable. It may have moved or you may need access.')
-      if (!initial.name.toLowerCase().endsWith('.' + kind))
+      const metadata =
+        initial ??
+        (
+          await api<{ file: FileEntry }>(
+            'files?id=' + encodeURIComponent(fileId!),
+            undefined,
+            'GET',
+            controller.signal,
+          )
+        ).file
+      if (!metadata || !url)
+        throw Error('This file is unavailable. It may have moved or you may need access.')
+      if (!metadata.name.toLowerCase().endsWith('.' + kind))
         throw Error('Open this file from Files to use the right editor.')
-      if (initial.size > officeLimit)
+      if (metadata.size > officeLimit)
         throw Error('This editor supports files up to 2 MB. Download to open in another application.')
       const response = await sessionFetch(url, { signal: controller.signal })
       await checkResponse(response, 'Could not open this file.')
       const content = reopenOffice(await response.arrayBuffer(), kind)
       if (!controller.signal.aborted) {
         const fileVersion = response.headers.get('X-File-Version')
-        if (fileVersion) setVersion((current) => ({ ...current, fileVersion }))
-        setSession({ name: initial.name.slice(0, -5).slice(0, 150), data: content, existing: true })
+        setVersion((current) => ({ ...current, file: metadata, fileVersion: fileVersion ?? undefined }))
+        setSession({ name: metadata.name.slice(0, -5).slice(0, 150), data: content, existing: true })
       }
     }
     void load().catch((reason) => {

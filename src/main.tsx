@@ -39,6 +39,7 @@ import { Login, Setup, PasswordSettings } from './Setup'
 import Projects from './modules/Projects'
 import Calendar from './modules/Calendar'
 import Files from './modules/Files'
+import { useFileCatalog } from './use-file-catalog'
 import Inbox from './modules/Inbox'
 import Team from './Team'
 import Workflows from './Workflows'
@@ -378,6 +379,14 @@ function App() {
     window.addEventListener('focus', sync)
     return () => window.removeEventListener('focus', sync)
   }, [section, snapshot, office, demo])
+  const fileCatalog = useFileCatalog(
+    snapshot,
+    !demo &&
+      !office &&
+      (section === 'Files' ||
+        ((section === 'Inbox' || section === 'Social' || overlay === 'search') &&
+          (snapshot?.fileCount ?? 0) > (snapshot?.workspace.files.length ?? 0))),
+  )
   const status = toast && (
     <div className="toast" role="status">
       {toast}
@@ -503,7 +512,9 @@ function App() {
   const can = (s: Section) =>
     me.role === 'admin' || (s !== 'Team' && s !== 'Settings' && (s === 'Overview' || me.access.includes(s)))
   const active = can(section) ? section : 'Overview'
+  const withFiles = fileCatalog ? { ...data, files: fileCatalog.files } : data
   const props: PageProps = {
+    fileCount: snapshot.fileCount,
     contactCount: snapshot.contactCount,
     dealTotals: snapshot.dealTotals,
     data,
@@ -560,11 +571,11 @@ function App() {
       ? workspaceSearch(
           found
             ? {
-                ...data,
+                ...withFiles,
                 contacts: mergeById(found.contacts, data.contacts),
                 deals: mergeById(found.deals, data.deals),
               }
-            : data,
+            : withFiles,
           search,
           can,
           sections.map((section) => ({ section, label: title(section) })),
@@ -588,11 +599,21 @@ function App() {
     Contacts: <Contacts {...props} openId={openId} openImport={() => setOverlay('import')} />,
     Pipeline: <Pipeline {...props} openId={openId} />,
     Projects: <Projects {...props} openId={openId} />,
-    Files: <Files {...props} openId={openId} revision={snapshot.revision} />,
-    Inbox: <Inbox {...props} openId={openId} />,
+    Files: (
+      <Files
+        {...props}
+        data={withFiles}
+        catalogError={fileCatalog?.error}
+        storedUsage={fileCatalog?.usedBytes}
+        openId={openId}
+        revision={snapshot.revision}
+      />
+    ),
+    Inbox: <Inbox {...props} data={withFiles} openId={openId} />,
     Social: (
       <Calendar
         {...props}
+        data={withFiles}
         openId={openId}
         askPublisher={hasStudio(me) ? (prompt) => ask(prompt, '', false, true) : undefined}
       />

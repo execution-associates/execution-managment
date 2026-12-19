@@ -1,3 +1,4 @@
+import { fileObject } from './file-catalog'
 import type { FileEntry } from '../src/model'
 import { HttpError, json } from './http'
 import { type AuthContext, type Env, writeWorkspace, snapshot } from './platform'
@@ -42,7 +43,7 @@ export function archive(env: Env, file: FileEntry, blobId: string, kind: Recover
 function retire(env: Env, where: string, params: (string | number)[]) {
   return [
     env.DB.prepare(
-      `INSERT OR IGNORE INTO file_cleanup(id,delete_after) SELECT blob_id,? FROM file_recovery WHERE ${where}`,
+      `INSERT OR IGNORE INTO file_cleanup(id,delete_after) SELECT blob_id,? FROM file_recovery WHERE (${where}) AND blob_id NOT IN (SELECT blob_id FROM file_sources)`,
     ).bind(new Date().toISOString(), ...params),
     env.DB.prepare('DELETE FROM file_recovery WHERE ' + where).bind(...params),
   ]
@@ -95,7 +96,7 @@ export async function recoverFiles(
     return json({ ok: true })
   }
   if (input && input.action !== 'restore') throw new HttpError(400, 'Unknown recovery action.')
-  const object = await env.FILES.get('workspace/' + item.blob_id)
+  const object = await fileObject(env, item.blob_id)
   if (!object || object.size !== item.size) throw missing()
   if (!input)
     return new Response(object.body, {
@@ -130,7 +131,7 @@ export async function recoverFiles(
       condition: { sql: 'EXISTS (SELECT 1 FROM file_recovery WHERE ' + guard + ')', params },
       writes: (writeId) => [
         env.DB.prepare(
-          `INSERT INTO workspace_files(id,owner_id,name,media_type,size,created_at,blob_id) SELECT ?,?,?,?,?,?,? WHERE ${committed}`,
+          `INSERT INTO workspace_files(id,owner_id,name,media_type,size,created_at,blob_id,drive_shared) SELECT ?,?,?,?,?,?,?,0 WHERE ${committed}`,
         ).bind(file.id, member.id, file.name, file.type, file.size, file.createdAt, item.blob_id, writeId),
         env.DB.prepare('DELETE FROM file_recovery WHERE id=? AND ' + committed).bind(id, writeId),
       ],

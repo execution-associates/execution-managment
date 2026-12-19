@@ -1,3 +1,4 @@
+import { driveEntry, fileObject } from './file-catalog'
 import { attachmentLimit, attachmentName, maxMailBytes, maxMailFiles } from '../src/mail-attachments'
 import { checkRecipients, mailAddress, maxMailRecipients, type MailMessage } from '../src/mail-compose'
 import {
@@ -87,11 +88,13 @@ async function readAttachments(env: Env, auth: AuthContext, ids: string[]) {
   if (!canAccess(auth.member, 'Files')) throw new HttpError(403, 'Files access is required to attach files.')
   const unavailable = () =>
     new HttpError(404, 'An attachment is unavailable. Remove it or choose another file.')
-  const files = ids.map((id) => {
-    const file = auth.state.workspace.files.find((item) => item.id === id)
-    if (!file || (!file.shared && file.ownerId !== auth.member.id)) throw unavailable()
-    return file
-  })
+  const files = await Promise.all(
+    ids.map(async (id) => {
+      const file = await driveEntry(env, auth, id)
+      if (!file || (!file.shared && file.ownerId !== auth.member.id)) throw unavailable()
+      return file
+    }),
+  )
   if (files.reduce((sum, file) => sum + file.size, 0) > maxMailBytes)
     throw new HttpError(413, attachmentLimit)
   const attachments = []
@@ -102,7 +105,7 @@ async function readAttachments(env: Env, auth: AuthContext, ids: string[]) {
       .bind(file.id, file.ownerId, file.size)
       .first<{ key: string }>()
     if (!stored) throw unavailable()
-    const blob = await env.FILES.get('workspace/' + stored.key)
+    const blob = await fileObject(env, stored.key)
     if (!blob || blob.size !== file.size) throw unavailable()
     const bytes = await readBoundedStream(blob.body, file.size)
     if (bytes.byteLength !== file.size) throw unavailable()

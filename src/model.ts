@@ -199,6 +199,7 @@ export interface Workspace {
   payments: Payment[]
 }
 export interface Snapshot {
+  fileCount?: number
   contactCount?: number
   dealTotals?: Record<string, { count: number; value: number }>
   workspace: Workspace
@@ -206,6 +207,7 @@ export interface Snapshot {
   memberId: string
 }
 export interface PageProps {
+  fileCount?: number
   contactCount?: number
   dealTotals?: Record<string, { count: number; value: number }>
   data: Workspace

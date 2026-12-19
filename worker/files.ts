@@ -1,12 +1,14 @@
 import { bridgeSupportEmail } from './support-channels'
 import { recordWorkflowReply } from './automation'
-import { usedBytes } from './storage-quota'
+import { quotaSql, quotaArgs, usedBytes } from './storage-quota'
 import { archive, expireRecovery } from './file-recovery'
 import { receiveSupport } from './support'
 import PostalMime from 'postal-mime'
 import type { FileEntry, Message } from '../src/model'
 import { officeLimit, officeMime, officePart } from '../src/modules/office-format'
-import { canAccess, scopeWorkspace } from './access'
+import { canAccess } from './access'
+import { driveEntry, fileObject, fileName, safeType, insertFile } from './file-catalog'
+import { pruneUploads } from './file-uploads'
 import { digest, HttpError, json, readBody, readBoundedStream } from './http'
 import {
   type AuthContext,
@@ -20,33 +22,6 @@ import { type EmailMetadata, emailMetadata, hashEmail, maxEmailBytes } from './e
 
 const maxUpload = 20 * 1024 * 1024
 const prefix = 'workspace/'
-
-function fileName(name: string) {
-  return (
-    Array.from(name.replace(/[\/\\\u0000-\u001f\u007f]/g, '_').trim())
-      .slice(0, 200)
-      .join('') || 'file'
-  )
-}
-
-function safeType(type: string) {
-  return /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(type) ? type.toLowerCase() : 'application/octet-stream'
-}
-
-function insertFile(env: Env, file: FileEntry, writeId: string) {
-  return env.DB.prepare(
-    `INSERT INTO workspace_files (id, owner_id, name, media_type, size, created_at)
-    SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM workspace_state WHERE id = 1 AND last_write = ?)`,
-  ).bind(file.id, file.ownerId, file.name, file.type, file.size, file.createdAt, writeId)
-}
-
-export async function listFiles(env: Env, auth: AuthContext) {
-  const { member, state } = auth
-  return json({
-    files: scopeWorkspace(state.workspace, member).files,
-    usedBytes: canAccess(member, 'Files') ? await usedBytes(env, member.id) : 0,
-  })
-}
 
 async function stageFile(env: Env, id: string, data: Blob | ArrayBuffer) {
   const cleanupAfter = new Date(Date.now() + 30 * 60_000).toISOString()
@@ -69,11 +44,13 @@ async function cleanFile(env: Env, id: string) {
 }
 
 export async function pruneFiles(env: Env) {
+  await pruneUploads(env)
   await expireRecovery(env)
   const due = await env.DB.prepare(
     `SELECT id FROM file_cleanup WHERE delete_after <= ?
     AND NOT EXISTS (SELECT 1 FROM workspace_files WHERE coalesce(blob_id,workspace_files.id) = file_cleanup.id)
     AND NOT EXISTS (SELECT 1 FROM file_recovery WHERE blob_id=file_cleanup.id)
+    AND NOT EXISTS (SELECT 1 FROM file_sources WHERE blob_id=file_cleanup.id)
     ORDER BY delete_after LIMIT 25`,
   )
     .bind(new Date().toISOString())
@@ -94,7 +71,9 @@ async function readUpload(request: Request, limit = maxUpload) {
   if (upload.size > limit)
     throw new HttpError(
       413,
-      limit === maxUpload ? 'Each file must be 20 MiB or smaller.' : 'This editor supports files up to 2 MB.',
+      limit === maxUpload
+        ? 'Use the resumable upload endpoint for files over 20 MiB.'
+        : 'This editor supports files up to 2 MB.',
     )
   return { upload, form }
 }
@@ -129,6 +108,10 @@ export async function uploadFile(request: Request, env: Env, auth: AuthContext) 
         { ...state.workspace, files: [...state.workspace.files, entry] },
         {
           sessionHash: auth.sessionHash,
+          condition: {
+            sql: quotaSql + '+?<=?',
+            params: [...quotaArgs(member.id), entry.size, member.quotaGB * 1024 ** 3],
+          },
           writes: (id) => [insertFile(env, entry, id), clearCleanup(env, entry.id, id)],
         },
       )
@@ -214,8 +197,8 @@ function checkOfficeFile(bytes: ArrayBuffer, kind: 'docx' | 'xlsx') {
 export async function replaceFile(request: Request, env: Env, auth: AuthContext, id: string) {
   if (request.method !== 'POST') throw new HttpError(405, 'Use POST to save changes.')
   const { member, state } = auth
-  const file = state.workspace.files.find((item) => item.id === id && item.ownerId === member.id)
-  if (!canAccess(member, 'Files') || !file) throw new HttpError(404, 'File not found.')
+  const file = await driveEntry(env, auth, id)
+  if (!file || file.ownerId !== member.id) throw new HttpError(404, 'File not found.')
   const kind = file.name.toLowerCase().endsWith('.docx')
     ? 'docx'
     : file.name.toLowerCase().endsWith('.xlsx')
@@ -238,7 +221,7 @@ export async function replaceFile(request: Request, env: Env, auth: AuthContext,
   if ((await usedBytes(env, member.id)) + upload.size > member.quotaGB * 1024 ** 3)
     throw new HttpError(413, 'Storage is full. Delete old versions or empty Trash to save changes.')
   const oldBlobId = current.blob_id ?? id
-  const source = await env.FILES.get(prefix + oldBlobId)
+  const source = await fileObject(env, oldBlobId)
   if (!source || source.size !== current.size) throw new HttpError(409, replacementConflict)
   checkOfficeFile(await readBoundedStream(source.body, officeLimit), kind)
   const bytes = await upload.arrayBuffer()
@@ -297,11 +280,8 @@ const inlineTypes = new Set([
 ])
 
 export async function downloadFile(request: Request, env: Env, auth: AuthContext, id: string) {
-  const {
-    member,
-    state: { workspace },
-  } = auth
-  const entry = workspace.files.find((row) => row.id === id)
+  const { member } = auth
+  const entry = await driveEntry(env, auth, id)
   const visible = canAccess(member, 'Files') && entry && (entry.shared || entry.ownerId === member.id)
   const mail =
     canAccess(member, 'Inbox') &&
@@ -339,7 +319,7 @@ export async function downloadFile(request: Request, env: Env, auth: AuthContext
     headers.set('Content-Range', `bytes ${range.offset}-${range.offset + range.length - 1}/${file.size}`)
   const status = range ? 206 : 200
   if (request.method === 'HEAD') return new Response(null, { headers, status })
-  const object = await env.FILES.get(`${prefix}${file.blob_id ?? id}`, range ? { range } : undefined)
+  const object = await fileObject(env, file.blob_id ?? id, range)
   if (!object || !('body' in object)) throw new HttpError(404, 'File not found.')
   if (object.httpEtag) headers.set('ETag', object.httpEtag)
   return new Response(object.body, { headers, status })
@@ -347,8 +327,8 @@ export async function downloadFile(request: Request, env: Env, auth: AuthContext
 
 export async function deleteFile(env: Env, auth: AuthContext, id: string, request?: Request) {
   const { member, state } = auth
-  const entry = state.workspace.files.find((entry) => entry.id === id && entry.ownerId === member.id)
-  if (!canAccess(member, 'Files') || !entry) {
+  const entry = await driveEntry(env, auth, id)
+  if (!entry || entry.ownerId !== member.id) {
     throw new HttpError(404, 'File not found.')
   }
   const file = await storedFile(env, id, member.id, state.revision)
@@ -465,7 +445,7 @@ export async function storeInboundEmail(env: Env, metadata: EmailMetadata, raw: 
     if (attempt === 0) await stageFile(env, file.id, raw)
     const next = await writeWorkspace(env, current, current.workspace, {
       writes: (writeId) => [
-        insertFile(env, file, writeId),
+        insertFile(env, file, writeId, false),
         clearCleanup(env, file.id, writeId),
         env.DB.prepare(
           'INSERT INTO mailbox(id,member_id,sent,is_read,message) SELECT ?,?,0,0,? WHERE EXISTS (SELECT 1 FROM workspace_state WHERE id=1 AND last_write=?)',

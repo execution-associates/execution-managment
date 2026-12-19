@@ -117,6 +117,12 @@ export async function driveRoute(request: Request, env: Env, auth: AuthContext) 
   const visible = new Set(
     state.workspace.files.filter((f) => (!team && f.ownerId === member.id) || f.shared).map((f) => f.id),
   )
+  const indexed = await env.DB.prepare(
+    'SELECT id,owner_id FROM workspace_files WHERE drive_shared=1 OR (drive_shared=0 AND owner_id=?)',
+  )
+    .bind(team ? '' : member.id)
+    .all<{ id: string; owner_id: string }>()
+  for (const item of indexed.results) visible.add(item.id)
   const layout: Layout = saved.layout ? JSON.parse(saved.layout) : { folders: [], items: [] }
   layout.items = layout.items.filter((item) => visible.has(item.fileId))
   if (input) {
@@ -127,7 +133,8 @@ export async function driveRoute(request: Request, env: Env, auth: AuthContext) 
         member.role === 'member' &&
         !(
           input.action === 'file' &&
-          state.workspace.files.some((f) => f.id === input.fileId && f.shared && f.ownerId === member.id)
+          (indexed.results.some((f) => f.id === input.fileId && f.owner_id === member.id) ||
+            state.workspace.files.some((f) => f.id === input.fileId && f.shared && f.ownerId === member.id))
         )
       )
         throw new HttpError(403, 'Ask a manager to organize team folders.')

@@ -10,17 +10,24 @@ export const phoneKey = (value: string) => value.replace(/[ ()+.-]/g, '')
 
 export async function loadState(env: Env): Promise<WorkspaceState | null> {
   // Read the core and both preview pages at the same revision.
-  const [base, contacts, deals] = await env.DB.batch([
+  const [base, contacts, deals, files] = await env.DB.batch([
     env.DB.prepare(
       'SELECT document,revision,(SELECT count(*) FROM crm_contacts) AS contacts,(SELECT count(*) FROM crm_deals) AS deals FROM workspace_state WHERE id=1',
     ),
     env.DB.prepare('SELECT data FROM crm_contacts ORDER BY rowid DESC LIMIT 100'),
     env.DB.prepare('SELECT data FROM crm_deals ORDER BY rowid DESC LIMIT 100'),
+    env.DB.prepare(
+      'SELECT id,name,owner_id AS ownerId,media_type AS type,size,created_at AS createdAt,drive_shared AS shared FROM workspace_files WHERE drive_shared IS NOT NULL ORDER BY created_at DESC,id DESC LIMIT 100',
+    ),
   ])
   const row = base.results[0] as
     { document: string; revision: number; contacts: number; deals: number } | undefined
   if (!row) return null
   const workspace = JSON.parse(row.document) as Workspace
+  if (!workspace.files?.length)
+    workspace.files = (files.results as Workspace['files'])
+      .map((f) => ({ ...f, shared: Boolean(f.shared) }))
+      .reverse()
   // Local and hosted samples can be seeded after migrations with the older format.
   const embedded = !!(workspace.contacts?.length || workspace.deals?.length)
   if (!embedded) {

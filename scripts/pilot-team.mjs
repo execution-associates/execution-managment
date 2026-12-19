@@ -232,14 +232,26 @@ try {
   const sharedBody = 'shared pilot reference'
   await fileInput(riley).setInputFiles([payload('riley-1.txt', 'first'), payload('riley-2.txt', 'second')])
   await riley.getByText('2 files uploaded').waitFor()
+  let interrupted = false
+  await riley.route(
+    '**/api/files/uploads/*/2',
+    async (route) => {
+      interrupted = true
+      await route.abort('failed')
+    },
+    { times: 1 },
+  )
   await riley.locator('.work-file-drop').evaluate((dropZone) => {
     const dataTransfer = new DataTransfer()
     dataTransfer.items.add(new File(['dropped fixture'], 'from-drop.txt', { type: 'text/plain' }))
     dataTransfer.items.add(new File([new Uint8Array(20 * 1024 ** 2 + 1)], 'oversized.bin'))
     dropZone.dispatchEvent(new DragEvent('drop', { bubbles: true, dataTransfer }))
   })
-  await riley.getByText('from-drop.txt', { exact: true }).waitFor()
-  await riley.getByRole('alert').getByText('oversized.bin exceeds 20 MiB.').waitFor()
+  await riley.getByRole('progressbar', { name: 'File upload progress' }).waitFor()
+  await riley.getByText('from-drop.txt', { exact: true }).waitFor({ timeout: 30000 })
+  await riley.getByText('oversized.bin', { exact: true }).waitFor()
+  assert.equal(interrupted, true)
+  assert.equal((await files(riley)).files.find((f) => f.name === 'oversized.bin').size, 20 * 1024 ** 2 + 1)
   await fileInput(riley).setInputFiles(payload(privateName, privateBody))
   await riley.getByText(privateName, { exact: true }).waitFor()
   await riley.getByLabel('Upload as').selectOption('shared')
@@ -404,8 +416,8 @@ try {
   await section(riley, 'Files')
   const rileyUsage = (await files(riley)).usedBytes
   assert.ok(rileyUsage > sharedBody.length)
-  const usageKiB = (rileyUsage / 1024).toLocaleString(undefined, { maximumFractionDigits: 1 })
-  await riley.getByText(new RegExp(`${usageKiB.replace('.', '\\.')} KiB of 5 GiB used`)).waitFor()
+  const usageMiB = (rileyUsage / 1024 ** 2).toLocaleString(undefined, { maximumFractionDigits: 1 })
+  await riley.getByText(new RegExp(`${usageMiB.replace('.', '\\.')} MiB of 5 GiB used`)).waitFor()
   assert.equal(await riley.getByText('original-message.eml', { exact: true }).count(), 0)
 
   await button(page, 'Refresh workspace').click()

@@ -28,15 +28,10 @@ import {
 } from './auth'
 import { dispatchAutomation } from './automation'
 import { credentialsRoute } from './credentials'
-import {
-  deleteFile,
-  downloadFile,
-  listFiles,
-  pruneFiles,
-  receiveEmail,
-  replaceFile,
-  uploadFile,
-} from './files'
+import { deleteFile, downloadFile, pruneFiles, receiveEmail, replaceFile, uploadFile } from './files'
+import { listFiles } from './file-catalog'
+import { uploadRoute } from './file-uploads'
+import { adoptFiles } from './file-adopt'
 import { driveRoute } from './drive'
 import { HttpError, json, readJsonObject, requireSameOrigin } from './http'
 import { inboundRoute } from './inbound'
@@ -230,11 +225,14 @@ async function api(request: Request, env: Env, pathname: string) {
   }
   const socialMedia = pathname.match(/^\/api\/social\/media\/([A-Za-z0-9_-]{43})$/)
   if (socialMedia) return socialMediaRoute(request, env, auth, socialMedia[1])
+  if (pathname === '/api/files/adopt') return adoptFiles(request, env, auth)
+  if (pathname === '/api/files/uploads' || pathname.startsWith('/api/files/uploads/'))
+    return uploadRoute(request, env, auth)
   if (pathname === '/api/drive') return driveRoute(request, env, auth)
   const replace = pathname.match(/^\/api\/files\/([\w.-]{1,100})\/replace$/)
   if (replace && request.method === 'POST') return replaceFile(request, env, auth, replace[1])
   if (pathname === '/api/files') {
-    if (request.method === 'GET') return listFiles(env, auth)
+    if (request.method === 'GET') return listFiles(env, auth, request)
     if (request.method === 'POST') return uploadFile(request, env, auth)
     throw new HttpError(405, 'Use GET or POST.')
   }

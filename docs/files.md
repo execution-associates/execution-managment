@@ -30,11 +30,15 @@ Switch between the list and grid layouts with the buttons beside the search box.
 - Open a file's **More actions** menu and choose **Move to…** to pick a destination folder. You can also drag a file or folder onto a folder, a breadcrumb or **My Drive**.
 - Select the star button to add or remove a file from **Starred**.
 
-Folder names can be up to 100 characters. They cannot contain slashes or control characters, and two folders in the same place cannot share a name. Each person can have up to 500 folders nested up to 20 levels.
+Folder names can be up to 100 characters. They cannot contain slashes or control characters, and two folders in the same place cannot share a name. Each person can have up to 5,000 folders nested up to 20 levels.
 
 ## Upload, download and remove
 
-Choose **Upload files** or drop files onto the upload area. Uploads go into the folder you are viewing. In Recent, Starred or search results, uploads go to the root folder. Each file can be up to 20 MiB and counts toward your storage quota. Choose **Private** or **Team shared** in **Upload as** before uploading.
+Choose **Upload files** or drop files onto the upload area. Uploads go into the folder you are viewing. In Recent, Starred or search results, uploads go to the root folder. Uploads count toward your storage quota, including pending transfers. The live app automatically uses resumable uploads above 20 MiB. The browser-only sample and hosted demo keep their smaller storage limits. Choose **Private** or **Team shared** in **Upload as** before uploading.
+
+For large uploads, leave Files open to see progress. The app retries temporary failures. After a reload or a longer disconnect, select the same unchanged file in the same browser, folder and sharing mode within 24 hours of the last part. Files uses a local fingerprint and upload ID to resume. Clearing site data prevents automatic matching. If a folder is removed before completion the upload stays in My Drive. **Cancel upload** stops the current transfer. The scheduled job reclaims abandoned uploads. This release supports up to 10,000 parts of up to 50 MiB each per file, subject to quota and available storage.
+
+To register files already held in storage, use the [administrator adoption guide](file-adoption.md). Adopted objects stay in storage after removal, Trash expiry and permanent deletion.
 
 Use the download button to save a copy. **Remove** moves your file to private Trash and immediately removes shared access. Files attached to sent or pending mail are protected.
 
@@ -54,6 +58,16 @@ See [Documents and spreadsheets](office.md) for the editors.
 ## Sample workspace
 
 In the sample workspace, uploads, folders and stars are kept in the browser for the current page session. Reloading clears them. New-tab editor links are hidden there because a new tab starts a separate sample session.
+
+## File and upload APIs
+
+Use a signed-in member session with Files access. `GET /api/files` lists up to 250 visible files newest first. Follow a nonempty `more` ID with `?before=<id>`. The first page includes `usedBytes`. Use `?id=<id>` to get a single file's metadata. The workspace response contains a bounded preview. Use the Files endpoint for a complete inventory.
+
+- For a small file, `POST /api/files` accepts the existing form up to 20 MiB.
+- For multipart, `POST /api/files/uploads` with JSON `{"name":"video.mp4","type":"video/mp4","size":30000000,"shared":false}`. Store the returned `id`, `partSize`, `nextPart` and `expires`. The server reserves quota and binds the destination to the member. Up to 20 unfinished uploads per member are allowed.
+- Send raw bytes sequentially with `PUT /api/files/uploads/<id>/<part>` starting at 1. Use exactly the returned part size except for the final remainder. Preserve Content-Length. No compression. Repeat a confirmed part safely. Read `GET /api/files/uploads/<id>` after a lost response and continue from `nextPart`.
+- Finish with `POST /api/files/uploads/<id>/complete`. The upload ID becomes the file ID. Repeat after a lost response. Cancel unfinished transfers with `DELETE /api/files/uploads/<id>`. The service retains completion receipts for about 24 hours.
+- Use `GET` or `HEAD /api/files/<id>` for downloads, with an optional single byte range.
 
 ## Folder metadata API
 

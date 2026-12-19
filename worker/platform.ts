@@ -10,6 +10,7 @@ export interface Env extends AutomationEnv {
   RUNTIME_HOST?: 'Cloudflare' | 'VM'
   DB: D1Database
   FILES: R2Bucket
+  FILE_ADOPTION_PREFIX?: string
   ASSETS?: Fetcher
   ENVIRONMENT?: string
   ADMIN_TOKEN?: string
@@ -90,6 +91,13 @@ export async function initializeWorkspace(env: Env) {
 
 export async function fullSnapshot(env: Env, state: WorkspaceState, member: Member): Promise<Snapshot> {
   const base = snapshot(state, member)
+  if (canAccess(member, 'Files'))
+    base.fileCount =
+      (await env.DB.prepare(
+        'SELECT count(*) AS n FROM workspace_files WHERE drive_shared=1 OR (drive_shared=0 AND owner_id=?)',
+      )
+        .bind(member.id)
+        .first<number>('n')) ?? 0
   if (!state.embedded && canAccess(member, 'Pipeline')) base.dealTotals = await totals(env, member)
   return base
 }
@@ -265,7 +273,7 @@ export async function writeWorkspace(
   } = {},
 ): Promise<WorkspaceState | null> {
   validateWorkspace(workspace)
-  const document = JSON.stringify({ ...workspace, contacts: [], deals: [] })
+  const document = JSON.stringify({ ...workspace, contacts: [], deals: [], files: [] })
   const documentSize = new TextEncoder().encode(document).byteLength
   if (options.internalNotificationsOnly && documentSize > 1_200_000)
     throw new HttpError(
@@ -304,6 +312,15 @@ export async function writeWorkspace(
       : undefined
   const additional = [
     ...(await recordWrites(env, current, workspace, now, writeId)),
+    ...workspace.files.flatMap((file) => {
+      const previous = current.workspace.files.find((f) => f.id === file.id)
+      if (!previous || previous.shared === file.shared) return []
+      return [
+        env.DB.prepare(
+          `UPDATE workspace_files SET drive_shared=? WHERE id=? AND owner_id=? AND drive_shared IS NOT NULL AND EXISTS(SELECT 1 FROM workspace_state WHERE id=1 AND last_write=?)`,
+        ).bind(+file.shared, file.id, file.ownerId, writeId),
+      ]
+    }),
     ...automation,
     ...memberChanges(env, current.workspace.members, workspace.members, writeId, now, retained),
     ...(options.writes?.(writeId) ?? []),

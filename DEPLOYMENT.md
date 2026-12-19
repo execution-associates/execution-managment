@@ -46,7 +46,7 @@ npm start
 
 For Docker, generate the same environment file and use `docker compose up --build -d` instead of the last two commands. The image runs as a non-root user. Compose maps the app only to loopback port 8787 and persists its data in the `execution-data` named volume. Native Node defaults to `./data`. Use a single process with persistent local storage. Migrations apply on startup.
 
-Terminate TLS at a reverse proxy and forward to `http://127.0.0.1:8787`. Preserve the public origin, allow uploads with multipart overhead, and bypass caching for `/api/*` and `/mcp`. The VM ignores incoming IP forwarding headers. Clients behind a proxy share its login rate limit for token attempts. Apply client rate limits at the proxy. Set restrictive filesystem permissions and configure your service manager to restart the native process automatically. The process runs scheduled work once per minute while online.
+Terminate TLS at a reverse proxy and forward to `http://127.0.0.1:8787`. Preserve the public origin, allow individual upload requests of at least 50 MiB, preserve Content-Length for raw PUT parts, allow sufficient time for slower connections, and bypass caching for `/api/*` and `/mcp`. The VM ignores incoming IP forwarding headers. Clients behind a proxy share its login rate limit for token attempts. Apply client rate limits at the proxy. Set restrictive filesystem permissions and configure your service manager to restart the native process automatically. The process runs scheduled work once per minute while online.
 
 ## Mail for employees
 
