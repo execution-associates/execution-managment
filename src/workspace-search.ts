@@ -1,7 +1,16 @@
 import { checkoutLinkUsable, type Section, type Workspace } from './model'
 
 type Shortcut =
-  'reports' | 'import' | 'contact' | 'deal' | 'support' | 'marketplace' | 'website' | 'assistant' | 'voice'
+  | 'operations'
+  | 'reports'
+  | 'import'
+  | 'contact'
+  | 'deal'
+  | 'support'
+  | 'marketplace'
+  | 'website'
+  | 'assistant'
+  | 'voice'
 type Result = { label: string; detail: string } & ({ section: Section; id?: string } | { overlay: Shortcut })
 
 // Called with the server-scoped workspace. Do not request or cache a separate search index.
@@ -11,6 +20,7 @@ export function workspaceSearch(
   can: (section: Section) => boolean,
   pages: { section: Section; label: string }[],
   reportsEnabled = false,
+  operationsEnabled = false,
 ) {
   const term = query.trim().toLowerCase()
   const matches = (...fields: string[]) => fields.some((value) => value.toLowerCase().includes(term))
@@ -25,7 +35,12 @@ export function workspaceSearch(
   if (can('Settings')) {
     if (term)
       shortcut(
-        { section: 'Settings', id: 'updates', label: 'Software updates', detail: 'Version and record counts' },
+        {
+          section: 'Settings',
+          id: 'updates',
+          label: 'Software updates',
+          detail: 'Version and record counts',
+        },
         'update upgrade release check compare backup',
       )
     shortcut(
@@ -41,6 +56,11 @@ export function workspaceSearch(
       { overlay: 'marketplace', label: 'Module marketplace', detail: 'Starter kits' },
       'modules industry kits',
     )
+    if (operationsEnabled)
+      shortcut(
+        { overlay: 'operations', label: 'Operations center', detail: 'Payment changes and quiet deals' },
+        'pipeline bottlenecks operations center',
+      )
     if (reportsEnabled)
       shortcut(
         { overlay: 'reports', label: 'Reporting studio', detail: 'Charts and calculations' },

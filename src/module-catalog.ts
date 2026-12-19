@@ -1,6 +1,7 @@
 import type { Rule } from './model'
 export type ModuleTarget =
   | 'reports'
+  | 'operations'
   | 'kit'
   | 'site'
   | 'migration'
@@ -34,7 +35,9 @@ const industry = (id: string, name: string, summary: string, stages: string[]): 
     '. Ask which steps actually apply. Identify lead sources, booking types, qualification rules, owners and service regions. Suggest one consent-aware follow-up and a customer-facing landing page for review.',
 })
 export const reportGuide =
-  'Reporting is optional. In Create > Module marketplace > Reporting studio, enable it for this admin and browser. Describe a report or import supported Tableau, Power BI and Looker definitions for review. Check Show calculation. In Operations center, compare paid checkouts, review quiet deals, plan tasks or draft paused team reminders. Stage timing requires admin opt-in. In Excel & connections, download a dashboard or save an editable spreadsheet to personal Files. For external refresh, have the admin approve one chart, set expiry and store its key in the reporting tool’s credential store. Never ask for keys or put them in prompts or URLs. Disabling the module does not revoke connections.'
+  'Reporting is optional. In Create > Module marketplace > Reporting studio, enable it for this admin and browser. Describe a report or import supported Tableau, Power BI and Looker definitions for review. Check Show calculation. In Excel & connections, download a dashboard or save an editable spreadsheet to personal Files. For external refresh, have the admin approve one chart, set expiry and store its key in the reporting tool’s credential store. Never ask for keys or put them in prompts or URLs. Disabling the module does not revoke connections.'
+export const operationsGuide =
+  'Operations center is a separate optional module. An admin can enable it from Create > Module marketplace > Operations center in this browser. Compare paid checkouts and review quiet deals locally or with a connected model. Stage timing is a separate workspace opt-in. Use operations_summary only with an explicit operations:read grant. Never start tracking, create tasks or activate workflows without approval.'
 export const catalog: Listing[] = [
   {
     id: 'reports',
@@ -45,6 +48,16 @@ export const catalog: Listing[] = [
     instruction:
       reportGuide +
       ' Help me design a dashboard in the optional Reporting studio. Ask which decisions and metrics matter, how each is calculated and what I want to keep or redesign. Do not request customer records. Review field mappings and check sample totals before switching.',
+  },
+  {
+    id: 'operations',
+    name: 'Operations center',
+    category: 'Reporting',
+    target: 'operations',
+    summary: 'Compare payments, find slow deals and plan follow-ups. AI is optional.',
+    instruction:
+      operationsGuide +
+      ' Help me choose a review interval and explain the difference between measured and quiet deals.',
   },
   industry('home-services', 'Home services', 'Route quote requests from first call through job completion.', [
     'New request',

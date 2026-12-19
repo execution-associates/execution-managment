@@ -5,9 +5,12 @@ const dialog = page.getByRole('dialog')
 const button = (name) => page.getByRole('button', { name, exact: true })
 const click = (name) => button(name).click()
 const errors = []
-let calls = 0
+let calls = 0,
+  operations = 0
 page.on('pageerror', (e) => errors.push(e.message))
 page.on('request', (r) => {
+  if (r.url().includes('/api/reports/operations') || r.url().includes('/assets/OperationsCenter-'))
+    operations++
   if (r.url().endsWith('/api/reports')) calls++
 })
 async function market() {
@@ -25,6 +28,7 @@ try {
   await click('Enable reporting studio')
   await dialog.getByText('No matching records yet.').first().waitFor()
   assert(calls >= 2)
+  assert.equal(await button('Operations center').count(), 0)
   const cards = dialog.locator('.rp-card')
   await cards.first().locator('.rp-grip').dragTo(cards.last())
   assert.equal(await cards.first().locator('h3').innerText(), 'Win rate by owner')
@@ -78,6 +82,7 @@ try {
   await click('Close')
   await page.locator('button.create').click()
   assert.equal(await button('Reporting studio').count(), 0)
+  assert.equal(operations, 0)
   assert.deepEqual(errors, [])
   console.log(
     'Passed reporting opt-in, aggregates, drag, language draft, Tableau and Looker review, mobile layout, persistence and disable.',

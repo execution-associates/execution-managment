@@ -271,6 +271,8 @@ describe('Opt-in stage timing', () => {
       ).json()
     expect((await read()).error.code).toBe(-32602)
     env.MCP_SCOPES = 'reports:read'
+    expect((await read()).error.code).toBe(-32602)
+    env.MCP_SCOPES = 'operations:read'
     const response = JSON.parse((await read()).result.content[0].text)
     expect(response.stages[0].quietValue).toBe(250)
     expect(JSON.stringify(response)).not.toMatch(/Hidden note|Example|deal1/)

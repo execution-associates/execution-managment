@@ -28,6 +28,7 @@ const badges = {
 }
 const buttons: Record<ModuleTarget, string> = {
   reports: 'Open reporting studio',
+  operations: 'Open operations center',
   support: 'Open customer support',
   site: 'Open website builder',
   migration: 'Start migration',
@@ -64,11 +65,15 @@ export default function Marketplace({
   launch,
   reportsEnabled,
   disableReports,
+  operationsEnabled,
+  disableOperations,
   ask,
 }: PageProps & {
   onClose: () => void
   reportsEnabled: boolean
   disableReports: () => void
+  operationsEnabled: boolean
+  disableOperations: () => void
   launch: (target: ModuleTarget) => void
   ask: (brief: string, advanced?: boolean) => void
 }) {
@@ -81,7 +86,11 @@ export default function Marketplace({
   const [busy, working] = useState(false)
   const [error, fail] = useState('')
   const installed = (item: Listing) =>
-    item.target === 'reports' ? reportsEnabled : data.pipelines.some((p) => p.id === 'kit-' + item.id)
+    item.target === 'reports'
+      ? reportsEnabled
+      : item.target === 'operations'
+        ? operationsEnabled
+        : item.target === 'kit' && data.pipelines.some((p) => p.id === 'kit-' + item.id)
   const matches = catalog.filter(
     (m) =>
       (group === 'All' || m.category === group) &&
@@ -241,11 +250,26 @@ export default function Marketplace({
                     devices.
                   </p>
                 )}
+                {active.target === 'operations' && (
+                  <p>
+                    Off by default for each administrator and browser. Works independently of Reporting
+                    studio. Disabling hides this tool and keeps tasks, workflows and charts. To stop workspace
+                    tracking, use Manage tracking in Operations center first. Agent access is managed
+                    separately on the host.
+                  </p>
+                )}
                 <button className="btn primary" onClick={() => launch(active.target)}>
                   {active.target === 'reports' && !reportsEnabled
                     ? 'Enable reporting studio'
-                    : buttons[active.target]}
+                    : active.target === 'operations' && !operationsEnabled
+                      ? 'Enable operations center'
+                      : buttons[active.target]}
                 </button>
+                {active.target === 'operations' && operationsEnabled && (
+                  <button className="btn" onClick={disableOperations}>
+                    Disable operations center
+                  </button>
+                )}
                 {active.target === 'reports' && reportsEnabled && (
                   <button className="btn" onClick={disableReports}>
                     Disable reporting studio

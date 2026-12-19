@@ -25,7 +25,7 @@ import { aggregate } from './aggregate'
 import { importReport, type Draft } from './import'
 import Chart from './Chart'
 import './reports.css'
-const Operations = lazy(() => import('./OperationsCenter'))
+import type { Question } from './operations'
 const ExportPanel = lazy(() => import('./ExportPanel'))
 
 const keyFor = (c: Card) => c.source + '/' + c.group + '/' + (c.period ?? 'all')
@@ -44,26 +44,39 @@ function load(key: string) {
 }
 export default function Reports({
   storageKey,
-  go,
-  save: saveWorkspace,
+  openOperations,
+  initialQuery,
   refresh,
   onClose,
   data,
   demo,
-}: PageProps & { storageKey: string; onClose: () => void }) {
+}: PageProps & {
+  storageKey: string
+  onClose: () => void
+  openOperations?: () => void
+  initialQuery?: Question
+}) {
   const [initial] = useState(() => load(storageKey))
   const [cards, setCards] = useState(initial.cards)
   const [error, fail] = useState(initial.error)
   const [prompt, request] = useState('')
   const [provider, choose] = useState('')
   const [busy, working] = useState(false)
-  const [mode, select] = useState<'dashboard' | 'operations' | 'export' | 'ask' | 'import' | 'edit'>(
-    'dashboard',
+  const [proposal] = useState<Draft | undefined>(() =>
+    initialQuery
+      ? {
+          card: agingCard(initialQuery.quiet, initialQuery.rank === 'count'),
+          origin: 'From Operations center · Review the threshold, calculation and grouping.',
+        }
+      : undefined,
+  )
+  const [mode, select] = useState<'dashboard' | 'export' | 'ask' | 'import' | 'edit'>(
+    proposal ? 'edit' : 'dashboard',
   )
   const drafter = useDraft(!demo && mode === 'ask')
   const [raw, paste] = useState('')
-  const [queue, setQueue] = useState<Draft[]>([])
-  const [draft, update] = useState<Card>(presets[0])
+  const [queue, setQueue] = useState<Draft[]>(proposal ? [proposal] : [])
+  const [draft, update] = useState<Card>(proposal?.card ?? presets[0])
   const [editing, editIndex] = useState(-1)
   const [drag, dragging] = useState(-1)
   const [results, show] = useState<Record<string, Row[] | string>>({})
@@ -180,9 +193,11 @@ export default function Reports({
                 <Plus size={15} />
                 New chart
               </button>
-              <button className="btn" onClick={() => modeTo('operations')}>
-                Operations center
-              </button>
+              {openOperations && (
+                <button className="btn" onClick={openOperations}>
+                  Operations center
+                </button>
+              )}
               <button className="btn" onClick={() => modeTo('ask')}>
                 Describe a report
               </button>
@@ -288,28 +303,6 @@ export default function Reports({
                 Back to dashboard
               </button>
             </div>
-            {mode === 'operations' && (
-              <Suspense fallback={<p>Opening operations…</p>}>
-                <Operations
-                  refresh={refresh}
-                  chart={(query) =>
-                    review([
-                      {
-                        card: agingCard(query.quiet, query.rank === 'count'),
-                        origin: 'From Operations center · Review the threshold, calculation and grouping.',
-                      },
-                    ])
-                  }
-                  data={data}
-                  go={(s, id) => {
-                    onClose()
-                    go(s, id)
-                  }}
-                  save={saveWorkspace}
-                  demo={demo}
-                />
-              </Suspense>
-            )}
             {mode === 'export' && (
               <Suspense fallback={<p>Opening exports…</p>}>
                 <ExportPanel

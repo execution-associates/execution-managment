@@ -2,6 +2,7 @@ import { lazy, Suspense, useState, useEffect, useRef, type ReactNode } from 'rea
 import { createRoot } from 'react-dom/client'
 import {
   ChartColumn,
+  Activity,
   ArrowUpRight,
   FileText,
   Sheet,
@@ -47,6 +48,8 @@ import Assistant from './AssistantPanel'
 import type { PageChoice } from './WebsiteHome'
 const WebsiteHome = lazy(() => import('./WebsiteHome'))
 const SiteBuilder = lazy(() => import('./SiteBuilder'))
+import type { Question } from './reports/operations'
+const OperationsCenter = lazy(() => import('./reports/OperationsCenter'))
 const Reports = lazy(() => import('./reports/Reports'))
 const Marketplace = lazy(() => import('./Marketplace'))
 const SupportDesk = lazy(() => import('./SupportDesk'))
@@ -76,6 +79,7 @@ type Overlay =
   | 'website'
   | 'editor'
   | 'reports'
+  | 'operations'
   | 'marketplace'
   | 'support'
   | 'voice'
@@ -87,6 +91,64 @@ function getDemo() {
   } catch {
     return sample()
   }
+}
+function OperationsDialog({
+  storageKey,
+  onClose,
+  ...props
+}: PageProps & { storageKey?: string; onClose: () => void }) {
+  const [draft, chart] = useState<Question>()
+  if (storageKey && draft)
+    return (
+      <Reports
+        {...props}
+        storageKey={storageKey}
+        onClose={onClose}
+        openOperations={() => chart(undefined)}
+        initialQuery={draft}
+      />
+    )
+  return (
+    <Modal title="Operations center" wide onClose={onClose}>
+      <div className="rp stack">
+        <OperationsCenter
+          {...props}
+          chart={storageKey ? chart : undefined}
+          go={(section, id) => {
+            onClose()
+            props.go(section, id)
+          }}
+        />
+      </div>
+    </Modal>
+  )
+}
+function useModulePreference(key: string, notify: (message: string) => void) {
+  const [enabledKey, set] = useState('')
+  useEffect(() => {
+    const read = () => {
+      try {
+        set(localStorage.getItem(key) === 'on' ? key : '')
+      } catch {
+        set('')
+      }
+    }
+    read()
+    const sync = (event: StorageEvent) => {
+      if (event.key === key || event.key === null) read()
+    }
+    window.addEventListener('storage', sync)
+    return () => window.removeEventListener('storage', sync)
+  }, [key])
+  function toggle(enabled: boolean) {
+    set(enabled ? key : '')
+    try {
+      localStorage.setItem(key, enabled ? 'on' : 'off')
+    } catch {
+      notify('Storage is unavailable. This preference applies until reload.')
+    }
+  }
+  return [enabledKey === key, toggle] as const
 }
 function App() {
   const checkout = new URLSearchParams(location.search).get('checkout')
@@ -115,28 +177,21 @@ function App() {
     selectPage({ slug })
     setOverlay('assistant')
   }
-  const reportKey = 'execution-reports:v1:' + (demo ? 'demo:' : '') + snapshot?.memberId
-  const [enabledKey, enableKey] = useState('')
-  const reportsEnabled = enabledKey === reportKey
-  useEffect(() => {
-    try {
-      enableKey(localStorage.getItem(reportKey) === 'on' ? reportKey : '')
-    } catch {
-      enableKey('')
-    }
-  }, [reportKey])
-  function toggleReports(enabled: boolean) {
-    enableKey(enabled ? reportKey : '')
-    try {
-      localStorage.setItem(reportKey, enabled ? 'on' : 'off')
-    } catch {
-      notify('Storage is unavailable. This preference applies until reload.')
-    }
-  }
+  const [toast, notify] = useState('')
+  const memberKey = (demo ? 'demo:' : '') + snapshot?.memberId
+  const reportKey = 'execution-reports:v1:' + memberKey
+  const [reportsEnabled, toggleReports] = useModulePreference(reportKey, notify)
+  const [operationsEnabled, toggleOperations] = useModulePreference(
+    'execution-operations:v1:' + memberKey,
+    notify,
+  )
   function launch(target: ModuleTarget) {
     if (target === 'reports') {
       toggleReports(true)
       setOverlay('reports')
+    } else if (target === 'operations') {
+      toggleOperations(true)
+      setOverlay('operations')
     } else if (target === 'designer') {
       go('Workflows')
       designer(true)
@@ -154,7 +209,6 @@ function App() {
   const [target, focus] = useState<{ id: string; visit: number }>()
   const openId = target?.id
   const [setup, setSetup] = useState(false)
-  const [toast, notify] = useState('')
   const [mailCount, countMail] = useState(0)
   useEffect(() => {
     const current = snapshot?.workspace.members.find((m) => m.id === snapshot.memberId)
@@ -500,6 +554,7 @@ function App() {
           can,
           sections.map((section) => ({ section, label: title(section) })),
           reportsEnabled,
+          operationsEnabled,
         )
       : []
   const pages: Record<Section, ReactNode> = {
@@ -601,7 +656,20 @@ function App() {
           <SupportDesk onClose={close} demo={demo} initialVoice={overlay === 'voice'} ask={setVoicePrompt} />
         )}
         {me.role === 'admin' && reportsEnabled && overlay === 'reports' && (
-          <Reports {...props} storageKey={reportKey + ':cards'} onClose={close} />
+          <Reports
+            {...props}
+            storageKey={reportKey + ':cards'}
+            onClose={close}
+            openOperations={operationsEnabled ? () => setOverlay('operations') : undefined}
+          />
+        )}
+        {me.role === 'admin' && operationsEnabled && overlay === 'operations' && (
+          <OperationsDialog
+            key={memberKey}
+            {...props}
+            onClose={close}
+            storageKey={reportsEnabled ? reportKey + ':cards' : undefined}
+          />
         )}
         {me.role === 'admin' && overlay === 'marketplace' && (
           <Marketplace
@@ -610,6 +678,8 @@ function App() {
             launch={launch}
             reportsEnabled={reportsEnabled}
             disableReports={() => toggleReports(false)}
+            operationsEnabled={operationsEnabled}
+            disableOperations={() => toggleOperations(false)}
             ask={(text, advanced) => ask(text, '', advanced)}
           />
         )}
@@ -775,6 +845,12 @@ function App() {
               <button onClick={() => setOverlay('reports')}>
                 <ChartColumn />
                 Reporting studio
+              </button>
+            )}
+            {me.role === 'admin' && operationsEnabled && (
+              <button onClick={() => setOverlay('operations')}>
+                <Activity />
+                Operations center
               </button>
             )}
             {can('Contacts') && (

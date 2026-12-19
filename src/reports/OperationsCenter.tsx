@@ -21,6 +21,7 @@ import {
   type StageSample,
   type StageStats,
 } from './operations'
+import './reports.css'
 import './operations.css'
 
 type Props = Pick<PageProps, 'save' | 'data' | 'demo' | 'go' | 'refresh'>
@@ -328,7 +329,7 @@ function Evidence({ s, q, ...props }: Props & { s: StageStats; q: Question }) {
     </div>
   )
 }
-export default function Operations(props: Props & { chart: (q: Question) => void }) {
+export default function Operations(props: Props & { chart?: (q: Question) => void }) {
   const { demo, data } = props
   const [question, ask] = useState('')
   const [query, change] = useState<Question>(defaults)
@@ -403,7 +404,6 @@ export default function Operations(props: Props & { chart: (q: Question) => void
   return (
     <div className="ops stack">
       <div className="ops-head stack">
-        <h3>Operations center</h3>
         <div className="actions">
           {['Why did payments change over 30 days?', 'Where are deals stuck for 14 days?'].map((p) => (
             <button
@@ -539,9 +539,11 @@ export default function Operations(props: Props & { chart: (q: Question) => void
               <section className="rp-card">
                 <header>
                   <h3>Pipeline to review</h3>
-                  <button className="btn small" onClick={() => props.chart(query)}>
-                    Chart flagged deals
-                  </button>
+                  {props.chart && (
+                    <button className="btn small" onClick={() => props.chart?.(query)}>
+                      Chart flagged deals
+                    </button>
+                  )}
                 </header>
                 <div className="ops-total">{cash(total)}</div>
                 <strong>

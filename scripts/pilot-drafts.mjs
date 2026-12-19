@@ -73,9 +73,13 @@ try {
   assert.equal(await page.getByLabel('Chart title').inputValue(), 'People')
   await click('Add chart')
   await page.getByRole('heading', { name: 'People', exact: true }).waitFor()
+  await click('Close')
+  await page.locator('button.create').click()
+  await click('Module marketplace')
+  await page.getByText('Operations center', { exact: true }).click()
   const inquiry = 'Compare paid checkouts over 60 days'
   await simulate('codex', inquiry, { topic: 'payments', days: 60, quiet: 14, rank: 'count' }, async () => {
-    await click('Operations center')
+    await click('Enable operations center')
     await page.getByLabel('Question interpreter').selectOption('codex')
     await page.getByLabel('Ask about your business').fill(inquiry)
     await click('Analyze')

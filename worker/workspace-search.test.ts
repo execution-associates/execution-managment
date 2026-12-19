@@ -23,6 +23,15 @@ function fixture() {
 }
 
 describe('workspace search', () => {
+  it('offers the operations shortcut only to admins who enabled it independently', () => {
+    const { data } = fixture()
+    const search = (admin: boolean, reports: boolean, operations: boolean) =>
+      workspaceSearch(data, 'operations center', () => admin, [], reports, operations)
+    expect(search(true, true, false)).toEqual([])
+    expect(search(false, true, true)).toEqual([])
+    expect(search(true, false, true)).toMatchObject([{ overlay: 'operations' }])
+    expect(search(true, true, true)).toMatchObject([{ overlay: 'operations' }])
+  })
   it('normalizes email and telephone searches and never treats the Deal badge as a title', () => {
     const { search } = fixture()
     for (const term of [' MAYA@EXAMPLE.COM ', '2025550137', '(202) 555-0137', 'northline studio']) {

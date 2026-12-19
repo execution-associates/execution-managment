@@ -69,7 +69,9 @@ Open **Settings → General → [Module marketplace](docs/marketplace.md)** for 
 
 Open **Contacts → Import contacts** to [move records from any CSV export](docs/import.md), use a [custom read-only API](docs/custom-import.md) with a local agent, or connect HubSpot or HighLevel. Preview fields and stages, resume interrupted batches and draft paused workflows with AI. See [Overview](docs/dashboard.md) for setup, notifications and integration checks.
 
-For optional dashboards, enable [Reporting studio](docs/reports.md) in **Create → Module marketplace**. Build charts from full CRM totals, describe a metric, or adapt exported Tableau, Power BI and Looker charts. Open the [Operations center](docs/reports.md#operations-center) to explain payment changes, review slow deals and prepare paused team reminders. Export Excel workbooks, open editable private spreadsheets or connect another reporting tool through [read-only CSV and JSON feeds](docs/reports.md#refresh-an-external-report).
+For optional dashboards, enable [Reporting studio](docs/reports.md) in **Create → Module marketplace**. Build charts from full CRM totals, describe a metric, or adapt exported Tableau, Power BI and Looker charts. Export Excel workbooks, open editable private spreadsheets or connect another reporting tool through [read-only CSV and JSON feeds](docs/reports.md#refresh-an-external-report).
+
+The [Operations center](docs/reports.md#operations-center) is a separate opt-in under **Create → Module marketplace**. Enable it to compare paid checkouts, review quiet deals or prepare team reminders. Both modules work independently.
 
 Use **Files → New document** or **New spreadsheet** to open a [full-page editor](docs/office.md) in a new tab. Save in place, bookmark a file, or share it with the team. [Personal folders, stars and search](docs/files.md) organize R2 or VM storage.
 
@@ -97,7 +99,8 @@ Optional `MCP_SCOPES` grants workspace-wide permissions, comma-separated. Enable
 | `contacts:write` | create_contact with consent disabled |
 | `tasks:read` | list_projects and list_tasks |
 | `tasks:write` | create_task |
-| `reports:read` | [run_report and operations_summary](docs/reports.md) for aggregate deal, contact and payment metrics without owner or company grouping |
+| `reports:read` | [run_report](docs/reports.md) for aggregate deal, contact and payment metrics without owner or company grouping |
+| `operations:read` | [operations_summary](docs/reports.md#operations-center) for checkout comparisons and open stage summaries |
 | `deals:read` | list_deals with optional stage filter |
 | `modules:read` | module_catalog and module_guide |
 | `website:draft` | draft_landing_page for new campaign drafts |
