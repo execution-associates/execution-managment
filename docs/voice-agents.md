@@ -13,6 +13,8 @@ Choose a separate, trusted transfer number. Save paused, verify routing and acti
 
 The daily limit uses UTC and counts accepted calls across both providers. Excess calls get a closing message. Budget separately for numbers, speech, model usage, inbound minutes and transfers. Set spending alerts with each provider. The CRM accepts up to six turns within ten minutes. Keypad 0, a request for a human, silence or a model timeout requests transfer. A transfer can last up to 15 minutes. No pickup ends the call.
 
+The optional **Show incoming calls** setting adds a 30-day, admin-only timeline entry when exactly one contact matches the full inbound phone number. It stores the time and carrier against the contact. Caller ID can be inaccurate and never authorizes account access. This setting is off by default.
+
 The CRM stores no recordings. The carrier handles audio and the model receives recognized speech. Recent-context mode keeps up to six messages while the call is active. Context clears on completion or when the scheduled cleanup expires abandoned calls. Hashed call identifiers, timestamps, turn counts and disposition expire after 30 days. Check the processing and retention settings at your providers.
 
 ## Research notes · December 18, 2026

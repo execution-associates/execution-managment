@@ -44,13 +44,14 @@ function crc32(data: Uint8Array) {
   }
   return (crc ^ 0xffffffff) >>> 0
 }
-function zip(parts: Record<string, string>) {
+function zip(parts: Record<string, string>, limit = officeLimit) {
   const files = Object.entries(parts).map(([path, content]) => ({
     name: encoder.encode(path),
     data: encoder.encode(declaration + content),
   }))
   const size = files.reduce((n, file) => n + 76 + file.name.length * 2 + file.data.length, 22)
-  if (size > officeLimit) throw Error(tooLarge)
+  if (size > limit)
+    throw Error(limit === officeLimit ? tooLarge : 'Export a smaller selection of charts (16 MB maximum).')
   const out = new Uint8Array(size),
     view = new DataView(out.buffer)
   let i = 0
@@ -286,4 +287,73 @@ export function reopenOffice(buffer: ArrayBuffer, kind: OfficeKind): OfficeData 
   }
   if (Object.keys(cells).length > maxRows * maxColumns) throw Error(unsupported)
   return { kind, cells }
+}
+
+// Report downloads may have multiple sheets or more than 200 rows. Use the
+// same ZIP writer and cell encoding as the editor without executing formulas.
+type ReportSheet = { title: string; rows: (string | number | null)[][] }
+export function excelSnapshot(name: string, tables: ReportSheet[]) {
+  if (!tables.length || tables.length > 24) throw Error('Choose 1–24 reports.')
+  const parts: Record<string, string> = { '_rels/.rels': relationships('officeDocument', 'xl/workbook.xml') }
+  const names: string[] = [],
+    links: string[] = [],
+    types: string[] = []
+  const content = 'application/vnd.openxmlformats-officedocument.spreadsheetml.'
+  let size = 0
+  for (const [index, table] of tables.entries()) {
+    const id = index + 1
+    const path = 'worksheets/sheet' + id + '.xml'
+    const label = (id + ' ' + table.title.replace(/[\\/*?:\[\]'\x00-\x1f]/g, ' '))
+      .slice(0, 31)
+      .replace(/[\ud800-\udbff]$/, '')
+      .trim()
+    names.push(
+      '<sheet name="' +
+        xml(label).replaceAll('"', '&quot;') +
+        '" sheetId="' +
+        id +
+        '" r:id="rId' +
+        id +
+        '"/>',
+    )
+    links.push('<Relationship Id="rId' + id + '" Type="' + rel + '/worksheet" Target="' + path + '"/>')
+    types.push('<Override PartName="/xl/' + path + '" ContentType="' + content + 'worksheet+xml"/>')
+    const records: string[] = []
+    for (const [i, row] of table.rows.entries()) {
+      if (i > 5000 || row.length > maxColumns) throw Error('Choose a smaller result set.')
+      const cells = row
+        .map((value, j) => {
+          if (value === null || value === '') return ''
+          const tag = '<c r="' + address(i, j) + '"'
+          if (typeof value === 'number' && Number.isFinite(value))
+            return tag + '><v>' + String(value) + '</v></c>'
+          const text = String(value)
+          if (text.length > 32767) throw Error('A label exceeds the Excel cell length limit.')
+          return tag + ' t="inlineStr"><is><t xml:space="preserve">' + xml(text) + '</t></is></c>'
+        })
+        .join('')
+      size += cells.length
+      if (size > 16_000_000) throw Error('Download individual charts to stay under 16 MB.')
+      records.push('<row r="' + (i + 1) + '">' + cells + '</row>')
+    }
+    parts['xl/' + path] =
+      '<worksheet xmlns="' +
+      sheet +
+      '"><cols><col min="1" max="1" width="36" customWidth="1"/><col min="2" max="26" width="20" customWidth="1"/></cols><sheetData>' +
+      records.join('') +
+      '</sheetData></worksheet>'
+  }
+  parts['xl/workbook.xml'] =
+    '<workbook xmlns="' + sheet + '" xmlns:r="' + rel + '"><sheets>' + names.join('') + '</sheets></workbook>'
+  parts['xl/_rels/workbook.xml.rels'] =
+    '<Relationships xmlns="' + ns + 'package/2006/relationships">' + links.join('') + '</Relationships>'
+  parts['[Content_Types].xml'] =
+    '<Types xmlns="' +
+    ns +
+    'package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="' +
+    content +
+    'sheet.main+xml"/>' +
+    types.join('') +
+    '</Types>'
+  return new File([zip(parts, 16_000_000)], name + '.xlsx', { type: officeMime.xlsx })
 }

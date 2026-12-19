@@ -48,6 +48,41 @@ const standalone: Rule = {
 }
 
 describe('visual workflow builder', () => {
+  it('round-trips excluded stages, Otherwise and reply conditions and previews their branch routing', () => {
+    const flow = sampleFlow()
+    const [first, second, last] = flow.branches
+    first.excludeStage = true
+    second.stageId = 'lost'
+    Object.assign(last, { stageId: '', otherwise: true })
+    Object.assign(first.steps[1], { replyMode: 'on-reply', replyMemberId: 'admin' })
+    Object.assign(first.steps[2], { replyMode: 'unless-reply', replyMemberId: 'admin' })
+    expect(flowProblems(flow)).toEqual([])
+    expect(evaluateBranches(flow, { stageId: 'qualified', dealValue: 5_000 }).map((row) => row.runs)).toEqual(
+      [false, false, true],
+    )
+    expect(evaluateBranches(flow, { stageId: 'lost', dealValue: 5_000 }).map((row) => row.runs)).toEqual([
+      true,
+      true,
+      false,
+    ])
+    expect(coincidingBranches(flow, last.id)).toEqual([])
+    expect(coincidingBranches(flow, first.id)).toEqual([second])
+    const rules = compileFlow(flow)
+    expect(compileFlow(flowsFromRules(rules)[0])).toEqual(rules)
+  })
+  it('rejects ambiguous fallbacks, missing inboxes, unsupported reply channels and impossible deadlines', () => {
+    const flow = sampleFlow()
+    Object.assign(flow.branches[1], { otherwise: true, stageId: '', minimumAmount: undefined })
+    Object.assign(flow.branches[2], { otherwise: true, stageId: '' })
+    expect(flowProblems(flow).some((row) => row.message.includes('only one Otherwise'))).toBe(true)
+    const wait: Rule = { ...standalone, replyMode: 'on-reply', delayMinutes: 1 }
+    expect(validateWorkflowDraft(wait)).toMatch(/inbox/)
+    wait.replyMemberId = 'owner'
+    expect(validateWorkflowDraft({ ...wait, delayMinutes: 0 })).toMatch(/one minute/)
+    expect(validateWorkflowDraft({ ...wait, channel: 'chat', provider: 'slack' })).toMatch(/email or SMS/)
+    expect(validateWorkflowDraft({ ...wait, excludeStage: true })).toMatch(/stage/)
+    expect(validateWorkflowDraft({ ...wait, otherwise: true })).toMatch(/visual flow/)
+  })
   it('compiles each step to a valid, paused rule with branch filters and cumulative delays', () => {
     const flow = sampleFlow()
     const rules = compileFlow(flow)

@@ -3,6 +3,7 @@ import { requireWorkspace, type Env, type AuthContext } from './platform'
 import { parseSuggestion, systemPrompt } from '../src/assistant'
 import { sections } from './access'
 import { parsePageAnswer } from '../src/site-edit'
+import { draftFormat, parseDraft } from './structured'
 import { sitePrompt } from './site-prompt'
 
 const ttl = 15 * 60_000
@@ -43,9 +44,10 @@ export async function pairedChat(
   if (body.action === 'ask') {
     const section = sections.find((s) => s === body.section) ?? 'Overview'
     const question = requiredText(body.message, 'request', 4000)
-    const page = client ? sitePrompt(body.siteEdit) : undefined
+    const kind = client && draftFormat(body.kind) ? body.kind : undefined
+    const page = client && !kind ? sitePrompt(body.siteEdit) : undefined
     const history =
-      client && Array.isArray(body.history)
+      client && !kind && Array.isArray(body.history)
         ? body.history.slice(-8).map((item) => ({
             role: item?.role === 'assistant' ? 'assistant' : 'user',
             content: requiredText(item?.content, 'chat message', 5000),
@@ -55,7 +57,7 @@ export async function pairedChat(
     await env.DB.prepare(
       'INSERT INTO studio_turns(session_hash,pair_hash,turn_id,prompt,expires_at) VALUES(?,?,?,?,?) ON CONFLICT(session_hash) DO UPDATE SET pair_hash=excluded.pair_hash,turn_id=excluded.turn_id,prompt=excluded.prompt,expires_at=excluded.expires_at,answer=NULL',
     )
-      .bind(session, hash, id, JSON.stringify({ section, question, history, page }), Date.now() + ttl)
+      .bind(session, hash, id, JSON.stringify({ section, question, history, page, kind }), Date.now() + ttl)
       .run()
     return json({ id })
   }
@@ -68,6 +70,17 @@ export async function pairedChat(
     .first<{ answer: string | null; prompt: string }>()
   if (!row) throw new HttpError(410, 'Request expired or replaced. Send a new message.')
   if (!row.answer) return json({ waiting: true })
+  const kind = JSON.parse(row.prompt).kind
+  if (draftFormat(kind)) {
+    try {
+      return json({ answer: parseDraft(kind, row.answer) })
+    } catch {
+      throw new HttpError(
+        422,
+        'The CLI could not draft a supported response. Check the runner or try a simpler request.',
+      )
+    }
+  }
   try {
     return json({
       answer: JSON.parse(row.prompt).editedPage
@@ -99,18 +112,21 @@ export async function studioTurn(env: Env, hash: string, args: Record<string, un
     )
   )
     return { status: 'no_pending_request' }
-  const { section, question, history, page } = JSON.parse(row.prompt)
+  const { section, question, history, page, kind } = JSON.parse(row.prompt)
   if (!reply)
     return {
       turnId: row.turn_id,
       question,
       ...(history?.length ? { history } : {}),
-      format: page ?? systemPrompt(workspace, section),
+      format: draftFormat(kind) ?? page ?? systemPrompt(workspace, section),
     }
   if (args.turnId !== row.turn_id) throw new HttpError(409, 'The pending message changed.')
   const answer = requiredText(args.answer, 'JSON answer', 30000)
   try {
-    if (page) parsePageAnswer(answer)
+    if (draftFormat(kind)) {
+      // CLI failures return a reply object. End that turn so the browser can offer an immediate retry.
+      if (typeof JSON.parse(answer).reply !== 'string') parseDraft(kind, answer)
+    } else if (page) parsePageAnswer(answer)
     else parseSuggestion(answer, workspace)
   } catch {
     throw new HttpError(400, 'Invalid answer. Use the requested JSON format and valid fields.')
@@ -121,7 +137,7 @@ export async function studioTurn(env: Env, hash: string, args: Record<string, un
   )
     .bind(
       answer,
-      page ? '{"editedPage":true}' : '{}',
+      kind ? JSON.stringify({ kind }) : page ? '{"editedPage":true}' : '{}',
       hash,
       row.turn_id,
       Date.now(),

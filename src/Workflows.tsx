@@ -1,3 +1,4 @@
+import { useDealPicker } from './deal-picker'
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import {
   Ban,
@@ -28,6 +29,9 @@ import {
   workflowTriggers,
 } from './workflow-template'
 import WorkflowDesigner from './WorkflowDesigner'
+import WorkflowReplies, { replyLabel } from './WorkflowReplies'
+import ContactSelect from './ContactSelect'
+import type { Contact } from './model'
 import {
   chatStarterMessages,
   duplicateFlow,
@@ -119,6 +123,7 @@ function RuleEditor({
   const { data, save, demo, me } = props
   const [rule, setRule] = useState(() => existing ?? blankRule())
   const [contactId, setContactId] = useState(data.contacts[0]?.id ?? '')
+  const [selectedContact, setSelectedContact] = useState<Contact>()
   const [dealId, setDealId] = useState('')
   const [project, setProject] = useState('')
   const [amount, setAmount] = useState('')
@@ -128,7 +133,8 @@ function RuleEditor({
   const [pending, setPending] = useState<'preview' | 'save'>()
   const [error, setError] = useState('')
   const chat = rule.channel === 'chat'
-  const deals = chat ? data.deals : data.deals.filter((deal) => deal.contactId === contactId)
+  const picker = useDealPicker(props, previewOpen, chat ? undefined : contactId)
+  const deals = picker.deals
   const stageFilter = rule.trigger !== 'contact.created'
   const fields = workflowTemplateFields(rule.channel, rule.trigger)
   const chatConfigured = isChatWorkflowProvider(rule.provider) && status?.workflowChat?.[rule.provider]
@@ -142,11 +148,13 @@ function RuleEditor({
     setError('')
     setPending('preview')
     try {
-      const contact = data.contacts.find(({ id }) => id === contactId) ?? exampleContact
+      const contact = data.contacts.find(({ id }) => id === contactId) ?? selectedContact ?? exampleContact
       const deal = stageFilter ? (deals.find(({ id }) => id === dealId) ?? deals[0]) : undefined
       const paymentAmount = amount === '' ? undefined : Number(amount)
       const values = {
-        stageName: data.stages.find(({ id }) => id === (rule.stageId || deal?.stageId))?.name,
+        stageName: data.stages.find(
+          ({ id }) => id === ((!rule.excludeStage && rule.stageId) || deal?.stageId),
+        )?.name,
         projectId: chat ? project || 'project-example' : undefined,
         projectName: !chat ? project || undefined : undefined,
         amount: Number.isFinite(paymentAmount) ? paymentAmount : undefined,
@@ -164,7 +172,7 @@ function RuleEditor({
       }
       setPreview(
         await api<Preview>('automation/preview', {
-          rule,
+          rule: rule.excludeStage ? { ...rule, stageId: '' } : rule,
           contactId: chat ? undefined : contactId,
           dealId: deal?.id,
           projectId: values.projectId,
@@ -216,10 +224,12 @@ function RuleEditor({
           <Field label="Trigger">
             <select
               value={rule.trigger}
+              disabled={rule.otherwise}
               onChange={(event) =>
                 change({
                   trigger: event.target.value as Rule['trigger'],
                   stageId: '',
+                  excludeStage: undefined,
                   minimumAmount: undefined,
                 })
               }
@@ -234,8 +244,13 @@ function RuleEditor({
           <Field label="Pipeline stage">
             <select
               value={rule.stageId}
-              disabled={!stageFilter || !data.stages.length}
-              onChange={(event) => change({ stageId: event.target.value })}
+              disabled={!stageFilter || !data.stages.length || rule.otherwise}
+              onChange={(event) =>
+                change({
+                  stageId: event.target.value,
+                  excludeStage: event.target.value ? rule.excludeStage : undefined,
+                })
+              }
             >
               <option value="">Any stage</option>
               {data.stages.map((stage) => (
@@ -247,13 +262,33 @@ function RuleEditor({
               ))}
             </select>
           </Field>
+          {rule.stageId && (
+            <Field label="Stage condition">
+              <select
+                value={rule.excludeStage ? 'exclude' : 'include'}
+                onChange={(event) => change({ excludeStage: event.target.value === 'exclude' || undefined })}
+              >
+                <option value="include">Stage is</option>
+                <option value="exclude">Stage is not</option>
+              </select>
+            </Field>
+          )}
+          {rule.otherwise && (
+            <p className="label-hint span-2">
+              Otherwise runs when no other branch matches. Edit this condition in the visual builder.
+            </p>
+          )}
           <Field label="Channel">
             <select
               value={rule.channel}
               onChange={(event) => {
                 const channel = event.target.value as Rule['channel']
                 setField('body')
-                change({ channel, provider: channelProviders[channel][0] })
+                change({
+                  channel,
+                  provider: channelProviders[channel][0],
+                  ...(channel === 'chat' && { replyMode: undefined, replyMemberId: undefined }),
+                })
               }}
             >
               <option value="email">Email</option>
@@ -289,7 +324,10 @@ function RuleEditor({
               onChange={(event) => change({ delayMinutes: Number(event.target.value) })}
             />
           </Field>
-          {stageFilter && (
+          {me.role === 'admin' && !chat && (
+            <WorkflowReplies selection={rule} members={data.members} onChange={change} />
+          )}
+          {stageFilter && !rule.otherwise && (
             <Field
               label={
                 rule.trigger === 'payment.received' ? 'Minimum payment (USD)' : 'Minimum deal value (USD)'
@@ -379,24 +417,22 @@ function RuleEditor({
           <section className="wf-preview" aria-label="Message preview">
             <div className="form-grid">
               {!chat && (
-                <Field label="Preview contact">
-                  <select
-                    value={contactId}
-                    onChange={(event) => {
-                      setContactId(event.target.value)
-                      setDealId('')
-                      setPreview(undefined)
-                    }}
-                  >
-                    <option value="">Example contact</option>
-                    {data.contacts.map((contact) => (
-                      <option key={contact.id} value={contact.id}>
-                        {contact.name}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
+                <ContactSelect
+                  data={data}
+                  demo={demo}
+                  label="Preview contact"
+                  empty="Example contact"
+                  value={contactId}
+                  contact={selectedContact}
+                  onChange={(id, contact) => {
+                    setContactId(id)
+                    setSelectedContact(contact)
+                    setDealId('')
+                    setPreview(undefined)
+                  }}
+                />
               )}
+              {stageFilter && picker.search}
               {!!deals.length && stageFilter && (
                 <Field label="Preview deal">
                   <select
@@ -406,7 +442,7 @@ function RuleEditor({
                       setPreview(undefined)
                     }}
                   >
-                    {deals.map((deal) => (
+                    {picker.options(dealId || deals[0].id).map((deal) => (
                       <option key={deal.id} value={deal.id}>
                         {deal.title}
                       </option>
@@ -570,6 +606,7 @@ function OptOutEditor({ demo, close, notify }: Pick<PageProps, 'demo' | 'notify'
 export default function Workflows(
   props: PageProps & {
     describe: () => void
+    openId?: string
     /** Opens the visual builder on a new flow, for deep links from other pages. */
     designerRequested?: boolean
     onDesignerOpened?: () => void
@@ -578,8 +615,18 @@ export default function Workflows(
   const { data, me, save, demo, go, notify, designerRequested, onDesignerOpened } = props
   const [designer, setDesigner] = useState<{ flow: Flow; loadedIds: string[] }>()
   const [deletingFlow, setDeletingFlow] = useState<Flow>()
-  const [tab, setTab] = useState<'rules' | 'outbox'>('rules')
-  const [editor, setEditor] = useState<Rule | 'new'>()
+  const [tab, setTab] = useState<'rules' | 'outbox'>(props.openId === 'outbox' ? 'outbox' : 'rules')
+  useEffect(() => {
+    if (props.openId === 'outbox') {
+      setDesigner(undefined)
+      setTab('outbox')
+    }
+  }, [props.openId])
+  const [editor, setEditor] = useState<Rule | 'new' | undefined>(() =>
+    me.role === 'admin' && props.openId?.startsWith('rule:')
+      ? data.rules.find((r) => r.id === props.openId?.slice(5))
+      : undefined,
+  )
   const [deleting, setDeleting] = useState<Rule>()
   const [optOut, setOptOut] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -667,12 +714,12 @@ export default function Workflows(
 
   if (designer) {
     const hasChat = designer.flow.branches.some(({ steps }) =>
-      steps.some(({ channel }) => channel === 'chat'),
+      steps.some(({ channel, replyMode }) => channel === 'chat' || replyMode),
     )
     const readOnlyReason = !canManage
       ? 'You can view this flow and test it. Managers and administrators can change it.'
       : hasChat && !canSettings
-        ? 'This flow has team chat steps, which only administrators can change. You can view and test it.'
+        ? 'Only administrators can change flows with team chat or reply conditions. You can view and test this flow.'
         : undefined
     return (
       <div className="workflows-page">
@@ -860,9 +907,12 @@ export default function Workflows(
                   <div className="wf-rule-trigger">
                     <strong>{workflowTriggers[rule.trigger]}</strong>
                     <span>
+                      {rule.otherwise && 'Otherwise · '}
+                      {rule.excludeStage && 'Except '}
                       {stage ? stage.name + ' · ' : ''}
                       {rule.minimumAmount !== undefined ? usd.format(rule.minimumAmount) + '+ · ' : ''}
                       {rule.delayMinutes ? `${rule.delayMinutes} min delay` : 'Immediately'}
+                      {rule.replyMode && ' · ' + replyLabel(rule.replyMode)}
                     </span>
                   </div>
                   <div className="wf-rule-actions">

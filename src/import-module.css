@@ -1,0 +1,666 @@
+/* Admin import module. Scoped under .import-module; uses the app's theme tokens. */
+.modal.wide:has(.import-module) {
+  width: min(940px, calc(100% - 24px));
+}
+.import-module {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+.import-module h3 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 15px;
+}
+.import-module h4 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  margin-bottom: 6px;
+}
+.import-module p {
+  margin: 0;
+}
+
+/* Stepper */
+.imp-steps {
+  display: flex;
+  gap: 4px;
+  list-style: none;
+  margin: -6px 0 0;
+  padding: 0 0 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.imp-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 550;
+  padding: 6px 10px 6px 6px;
+  border-radius: 100px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.imp-step:disabled {
+  cursor: default;
+}
+.imp-step:not(.active):disabled {
+  opacity: 0.55;
+}
+.imp-step:hover:not(:disabled) {
+  background: var(--wash);
+}
+.imp-step.active {
+  background: var(--accent-bg);
+  color: var(--ink);
+  opacity: 1;
+}
+.imp-step.done {
+  color: var(--success);
+}
+.imp-step-n {
+  width: 22px;
+  height: 22px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--wash);
+  font-size: 11px;
+  flex: none;
+}
+.imp-step.active .imp-step-n {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+.imp-step.done .imp-step-n {
+  background: var(--success-bg);
+}
+
+/* Layout */
+.imp-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.imp-card {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  background: var(--paper);
+}
+.imp-hint {
+  font-size: 12.5px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.imp-note,
+.imp-privacy {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.5;
+  border-radius: 8px;
+  padding: 9px 12px;
+}
+.imp-note svg,
+.imp-privacy svg {
+  flex: none;
+  margin-top: 2px;
+}
+.imp-note.info,
+.imp-privacy {
+  background: var(--info-bg);
+  color: var(--info);
+}
+.imp-note.warn {
+  background: var(--accent-bg);
+  color: var(--gold);
+}
+.imp-note.success {
+  background: var(--success-bg);
+  color: var(--success);
+}
+.imp-alert {
+  margin: 0;
+}
+
+/* Choices */
+.imp-systems {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.imp-methods {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.imp-choice {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border: 1px solid var(--control-line);
+  border-radius: 11px;
+  padding: 12px 14px;
+  cursor: pointer;
+  background: var(--paper);
+  transition:
+    border-color 0.15s,
+    background 0.15s;
+}
+.imp-choice input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.imp-choice strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+}
+.imp-choice span {
+  font-size: 12.5px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+.imp-choice:hover {
+  border-color: var(--accent-line);
+}
+.imp-choice.selected {
+  border-color: var(--primary);
+  background: var(--accent-bg);
+  box-shadow: 0 0 0 1px var(--primary);
+}
+.imp-choice:has(input:focus-visible) {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.imp-choice.unavailable {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.imp-entities {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 22px;
+}
+.imp-scope {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.imp-scope > div {
+  background: var(--wash);
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+.imp-scope > div:first-child h4 {
+  color: var(--success);
+}
+.imp-scope > div:last-child h4 {
+  color: var(--gold);
+}
+.imp-scope ul,
+.imp-list,
+.imp-rules {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.imp-rules {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.imp-rules strong {
+  color: var(--ink);
+}
+
+/* Resume banner */
+.imp-resume {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  border: 1px solid var(--accent-line);
+  background: var(--accent-bg);
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+.imp-resume p {
+  font-size: 13px;
+}
+
+/* AI guide */
+.imp-guide-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+.imp-guide-inline {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  background: var(--wash);
+  border-style: dashed;
+}
+.imp-guide-inline p {
+  font-size: 13px;
+}
+.imp-prompt summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--gold);
+  font-weight: 550;
+}
+.imp-prompt pre {
+  margin: 8px 0 0;
+  max-height: 220px;
+  overflow: auto;
+  white-space: pre-wrap;
+  font: 12px/1.55 var(--mono);
+  background: var(--wash);
+  border-radius: 8px;
+  padding: 10px 12px;
+  color: var(--ink);
+}
+
+/* Files */
+.imp-file-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.imp-drop {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1.5px dashed var(--control-line);
+  border-radius: 11px;
+  padding: 22px 16px;
+  text-align: center;
+  font-size: 13px;
+  cursor: pointer;
+  color: var(--ink);
+  background: var(--wash);
+}
+.imp-drop span {
+  flex-basis: 100%;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.imp-drop:hover,
+.imp-drop:focus-within {
+  border-color: var(--primary);
+}
+.imp-drop.has-file {
+  border-style: solid;
+  background: var(--paper);
+}
+.imp-drop input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.imp-drop svg {
+  width: 18px;
+  height: 18px;
+}
+.imp-connect {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: end;
+}
+.imp-connected {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.imp-connected p {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--success);
+  font-size: 13px;
+}
+
+/* Mapping */
+.imp-tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--line);
+}
+.imp-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 550;
+  padding: 8px 12px;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  cursor: pointer;
+}
+.imp-tabs button.active {
+  color: var(--ink);
+  border-bottom-color: var(--primary);
+}
+.imp-tabs svg {
+  color: var(--danger);
+}
+.imp-map {
+  display: flex;
+  flex-direction: column;
+  max-height: 360px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.imp-map-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) minmax(170px, 1fr);
+  gap: 10px;
+  align-items: center;
+  padding: 6px 10px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+.imp-map-row.head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  border-top: 0;
+  background: var(--wash);
+  font-size: 11.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.imp-map-row.skipped .imp-col,
+.imp-map-row.skipped .imp-example {
+  opacity: 0.55;
+}
+.imp-col {
+  font-weight: 550;
+}
+.imp-col,
+.imp-example {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.imp-example {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.imp-map select {
+  width: 100%;
+  min-height: 34px;
+  font-size: 13px;
+}
+.imp-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.imp-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+.imp-table th,
+.imp-table td {
+  text-align: left;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--line);
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.imp-table th {
+  background: var(--wash);
+  color: var(--muted);
+  font-weight: 600;
+}
+.imp-table tr:last-child td {
+  border-bottom: 0;
+}
+.imp-pipelines {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 10px;
+}
+.imp-pipeline {
+  background: var(--wash);
+  border-radius: 9px;
+  padding: 10px 12px;
+  font-size: 13px;
+}
+.imp-pipeline ol {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  color: var(--muted);
+  line-height: 1.6;
+}
+.imp-confirm {
+  align-items: flex-start;
+  line-height: 1.5;
+}
+.imp-confirm input {
+  margin-top: 3px;
+}
+
+/* Review */
+.imp-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+}
+.imp-summary-row {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  gap: 12px;
+  font-size: 13px;
+}
+.imp-summary dt {
+  color: var(--muted);
+  font-weight: 550;
+}
+.imp-summary dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Progress */
+.imp-bar {
+  height: 8px;
+  border-radius: 8px;
+  background: var(--wash);
+  overflow: hidden;
+}
+.imp-bar span {
+  display: block;
+  height: 100%;
+  background: var(--primary);
+  border-radius: inherit;
+  transition: width 0.3s ease;
+}
+.imp-bar.indeterminate span {
+  width: 35% !important;
+  animation: imp-slide 1.3s ease-in-out infinite;
+}
+@keyframes imp-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(290%);
+  }
+}
+.imp-counts {
+  font-size: 13px;
+  color: var(--muted);
+}
+.imp-counts b {
+  color: var(--ink);
+}
+.imp-issues {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 220px;
+  overflow: auto;
+  font-size: 13px;
+}
+.imp-issues li {
+  display: flex;
+  gap: 10px;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+}
+.imp-issues li span {
+  flex: none;
+  min-width: 140px;
+  color: var(--muted);
+}
+.imp-spin {
+  animation: imp-spin 0.9s linear infinite;
+}
+@keyframes imp-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .imp-spin,
+  .imp-bar.indeterminate span {
+    animation: none;
+  }
+}
+
+/* Footer */
+.imp-footer {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  position: sticky;
+  bottom: -25px;
+  margin-bottom: -25px;
+  padding-bottom: 25px;
+  background: var(--paper);
+  z-index: 2;
+}
+
+@media (max-width: 720px) {
+  .imp-systems {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .imp-methods,
+  .imp-scope,
+  .imp-connect {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .imp-map-row {
+    grid-template-columns: minmax(0, 1fr) minmax(140px, 1fr);
+  }
+  .imp-map-row .imp-example {
+    display: none;
+  }
+  .imp-resume {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .imp-issues li {
+    flex-direction: column;
+    gap: 2px;
+  }
+  .imp-summary-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+}
+
+.cutover-options {
+  display: flex;
+  gap: 8px 24px;
+  flex-wrap: wrap;
+}
+.cutover-row {
+  display: grid;
+  grid-template-columns: minmax(140px, 1fr) 148px minmax(160px, 2fr);
+  gap: 10px;
+  align-items: center;
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+  font-size: 13px;
+}
+.cutover-row > label {
+  font-weight: 600;
+}
+.cutover-row > input,
+.cutover-row > select {
+  min-width: 0;
+  width: 100%;
+  font-size: 13px;
+}
+.cutover-transition {
+  background: var(--wash);
+  border-inline-start: 3px solid var(--gold);
+  padding: 14px;
+  border-radius: 9px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.cutover-transition ol {
+  padding-left: 20px;
+  margin: 8px 0;
+}
+.cutover-transition li + li,
+.cutover-transition p + p {
+  margin-top: 6px;
+}
+@media (max-width: 720px) {
+  .cutover-row {
+    grid-template-columns: minmax(0, 1fr) minmax(105px, 44%);
+  }
+  .cutover-row > input {
+    grid-column: 1/-1;
+  }
+}

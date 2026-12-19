@@ -1,0 +1,103 @@
+.daily {
+  overflow-wrap: anywhere;
+}
+.daily-intro,
+.daily-planner,
+.daily-confirm {
+  border-radius: 16px;
+  background: var(--wash);
+  padding: 18px;
+  display: grid;
+  gap: 8px;
+}
+.daily-intro > span,
+.daily-row small:first-child {
+  font: 12px var(--mono);
+  color: var(--gold);
+}
+.daily-intro h3 {
+  font: clamp(24px, 3vw, 36px)/1.1 var(--serif);
+  margin: 0;
+}
+.daily-intro p {
+  margin: 0;
+  font-size: 14px;
+}
+.daily .actions,
+.daily-confirm,
+.daily-time {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.daily-options summary {
+  cursor: pointer;
+  color: var(--gold);
+  font-weight: 550;
+}
+.daily-options[open] summary {
+  margin-bottom: 14px;
+}
+.daily label,
+.daily-row span {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.daily input:not([type='checkbox']),
+.daily select,
+.daily textarea {
+  width: 100%;
+  min-width: 0;
+}
+.daily-list {
+  max-height: 36vh;
+  overflow: auto;
+}
+.daily-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  border-top: 1px solid var(--line);
+  padding: 6px;
+}
+.daily-row:hover {
+  background: var(--wash);
+}
+.daily-row button {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+  text-align: left;
+  padding: 6px;
+  font-size: 15px;
+}
+.daily-row input {
+  accent-color: var(--primary);
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+.daily-fields {
+  display: grid;
+  grid-template-columns: 2fr 1fr 1fr;
+  gap: 10px;
+  font-size: 13px;
+}
+.daily-time {
+  font-size: 14px;
+}
+@media (max-width: 620px) {
+  .daily-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .daily-fields label:first-child {
+    grid-column: 1/-1;
+  }
+  .daily-row {
+    gap: 6px;
+  }
+}

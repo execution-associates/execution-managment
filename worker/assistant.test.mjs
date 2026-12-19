@@ -123,6 +123,36 @@ it('protects provider credentials, sends only approved context and leaves propos
   await api('assistant/connection', { provider, remove: true })
   expect((await api('assistant', request)).status).toBe(400)
 })
+it('keeps operations questions separate from chat context and rejects model actions', async () => {
+  const provider = 'openrouter'
+  const key = crypto.randomUUID()
+  await api('assistant/connection', { provider, key, model: 'vision/test' })
+  const request = {
+    provider,
+    message: 'Which deals are stuck for 14 days?',
+    operations: true,
+    image: 'data:image/png;base64,iVBORw0KGgoAAA==',
+    history: [{ role: 'user', content: 'Confidential history' }],
+    contacts: ['Confidential contact'],
+  }
+  const reply = (value) =>
+    fetch.mockResolvedValueOnce(
+      Response.json({ choices: [{ message: { content: JSON.stringify(value) } }] }),
+    )
+  const query = { topic: 'pipeline', rank: 'value', quiet: 14, days: 30 }
+  reply({ ...query, action: 'start', rules: [rule] })
+  expect(await (await api('assistant', request)).json()).toEqual({ query })
+  const { body } = fetch.mock.calls[0][1]
+  const { messages } = JSON.parse(body)
+  expect(messages).toHaveLength(2)
+  expect(messages[0].content).toMatch(/one JSON query/)
+  expect(messages[1].content).toBe(request.message)
+  for (const secret of [key, request.image, 'Confidential']) expect(body).not.toContain(secret)
+  reply({ action: 'erase', confirm: true })
+  expect((await api('assistant', request)).status).toBe(422)
+  expect(await env.DB.prepare('SELECT * FROM crm_timing_settings').first()).toBeNull()
+  expect((await requireWorkspace(env)).workspace.rules).toHaveLength(0)
+})
 it('requires opt-in scopes and a live request, accepts only one reply and enforces session revocation', async () => {
   const code = crypto.randomUUID()
   const ask = { action: 'ask', code, message: 'Can you draft a site?' }

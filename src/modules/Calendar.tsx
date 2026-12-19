@@ -107,13 +107,25 @@ function CalendarScreen({ data, me, save, refresh, section, demo, openId, notify
   const social = section === 'Social'
   const today = new Date()
   const initialEvent = social ? undefined : data.events.find((event) => event.id === openId)
-  const [selected, setSelected] = useState(() => (initialEvent ? new Date(initialEvent.start) : today))
+  const initialPost = social
+    ? data.posts.find((p) => p.id === openId && ['failed', 'review'].includes(p.status))
+    : undefined
+  const [selected, setSelected] = useState(() => {
+    const start = initialEvent?.start ?? initialPost?.scheduledAt
+    return start && Number.isFinite(Date.parse(start)) ? new Date(start) : today
+  })
   const [month, setMonth] = useState(() => new Date(selected.getFullYear(), selected.getMonth(), 1))
   const [scope, setScope] = useState<'all' | 'personal' | 'team'>('all')
   const [editor, setEditor] = useState<Entry | null>(() =>
-    initialEvent ? { type: 'event', value: initialEvent } : null,
+    initialEvent
+      ? { type: 'event', value: initialEvent }
+      : initialPost
+        ? { type: 'post', value: initialPost }
+        : null,
   )
-  const [post, setPost] = useState<SocialPost | null>(null)
+  const [post, setPost] = useState<SocialPost | null>(() =>
+    initialPost ? { ...initialPost, status: 'draft' } : null,
+  )
   const [connecting, setConnecting] = useState<Provider | 'choose' | null>(null)
   const { status, reload } = useIntegrationStatus(social && !demo)
   const [liveAccounts, setLiveAccounts] = useState<SocialAccount[]>([])

@@ -1,0 +1,24 @@
+.drive-recovery {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.drive-recovery article {
+  display: grid;
+  gap: 8px;
+  padding-block: 12px;
+  border-top: 1px solid var(--line);
+}
+.drive-recovery article > div {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.drive-recovery small {
+  color: var(--muted);
+}
+.drive-recovery [role='alert'] {
+  color: var(--danger);
+}
+.drive-recovery a {
+  text-decoration: underline;
+}

@@ -1,10 +1,19 @@
 import type { Rule } from './model'
 export type ModuleTarget =
-  'kit' | 'site' | 'migration' | 'landing' | 'designer' | 'slack' | 'social' | 'support' | 'custom'
+  | 'reports'
+  | 'kit'
+  | 'site'
+  | 'migration'
+  | 'landing'
+  | 'designer'
+  | 'slack'
+  | 'social'
+  | 'support'
+  | 'custom'
 export interface Listing {
   id: string
   name: string
-  category: 'Industry kits' | 'Websites' | 'Automation' | 'Integrations'
+  category: 'Reporting' | 'Industry kits' | 'Websites' | 'Automation' | 'Integrations'
   summary: string
   instruction: string
   target: ModuleTarget
@@ -24,7 +33,19 @@ const industry = (id: string, name: string, summary: string, stages: string[]): 
     stages.join(' → ') +
     '. Ask which steps actually apply. Identify lead sources, booking types, qualification rules, owners and service regions. Suggest one consent-aware follow-up and a customer-facing landing page for review.',
 })
+export const reportGuide =
+  'Reporting is optional. In Create > Module marketplace > Reporting studio, enable it for this admin and browser. Describe a report or import supported Tableau, Power BI and Looker definitions for review. Check Show calculation. In Operations center, compare paid checkouts, review quiet deals, plan tasks or draft paused team reminders. Stage timing requires admin opt-in. In Excel & connections, download a dashboard or save an editable spreadsheet to personal Files. For external refresh, have the admin approve one chart, set expiry and store its key in the reporting tool’s credential store. Never ask for keys or put them in prompts or URLs. Disabling the module does not revoke connections.'
 export const catalog: Listing[] = [
+  {
+    id: 'reports',
+    name: 'Reporting studio',
+    category: 'Reporting',
+    target: 'reports',
+    summary: 'Arrange charts, calculate metrics and adapt reports from Tableau, Power BI or Looker.',
+    instruction:
+      reportGuide +
+      ' Help me design a dashboard in the optional Reporting studio. Ask which decisions and metrics matter, how each is calculated and what I want to keep or redesign. Do not request customer records. Review field mappings and check sample totals before switching.',
+  },
   industry('home-services', 'Home services', 'Route quote requests from first call through job completion.', [
     'New request',
     'Site visit',

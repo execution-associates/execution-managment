@@ -86,7 +86,25 @@ async function readEmail(id: string, signal: AbortSignal) {
       type: 'application/octet-stream',
     })
   })
-  return { id, html: parsed.html, text: parsed.text, files }
+  return {
+    id,
+    html: parsed.html,
+    text: parsed.text,
+    files,
+    to: addresses(parsed.to),
+    cc: addresses(parsed.cc),
+  }
+}
+
+type ParsedAddress = { address?: string; group?: ParsedAddress[] }
+
+// Visible recipients of the original, for Reply all and forward quotes. Groups are flattened.
+function addresses(list: ParsedAddress[] | undefined, depth = 0): string[] {
+  if (!list || depth > 2) return []
+  return list
+    .flatMap((item) => (item.group ? addresses(item.group, depth + 1) : item.address ? [item.address] : []))
+    .filter((item) => item.length <= 254)
+    .slice(0, 100)
 }
 
 export type OpenEmail = Awaited<ReturnType<typeof readEmail>>

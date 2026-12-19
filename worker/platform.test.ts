@@ -225,6 +225,11 @@ describe('Worker workspace', () => {
       'propose_onboarding',
       'integration_setup',
     ])
+    const migration = await invoke('tools/call', {
+      name: 'integration_setup',
+      arguments: { provider: 'import' },
+    })
+    expect(await migration.text()).toContain(origin + '/#Contacts')
     const google = await invoke('tools/call', {
       name: 'integration_setup',
       arguments: { provider: 'google' },

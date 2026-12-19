@@ -1,4 +1,5 @@
 import type { ChatWorkflowProvider, Contact, ContactChannel, Deal, Rule } from './model'
+import { workflowConditionProblem } from './workflow-conditions'
 
 export const workflowTriggers: Record<Rule['trigger'], string> = {
   'deal.created': 'Deal is created',
@@ -110,6 +111,8 @@ function unknownTemplateFields(rule: Rule) {
 }
 
 export function validateWorkflowDraft(rule: Rule): string | null {
+  const problem = workflowConditionProblem(rule)
+  if (problem) return problem
   if (!isWorkflowChannel(rule.channel) || !isWorkflowProvider(rule.channel, rule.provider))
     return 'Choose a provider that supports this workflow channel.'
   if (!isWorkflowTrigger(rule.trigger)) return 'Choose a workflow trigger.'

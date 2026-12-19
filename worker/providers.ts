@@ -2,6 +2,8 @@ import { sendGmail } from './gmail'
 import { equalDigest, readBody, toHex } from './http'
 
 interface OutboundEmail {
+  cc?: string[]
+  bcc?: string[]
   from: string
   to: string
   subject: string
@@ -54,7 +56,13 @@ export class ProviderError extends Error {
   }
 }
 
+export function supportsEmailCopies(provider: MessageProvider) {
+  return provider === 'cloudflare'
+}
 interface OutboundMessage {
+  cc?: string[]
+  bcc?: string[]
+  headers?: Record<string, string>
   id: string
   to: string
   subject: string
@@ -202,12 +210,14 @@ export async function sendMessage(
   provider: MessageProvider,
   message: OutboundMessage,
 ): Promise<{ providerId: string | null }> {
+  if ((message.cc?.length || message.bcc?.length || message.headers) && !supportsEmailCopies(provider))
+    throw new ProviderError('This provider does not support Inbox copies and reply headers.')
   const headers = message.unsubscribeUrl
     ? {
         'List-Unsubscribe': `<${message.unsubscribeUrl}>`,
         'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
       }
-    : undefined
+    : message.headers
   if (provider === 'gmail') {
     if (!gmailConfigured(env)) {
       throw new ProviderError('Gmail requires SMTP credentials or a configured OAuth connection.', 503)
@@ -252,6 +262,8 @@ export async function sendMessage(
     const email: OutboundEmail = {
       from: env.EMAIL_FROM,
       to: message.to,
+      ...(message.cc?.length ? { cc: message.cc } : {}),
+      ...(message.bcc?.length ? { bcc: message.bcc } : {}),
       subject: message.subject,
       text: message.body,
       ...(headers ? { headers } : {}),

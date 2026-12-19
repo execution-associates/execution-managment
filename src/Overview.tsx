@@ -1,9 +1,12 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, lazy, Suspense } from 'react'
 import { ArrowUpRight, Check, ChevronLeft, ChevronRight, Mail, MessageSquare, Plus } from 'lucide-react'
 import type { Message, PageProps, Section } from './model'
 import { api, dayKey, initials, money } from './ui'
+import { has, metrics, panels, type MetricKey } from './dashboard'
+import { useDashboard } from './DashboardTools'
 import './overview.css'
 
+const DailyBrief = lazy(() => import('./DailyBrief'))
 const filters = [
   ['Messages', 'Inbox'],
   ['Tasks', 'Projects'],
@@ -45,7 +48,30 @@ export default function Overview({
   setup,
   demo,
   theme,
-}: PageProps & { create: () => void; setup: () => void; website: () => void; theme: 'light' | 'dark' }) {
+  contactCount,
+  dealTotals,
+  voice,
+  notify,
+  openImport,
+}: PageProps & {
+  create: () => void
+  setup: () => void
+  website: () => void
+  theme: 'light' | 'dark'
+  voice?: () => void
+  openImport?: () => void
+}) {
+  const { layout, controls, checklist } = useDashboard({
+    data,
+    me,
+    go,
+    demo,
+    contactCount,
+    voice,
+    notify,
+    openImport,
+  })
+  const [brief, setBrief] = useState(false)
   const [offset, setOffset] = useState(0)
   const [selectedFilter, setFilter] = useState<Filter>('All')
   const dark = theme === 'dark'
@@ -54,6 +80,7 @@ export default function Overview({
   const nextDate = new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1)
   const active = data.stages.filter((s) => s.outcome === 'open')
   const totals = active.map((s) => {
+    if (dealTotals) return { ...s, count: dealTotals[s.id]?.count ?? 0, total: dealTotals[s.id]?.value ?? 0 }
     const deals = data.deals.filter((d) => d.stageId === s.id)
     return { ...s, count: deals.length, total: deals.reduce((sum, d) => sum + d.value, 0) }
   })
@@ -62,51 +89,65 @@ export default function Overview({
   const tasks = data.tasks
     .filter((t) => t.assigneeId === me.id && !t.done)
     .sort((a, b) => (a.due || 'z').localeCompare(b.due || 'z'))
-  const events = data.events
-    .filter(
+  const eventsOn = (start: Date, end: Date) =>
+    data.events.filter(
       (e) =>
         (e.shared || e.memberId === me.id) &&
-        Date.parse(e.start) < nextDate.getTime() &&
-        Date.parse(e.end) > date.getTime(),
+        Date.parse(e.start) < end.getTime() &&
+        Date.parse(e.end) > start.getTime(),
     )
-    .sort((a, b) => a.start.localeCompare(b.start))
+  const events = eventsOn(date, nextDate).sort((a, b) => a.start.localeCompare(b.start))
   const paid = data.payments.filter((x) => x.status === 'paid')
+  const day = dayKey(today)
+  const overdue = tasks.filter((t) => t.due && t.due < day).length
+  const meetings =
+    offset === 0
+      ? events.length
+      : eventsOn(
+          new Date(today.getFullYear(), today.getMonth(), today.getDate()),
+          new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1),
+        ).length
   const openTasks = data.tasks.filter((t) => !t.done).length
   const time = (iso: string) =>
     new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
-  const can = (s: Section) => me.role === 'admin' || me.access.includes(s)
-  const messages = useRecentMessages({ data, demo, me }, can('Inbox'))
-  const available = filters.filter(([, section]) => can(section))
-  const showLinks = available.length === 0 && !can('Pipeline')
+  const can = (s: Section) => has(me, s)
+  const visible = (s: Section) =>
+    panels.some(([id, , section]) => section === s && layout.panels.includes(id))
+  const messages = useRecentMessages({ data, demo, me }, visible('Inbox'))
+  const available = filters.filter(([, section]) => visible(section))
+  const showLinks = !filters.some(([, section]) => can(section)) && !can('Pipeline')
   const otherSections = (['Contacts', 'Files', 'Payments', 'Social', 'Workflows'] as const).filter(can)
   const choices: Filter[] = ['All', ...available.map(([name]) => name)]
   const filter = choices.includes(selectedFilter) ? selectedFilter : 'All'
-  const items = [
-    {
-      label: 'Open pipeline',
+  const items: Record<MetricKey, { value: string | number; caption: string }> = {
+    pipeline: {
       value: money(sum),
       caption: open + ' open deal' + (open === 1 ? '' : 's'),
-      section: 'Pipeline',
     },
-    {
-      label: 'Payments received',
+    payments: {
       value: money(paid.reduce((n, p) => n + p.amount, 0)),
       caption: paid.length + ' completed',
-      section: 'Payments',
     },
-    {
-      label: 'Projects',
+    projects: {
       value: data.projects.length,
       caption: openTasks + ' open task' + (openTasks === 1 ? '' : 's'),
-      section: 'Projects',
     },
-    {
-      label: 'My tasks',
+    tasks: {
       value: tasks.length,
-      caption: tasks.filter((t) => t.due === dayKey(today)).length + ' due today',
-      section: 'Projects',
+      caption:
+        (overdue ? overdue + ' overdue · ' : '') + tasks.filter((t) => t.due === day).length + ' due today',
     },
-  ] as const
+    contacts: {
+      value: (contactCount ?? data.contacts.length).toLocaleString('en-US'),
+      caption: 'All contacts',
+    },
+    meetings: { value: meetings, caption: 'Personal and team events' },
+    files: { value: data.files.length, caption: 'Available in Files' },
+    social: {
+      value: data.posts.filter((p) => p.status === 'scheduled').length,
+      caption: 'On your social calendar',
+    },
+  }
   const selectedDay =
     offset === 0
       ? 'Today'
@@ -152,12 +193,19 @@ export default function Overview({
       >
         <Check size={13} />
       </button>
-      <button className="overview-copy" style={{ textAlign: 'left' }} onClick={() => go('Projects', 'task:' + task.id)}>
+      <button
+        className="overview-copy"
+        style={{ textAlign: 'left' }}
+        onClick={() => go('Projects', 'task:' + task.id)}
+      >
         <b>{task.title}</b>
         <small>{data.projects.find((p) => p.id === task.projectId)?.name}</small>
       </button>
       {dark && <span className="queue-kind">Task</span>}
-      <time>{task.due === dayKey(today) ? 'Today' : task.due || 'No due date'}</time>
+      <time className={task.due && task.due < day ? 'task-overdue' : undefined}>
+        {task.due && task.due < day ? 'Overdue · ' : ''}
+        {task.due === day ? 'Today' : task.due || 'No due date'}
+      </time>
     </div>
   ))
   const previews = messages?.map((message) => {
@@ -227,10 +275,10 @@ export default function Overview({
       </button>
     </div>
   )
-  const showSchedule = can('Calendar') && (filter === 'All' || filter === 'Meetings')
+  const showSchedule = visible('Calendar') && (filter === 'All' || filter === 'Meetings')
   const scheduleHeading = offset === 0 ? 'Today’s agenda' : selectedDay
   const hasQueueItems =
-    (can('Projects') && tasks.length) || (can('Calendar') && events.length) || previews?.length
+    (visible('Projects') && tasks.length) || (visible('Calendar') && events.length) || previews?.length
   return (
     <div className="overview">
       <div className="welcome">
@@ -253,6 +301,23 @@ export default function Overview({
             )}
           </h1>
           <div className="welcome-bottom">
+            {(['Projects', 'Pipeline', 'Payments', 'Social'] as Section[]).some(can) && (
+              <button aria-haspopup="dialog" onClick={() => setBrief(true)}>
+                Daily brief <ArrowUpRight size={16} />
+              </button>
+            )}
+            {brief && (
+              <Suspense fallback={null}>
+                <DailyBrief
+                  data={data}
+                  me={me}
+                  demo={demo}
+                  save={save}
+                  go={go}
+                  onClose={() => setBrief(false)}
+                />
+              </Suspense>
+            )}
             {me.role === 'admin' && (
               <button onClick={() => go('Settings', 'ai')}>
                 Connect AI <ArrowUpRight size={16} />
@@ -273,31 +338,35 @@ export default function Overview({
                 View calendar <ArrowUpRight size={16} />
               </button>
             )}
+            {controls}
           </div>
           <div className="metrics">
-            {items
-              .filter((x) => can(x.section))
-              .map((x) => (
-                <button key={x.label} className="metric" onClick={() => go(x.section)}>
+            {layout.metrics.map((key) => {
+              const [, label, section] = metrics.find(([id]) => id === key)!
+              const x = items[key]
+              return (
+                <button key={key} className="metric" onClick={() => go(section)}>
                   <span>
-                    {x.label}
+                    {label}
                     <ArrowUpRight className="metric-arrow" size={15} />
                   </span>
                   <strong>{x.value}</strong>
                   <small>{x.caption}</small>
                 </button>
-              ))}
+              )
+            })}
           </div>
         </div>
       </div>
       <div className="overview-body">
+        {checklist}
         {dark && available.length > 0 && (
           <section className="overview-block overview-queue">
             <div className="dash-head">
               <h2>Up next</h2>
               <div className="queue-links">
-                {can('Projects') && projectsLink}
-                {can('Inbox') && inboxLink}
+                {visible('Projects') && projectsLink}
+                {visible('Inbox') && inboxLink}
               </div>
             </div>
             <div className="queue-bar">
@@ -317,12 +386,12 @@ export default function Overview({
             </div>
             {filter === 'All' && (
               <>
-                {can('Projects') && taskRows.slice(0, 2)}
-                {can('Calendar') && agenda}
+                {visible('Projects') && taskRows.slice(0, 2)}
+                {visible('Calendar') && agenda}
                 {previews?.slice(0, 3)}
                 {!hasQueueItems && (
                   <div className="empty">
-                    {can('Inbox') && !messages ? emptyMessages : 'You’re caught up.'}
+                    {visible('Inbox') && !messages ? emptyMessages : 'You’re caught up.'}
                   </div>
                 )}
               </>
@@ -330,13 +399,13 @@ export default function Overview({
             {filter === 'Messages' &&
               (previews?.length ? previews : <div className="empty">{emptyMessages}</div>)}
             {filter === 'Tasks' &&
-              can('Projects') &&
+              visible('Projects') &&
               (tasks.length ? taskRows : <div className="empty">You’re caught up.</div>)}
-            {filter === 'Meetings' && can('Calendar') && (events.length ? agenda : agendaEmpty)}
+            {filter === 'Meetings' && visible('Calendar') && (events.length ? agenda : agendaEmpty)}
           </section>
         )}
         <div className="overview-grid">
-          {!dark && can('Calendar') && (
+          {!dark && visible('Calendar') && (
             <section className="overview-block">
               <div className="dash-head">
                 <h2>{scheduleHeading}</h2>
@@ -345,7 +414,7 @@ export default function Overview({
               {agenda.length ? agenda : agendaEmpty}
             </section>
           )}
-          {!dark && can('Inbox') && (
+          {!dark && visible('Inbox') && (
             <section className="overview-block">
               <div className="dash-head">
                 <h2>Inbox</h2>
@@ -354,7 +423,7 @@ export default function Overview({
               {previews?.length ? previews.slice(0, 3) : <div className="empty">{emptyMessages}</div>}
             </section>
           )}
-          {can('Pipeline') && (
+          {visible('Pipeline') && (
             <section className="overview-block overview-sales">
               <div className="dash-head">
                 <h2>Sales pipeline</h2>
@@ -398,7 +467,7 @@ export default function Overview({
               )}
             </section>
           )}
-          {!dark && can('Projects') && (
+          {!dark && visible('Projects') && (
             <section className="overview-block">
               <div className="dash-head">
                 <h2>My tasks</h2>

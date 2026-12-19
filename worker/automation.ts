@@ -1,5 +1,11 @@
 import type { ContactChannel, Rule, Workspace } from '../src/model'
 import {
+  flowGroupOf,
+  matchesStage,
+  replyInboxAvailable,
+  workflowConditionProblem,
+} from '../src/workflow-conditions'
+import {
   hasConsent,
   isChatWorkflowProvider,
   meetsWorkflowMinimum,
@@ -63,13 +69,16 @@ interface OutboxItem {
   providerId: string | null
   error: string | null
   chatFingerprint: string | null
+  conditionFingerprint: string | null
+  replyReceived: number | null
 }
 
 const outboxFields = `
   id, event_id AS eventId, rule_id AS ruleId, rule_name AS ruleName, contact_id AS contactId,
   deal_id AS dealId, stage_id AS stageId, channel, provider,
   recipient, subject, body, status, due_at AS dueAt, created_at AS createdAt,
-  updated_at AS updatedAt, attempts, provider_id AS providerId, error, chat_fingerprint AS chatFingerprint
+  updated_at AS updatedAt, attempts, provider_id AS providerId, error, chat_fingerprint AS chatFingerprint,
+  condition_fingerprint AS conditionFingerprint, reply_received AS replyReceived
 `
 const maxAttempts = 4
 const leaseTimeoutMs = 10 * 60_000
@@ -90,6 +99,59 @@ function chatFingerprint(rule: Rule, webhook: URL | null) {
   )
 }
 
+function siblingFilters(rule: Rule, workspace: Workspace) {
+  const group = flowGroupOf(rule.id)
+  return group
+    ? workspace.rules.filter(
+        (other) => !other.otherwise && other.trigger === rule.trigger && flowGroupOf(other.id) === group,
+      )
+    : []
+}
+
+function replyInbox(rule: Rule, workspace: Workspace) {
+  return workspace.members.find((member) => member.id === rule.replyMemberId && replyInboxAvailable(member))
+}
+
+function conditionFingerprint(rule: Rule, workspace: Workspace) {
+  if (!rule.excludeStage && !rule.otherwise && !rule.replyMode) return null
+  const filters = (row: Rule) => [row.stageId, !!row.excludeStage, row.minimumAmount]
+  return digest(
+    JSON.stringify([
+      rule.trigger,
+      filters(rule),
+      rule.otherwise ? siblingFilters(rule, workspace).map(filters) : null,
+      rule.replyMode,
+      rule.replyMemberId,
+      rule.replyMode && replyInbox(rule, workspace)?.email,
+      rule.delayMinutes,
+    ]),
+  )
+}
+
+// Commit this after the inbox insert in the same transaction. The position
+// guard prevents webhook retries for older mail waking a newly scheduled step.
+// No mailbox scans, message content or reply history are needed at dispatch.
+export function recordWorkflowReply(
+  env: Pick<AutomationEnv, 'DB'>,
+  id: string,
+  memberId: string,
+  channel: ContactChannel,
+  from: string,
+) {
+  const now = Date.now()
+  return env.DB.prepare(
+    `
+    UPDATE automation_outbox SET reply_received=?, updated_at=?,
+      due_at=CASE WHEN reply_mode='on-reply' THEN ? ELSE due_at END,
+      status=CASE WHEN reply_mode='unless-reply' AND status='queued' THEN 'skipped' ELSE status END,
+      error=CASE WHEN reply_mode='unless-reply' AND status='queued' THEN 'Stopped after an incoming message.' ELSE error END
+    WHERE reply_member_id=? AND channel=? AND recipient=? AND status IN ('queued','sending')
+      AND reply_received IS NULL AND (reply_mode='unless-reply' OR (reply_mode='on-reply' AND due_at>=? AND status='queued'))
+      AND reply_after < (SELECT position FROM mailbox WHERE id=? AND member_id=? AND sent=0)
+  `,
+  ).bind(now, now, now, memberId, channel, normalizeRecipient(channel, from) ?? '', now, id, memberId)
+}
+
 export async function prepareAutomationStatements(
   env: AutomationEnv,
   workspace: Workspace,
@@ -100,13 +162,20 @@ export async function prepareAutomationStatements(
   const deal = workspace.deals.find(({ id }) => id === event.dealId)
   const stageId = event.stageId ?? deal?.stageId
   const stageName = event.stageName ?? workspace.stages.find(({ id }) => id === stageId)?.name
+  const matches = (rule: Rule) =>
+    matchesStage(rule, stageId) && meetsWorkflowMinimum(rule, deal, event.amount)
+  const selected = (rule: Rule) => {
+    if (!rule.otherwise) return matches(rule)
+    // Pausing a step or declining consent never routes a person to another path.
+    const others = siblingFilters(rule, workspace)
+    return others.length > 0 && !others.some(matches)
+  }
   const matchingRules = workspace.rules.filter(
     (rule) =>
       rule.enabled === true &&
       rule.trigger === event.trigger &&
       (contact || rule.channel === 'chat') &&
-      (!rule.stageId || rule.stageId === stageId) &&
-      meetsWorkflowMinimum(rule, deal, event.amount),
+      selected(rule),
   )
   const now = Date.now()
   return Promise.all(
@@ -120,13 +189,18 @@ export async function prepareAutomationStatements(
         ? Math.min(525_600, Math.max(0, Math.floor(rule.delayMinutes)))
         : 0
       const reason =
-        preview.reason ?? (env.AUTOMATION_SEND_ENABLED === 'true' ? null : 'Workflow delivery is disabled.')
+        workflowConditionProblem(rule) ??
+        preview.reason ??
+        (rule.replyMode && !replyInbox(rule, workspace) ? 'The selected inbox is unavailable.' : null) ??
+        (env.AUTOMATION_SEND_ENABLED === 'true' ? null : 'Workflow delivery is disabled.')
       const statement = env.DB.prepare(`
       INSERT INTO automation_outbox (
         id, event_id, rule_id, rule_name, contact_id, deal_id, stage_id, channel, provider, recipient, subject,
-        body, status, due_at, created_at, updated_at, error, chat_fingerprint
+        body, status, due_at, created_at, updated_at, error, chat_fingerprint,
+        condition_fingerprint, reply_mode, reply_member_id, reply_after
       )
-      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+        CASE WHEN ? IS NOT NULL THEN (SELECT coalesce(max(position),0) FROM mailbox) END
       WHERE (? IS NULL OR EXISTS (SELECT 1 FROM workspace_state WHERE id = 1 AND last_write = ?))
       ON CONFLICT (event_id, rule_id) DO NOTHING
     `)
@@ -149,6 +223,10 @@ export async function prepareAutomationStatements(
         now,
         reason,
         fingerprint,
+        await conditionFingerprint(rule, workspace),
+        rule.replyMode ?? null,
+        rule.replyMemberId ?? null,
+        rule.replyMode ?? null,
         writeId ?? null,
         writeId ?? null,
       )
@@ -174,14 +252,22 @@ export async function listAutomationOutbox(
   const { results } = await env.DB.prepare(
     `
     SELECT ${outboxFields} FROM automation_outbox
-    WHERE (? OR channel != 'chat')
+    WHERE (? OR (channel != 'chat' AND reply_mode IS NULL))
     ORDER BY created_at DESC, id DESC LIMIT ?
   `,
   )
     .bind(Number(includeChat), Math.max(1, Math.min(Math.floor(limit) || 75, 100)))
     .all<OutboxItem>()
   return results.map(
-    ({ body: _body, chatFingerprint: _fingerprint, dealId: _deal, stageId: _stage, ...item }) => item,
+    ({
+      body: _body,
+      chatFingerprint: _fingerprint,
+      conditionFingerprint: _conditions,
+      replyReceived: _reply,
+      dealId: _deal,
+      stageId: _stage,
+      ...item
+    }) => item,
   )
 }
 
@@ -311,7 +397,8 @@ async function checkQueuedDeal(
   }
   const deal = workspace.deals.find(({ id }) => id === dealId)
   if (!deal) return 'deal-deleted'
-  if (rule.stageId && deal.stageId !== rule.stageId) return 'deal-changed'
+  if (!matchesStage(rule, deal.stageId) || (rule.otherwise && item.stageId !== deal.stageId))
+    return 'deal-changed'
   if (
     (rule.trigger === 'deal.stage_changed' || rule.trigger === 'deal.created') &&
     item.channel !== 'chat' &&
@@ -355,6 +442,10 @@ async function sendOutboxItem(
 ) {
   const rule = workspace.rules.find(({ id }) => id === item.ruleId)
   if (!rule?.enabled || rule.channel !== item.channel || rule.provider !== item.provider) return null
+  if (item.conditionFingerprint !== (await conditionFingerprint(rule, workspace)))
+    return new DealSkip('Workflow conditions or the selected inbox changed before delivery.')
+  if (rule.replyMode === 'on-reply' && item.replyReceived === null)
+    return new DealSkip('No incoming message before the reply deadline.')
   const dealCheck = await checkQueuedDeal(env, item, rule, workspace)
   if (dealCheck !== 'eligible') return new DealSkip(dealSkipReason[dealCheck])
   const contact = workspace.contacts.find(({ id }) => id === item.contactId)
@@ -380,6 +471,14 @@ async function sendOutboxItem(
   const body = unsubscribe ? `${item.body}\n\nOpt out: ${unsubscribe}` : item.body
   if (item.channel === 'sms' && body.length > 1_600)
     throw new ProviderError('The SMS with its unsubscribe link exceeds 1,600 characters.', 400)
+  if (
+    rule.replyMode === 'unless-reply' &&
+    (item.replyReceived !== null ||
+      (await env.DB.prepare('SELECT 1 FROM automation_outbox WHERE id=? AND reply_received IS NOT NULL')
+        .bind(item.id)
+        .first()))
+  )
+    return new DealSkip('Stopped after an incoming message.')
   return sendMessage(env, item.provider, {
     id: item.id,
     to: item.recipient,
@@ -392,7 +491,10 @@ async function sendOutboxItem(
 export async function dispatchAutomation(
   env: AutomationEnv,
   workspace: Workspace,
-  options: { limit?: number; readWorkspace?: () => Promise<Workspace> } = {},
+  options: {
+    limit?: number
+    readWorkspace?: (contactId: string, dealId: string | null) => Promise<Workspace>
+  } = {},
 ) {
   const count = { accepted: 0, skipped: 0, failed: 0, uncertain: 0, retried: 0 }
   const now = Date.now()
@@ -416,18 +518,21 @@ export async function dispatchAutomation(
     .all<OutboxItem>()
 
   for (const item of results) {
-    const currentWorkspace = options.readWorkspace ? await options.readWorkspace() : workspace
+    const currentWorkspace = options.readWorkspace
+      ? await options.readWorkspace(item.contactId, item.dealId)
+      : workspace
     const claimed = await env.DB.prepare(
       `
       UPDATE automation_outbox SET status = 'sending', attempts = attempts + 1, updated_at = ?
       WHERE id = ? AND status = 'queued' AND due_at <= ?
-      RETURNING attempts
+      RETURNING attempts, reply_received AS replyReceived
     `,
     )
       .bind(now, item.id, now)
-      .first<{ attempts: number }>()
+      .first<{ attempts: number; replyReceived: number | null }>()
     if (!claimed) continue
     item.attempts = claimed.attempts
+    item.replyReceived = claimed.replyReceived
 
     let result: Awaited<ReturnType<typeof sendOutboxItem>>
     try {

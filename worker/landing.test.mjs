@@ -161,3 +161,18 @@ it('reads public HTML with bounded redirects, refusing credentials, private host
     expect(publicAddress(ip)).toBe(false)
   expect(publicAddress('1.1.1.1')).toBe(true)
 })
+
+it('requires a separate reports grant and refuses person-level breakdowns', async () => {
+  const args = { source: 'contacts', group: 'total', formula: 'contacts' }
+  expect((await tool('integration_setup', { provider: 'reports' })).instructions).toContain(
+    'Excel & connections',
+  )
+  env.MCP_SCOPES = 'deals:read modules:read'
+  expect((await tool('run_report', args)).code).toBe(-32602)
+  env.MCP_SCOPES = 'reports:read'
+  expect(await tool('run_report', args)).toMatchObject({ items: [{ label: 'Total', result: 0 }] })
+  expect((await tool('run_report', { ...args, group: 'company' })).error).toBeTruthy()
+  expect((await tool('run_report', { source: 'deals', group: 'owner', formula: 'value' })).error).toBeTruthy()
+  expect((await tool('run_report', { ...args, formula: 'contactName' })).error).toBeTruthy()
+  expect((await tool('list_contacts')).code).toBe(-32602)
+})

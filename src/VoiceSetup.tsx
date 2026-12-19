@@ -20,6 +20,7 @@ export default function VoiceSetup({ demo, ask, webEnabled, chatbot }: Props) {
   const [number, setNumber] = useState('')
   const [account, setAccount] = useState('')
   const [transfer, setTransfer] = useState('')
+  const [contactActivity, setContactActivity] = useState(false)
   const [daily, setDaily] = useState('20')
   const [confirm, confirmChange] = useState(false)
   const disabled = demo || hostedDemo
@@ -33,6 +34,7 @@ export default function VoiceSetup({ demo, ask, webEnabled, chatbot }: Props) {
     setNumber(data?.number || '')
     setAccount(data?.account || '')
     setTransfer(data?.transfer || '')
+    setContactActivity(!!data?.contactActivity)
     setDaily(String(data?.daily ?? 20))
     fail('')
     report('')
@@ -60,6 +62,7 @@ export default function VoiceSetup({ demo, ask, webEnabled, chatbot }: Props) {
     active?.number !== number ||
     active?.account !== account ||
     active?.transfer !== transfer ||
+    !!active?.contactActivity !== contactActivity ||
     active?.daily !== Number(daily)
   async function act(action: 'save' | 'enable' | 'pause' | 'disconnect' | 'check') {
     if (busy || disabled) return
@@ -74,9 +77,9 @@ export default function VoiceSetup({ demo, ask, webEnabled, chatbot }: Props) {
       const result = await api<VoiceInfo>('voice', {
         action,
         ...(action === 'save'
-          ? { number, account, secret, transfer, daily: Number(daily), provider: choice }
+          ? { number, account, secret, transfer, daily: Number(daily), contactActivity, provider: choice }
           : action === 'enable'
-            ? { provider: choice, number, transfer, daily: Number(daily) }
+            ? { provider: choice, number, transfer, daily: Number(daily), contactActivity }
             : {}),
       })
       show(result)
@@ -255,6 +258,14 @@ export default function VoiceSetup({ demo, ask, webEnabled, chatbot }: Props) {
                 Use a trusted number you control. Carrier, speech, model and transfer charges may apply. The
                 daily limit counts accepted calls, not minutes or charges.
               </small>
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={contactActivity}
+                  onChange={(e) => setContactActivity(e.target.checked)}
+                />
+                Show incoming calls on matching contacts for 30 days. Admins see the time and provider only.
+              </label>
               {saved && !active && (
                 <label>
                   <input required type="checkbox" /> Replace the existing phone connection

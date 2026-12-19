@@ -53,6 +53,18 @@ try {
     await other.close()
     await tab.reload()
     assert.equal(doc ? await editor.innerText() : await editor.inputValue(), doc ? 'Two' : '456')
+    const autosaved = tab.waitForResponse((r) => r.url().endsWith('/replace') && r.status() === 200)
+    await editor.fill(doc ? 'Automatically saved' : '789')
+    await autosaved
+    await tab.getByText('Saved in Files', { exact: true }).waitFor()
+    await tab.reload()
+    assert.equal(
+      doc ? await editor.innerText() : await editor.inputValue(),
+      doc ? 'Automatically saved' : '789',
+    )
+    await tab.getByRole('button', { name: 'Version history' }).click()
+    await tab.getByRole('button', { name: 'Recover as copy' }).first().waitFor()
+    await tab.getByRole('button', { name: 'Close', exact: true }).click()
     await tab.setViewportSize({ width: 375, height: 812 })
     assert.ok(
       await tab.locator('.office-page').evaluate((element) => element.scrollWidth <= element.clientWidth + 1),
@@ -89,9 +101,26 @@ try {
   await page.reload()
   await click('Open folder Finance')
   await page.getByRole('link', { name: 'Open Ledger.docx in a new tab' }).waitFor()
+  await click('Trash')
+  await click('Restore')
+  await page.getByText(/Restored Payments.xlsx privately/).waitFor()
+  await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click()
+  await click('Shared')
+  await click('New folder')
+  await page.getByLabel('Folder name').fill('Team launch')
+  await page.getByRole('dialog').getByRole('button', { name: 'Create', exact: true }).click()
+  await click('Open folder Team launch')
+  const upload = page.waitForEvent('filechooser')
+  await click('Upload shared files')
+  await (await upload).setFiles({ name: 'Team.txt', mimeType: 'text/plain', buffer: Buffer.from('ok') })
+  await page.getByRole('button', { name: 'Remove Team.txt' }).waitFor()
+  await page.reload()
+  await click('Shared')
+  await click('Open folder Team launch')
+  await page.getByRole('button', { name: 'Remove Team.txt' }).waitFor()
   assert.deepEqual(errors, [])
   console.log(
-    'Passed new editor tabs, direct links, repeat saves, conflicts, mobile width, persistent folders, stars, moves and deletion.',
+    'Passed editor tabs, direct links, autosave, history, conflicts, mobile width, personal and shared folders, uploads, stars, moves, trash and restore.',
   )
 } finally {
   await stop()

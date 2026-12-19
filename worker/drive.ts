@@ -1,4 +1,5 @@
 import { canAccess } from './access'
+import { recoverFiles } from './file-recovery'
 import { folderDepthLimit, folderNameLimit, folderLimit, folderPath, descendantIds } from '../src/drive'
 import { HttpError, json, readJsonObject, requiredText } from './http'
 import type { AuthContext, Env } from './platform'
@@ -77,7 +78,7 @@ function update(layout: Layout, input: Record<string, unknown>, visible: Set<str
   if (folder) Object.assign(folder, { name, parentId })
   else {
     if (folders.size >= folderLimit)
-      throw new HttpError(409, 'You can have up to ' + folderLimit + ' personal folders.')
+      throw new HttpError(409, 'You can have up to ' + folderLimit + ' folders.')
     layout.folders.push({ id: crypto.randomUUID(), name, parentId })
   }
 }
@@ -87,6 +88,11 @@ export async function driveRoute(request: Request, env: Env, auth: AuthContext) 
   if (!canAccess(member, 'Files')) throw new HttpError(403, 'File access is required.')
   if (request.method !== 'GET' && request.method !== 'POST') throw new HttpError(405, 'Use GET or POST.')
   const input = request.method === 'POST' ? await readJsonObject(request, 2048) : null
+  const space = new URL(request.url).searchParams.get('space')
+  if (space && space !== 'team' && space !== 'recovery') throw new HttpError(400, 'Unknown Drive view.')
+  const team = space === 'team'
+  // Member IDs cannot contain a colon.
+  const layoutKey = team ? ':team:' : member.id
   const session = `s.token_hash = ? AND s.member_id = ? AND s.member_email = ?
     AND s.revoked_at IS NULL AND s.expires_at > ?`
   const sessionValues = () => [
@@ -98,21 +104,34 @@ export async function driveRoute(request: Request, env: Env, auth: AuthContext) 
   const saved = await env.DB.prepare(
     `SELECT w.revision AS workspaceRevision, d.revision, d.layout
      FROM member_sessions s JOIN workspace_state w ON w.id = 1
-     LEFT JOIN member_drives d ON d.member_id = s.member_id WHERE ${session}`,
+     LEFT JOIN member_drives d ON d.member_id = ? WHERE ${session}`,
   )
-    .bind(...sessionValues())
+    .bind(layoutKey, ...sessionValues())
     .first<Saved>()
   if (!saved) throw new HttpError(401, 'Your session has expired. Sign in again.')
   if (saved.workspaceRevision !== state.revision) throw changed()
+  if (space === 'recovery') return recoverFiles(request, env, auth, input)
 
   // Mail originals also live in workspace_files. Only the Files collection grants
   // access here. Drop deleted and unshared IDs from responses and the next write.
   const visible = new Set(
-    state.workspace.files.filter((f) => f.ownerId === member.id || f.shared).map((f) => f.id),
+    state.workspace.files.filter((f) => (!team && f.ownerId === member.id) || f.shared).map((f) => f.id),
   )
   const layout: Layout = saved.layout ? JSON.parse(saved.layout) : { folders: [], items: [] }
   layout.items = layout.items.filter((item) => visible.has(item.fileId))
   if (input) {
+    if (team) {
+      if (input.action === 'file' && input.starred !== false)
+        throw new HttpError(400, 'Stars are personal. Use My Drive.')
+      if (
+        member.role === 'member' &&
+        !(
+          input.action === 'file' &&
+          state.workspace.files.some((f) => f.id === input.fileId && f.shared && f.ownerId === member.id)
+        )
+      )
+        throw new HttpError(403, 'Ask a manager to organize team folders.')
+    }
     update(layout, input, visible)
     const document = JSON.stringify(layout)
     if (new TextEncoder().encode(document).byteLength > 1_500_000)
@@ -121,12 +140,12 @@ export async function driveRoute(request: Request, env: Env, auth: AuthContext) 
     // sharing/access change must never overwrite another edit or orphan a child.
     const result = await env.DB.prepare(
       `INSERT INTO member_drives (member_id, revision, layout)
-       SELECT s.member_id, 1, ? FROM member_sessions s JOIN workspace_state w ON w.id = 1
+       SELECT ?, 1, ? FROM member_sessions s JOIN workspace_state w ON w.id = 1
        WHERE ${session} AND w.revision = ?
        ON CONFLICT(member_id) DO UPDATE SET revision = member_drives.revision + 1, layout = excluded.layout
        WHERE member_drives.revision = ?`,
     )
-      .bind(document, ...sessionValues(), state.revision, saved.revision ?? 0)
+      .bind(layoutKey, document, ...sessionValues(), state.revision, saved.revision ?? 0)
       .run()
     if (result.meta.changes !== 1) throw changed()
   }

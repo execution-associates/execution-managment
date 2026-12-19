@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import {
+  ChartColumn,
   ArrowLeft,
   ArrowUpRight,
   Blocks,
@@ -17,9 +18,16 @@ import type { PageProps } from './model'
 import { makeStages } from './CRM'
 import './launch.css'
 
-const groups = ['All', 'Industry kits', 'Websites', 'Automation', 'Integrations']
-const badges = { 'Industry kits': Building2, Websites: Globe, Automation: Workflow, Integrations: Plug }
+const groups = ['All', 'Reporting', 'Industry kits', 'Websites', 'Automation', 'Integrations']
+const badges = {
+  Reporting: ChartColumn,
+  'Industry kits': Building2,
+  Websites: Globe,
+  Automation: Workflow,
+  Integrations: Plug,
+}
 const buttons: Record<ModuleTarget, string> = {
+  reports: 'Open reporting studio',
   support: 'Open customer support',
   site: 'Open website builder',
   migration: 'Start migration',
@@ -54,9 +62,13 @@ export default function Marketplace({
   save,
   onClose,
   launch,
+  reportsEnabled,
+  disableReports,
   ask,
 }: PageProps & {
   onClose: () => void
+  reportsEnabled: boolean
+  disableReports: () => void
   launch: (target: ModuleTarget) => void
   ask: (brief: string, advanced?: boolean) => void
 }) {
@@ -68,7 +80,8 @@ export default function Marketplace({
   const [alert, setAlert] = useState(true)
   const [busy, working] = useState(false)
   const [error, fail] = useState('')
-  const installed = (item: Listing) => data.pipelines.some((p) => p.id === 'kit-' + item.id)
+  const installed = (item: Listing) =>
+    item.target === 'reports' ? reportsEnabled : data.pipelines.some((p) => p.id === 'kit-' + item.id)
   const matches = catalog.filter(
     (m) =>
       (group === 'All' || m.category === group) &&
@@ -221,9 +234,23 @@ export default function Marketplace({
               )
             ) : (
               <div>
+                {active.target === 'reports' && (
+                  <p>
+                    Optional for this administrator on this browser. Chart definitions and active external
+                    connections stay in place when you disable the module. Export a copy to move between
+                    devices.
+                  </p>
+                )}
                 <button className="btn primary" onClick={() => launch(active.target)}>
-                  {buttons[active.target]}
+                  {active.target === 'reports' && !reportsEnabled
+                    ? 'Enable reporting studio'
+                    : buttons[active.target]}
                 </button>
+                {active.target === 'reports' && reportsEnabled && (
+                  <button className="btn" onClick={disableReports}>
+                    Disable reporting studio
+                  </button>
+                )}
               </div>
             )}
             <div className="actions">

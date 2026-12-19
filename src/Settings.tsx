@@ -1,3 +1,4 @@
+import { useDealPicker } from './deal-picker'
 import { version } from '../package.json'
 import { useEffect, useState } from 'react'
 import {
@@ -329,7 +330,15 @@ export default function Settings({
   )
 }
 
-export function Payments({ data, notify, refresh, demo, me, openId }: PageProps & { openId?: string }) {
+export function Payments({
+  data,
+  notify,
+  refresh,
+  demo,
+  me,
+  openId,
+  dealTotals,
+}: PageProps & { openId?: string }) {
   const [open, show] = useState(false)
   const [busy, setBusy] = useState(false)
   const [url, setUrl] = useState('')
@@ -338,7 +347,10 @@ export function Payments({ data, notify, refresh, demo, me, openId }: PageProps 
   const { status, reload } = useIntegrationStatus(!demo)
   const ready = status?.configured.stripe
   const admin = me.role === 'admin'
-  const available = data.deals.filter((d) => d.contactId)
+  const picker = useDealPicker({ data, demo, dealTotals }, open)
+  const available = picker.deals.filter(
+    (d) => d.contactId && !data.stages.some((s) => s.id === d.stageId && s.outcome === 'lost'),
+  )
   const [id, choose] = useState(available[0]?.id ?? '')
   const [amount, setAmount] = useState(String(available[0]?.value || ''))
   return (
@@ -441,6 +453,7 @@ export function Payments({ data, notify, refresh, demo, me, openId }: PageProps 
                 }
               }}
             >
+              {picker.search}
               <Field label="Deal">
                 <select
                   value={id}
@@ -450,11 +463,14 @@ export function Payments({ data, notify, refresh, demo, me, openId }: PageProps 
                     setAmount(String(available.find((d) => d.id === e.target.value)?.value || ''))
                   }}
                 >
-                  {available.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.title}
-                    </option>
-                  ))}
+                  {picker
+                    .options(id)
+                    .filter((d) => available.includes(d))
+                    .map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.title}
+                      </option>
+                    ))}
                 </select>
               </Field>
               {!id && <p>Link a contact to a deal in Pipeline first.</p>}

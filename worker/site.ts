@@ -1,3 +1,4 @@
+import { contactForEmail, addRecords } from './records'
 import { webEnabled } from './support'
 import { readWebsite } from './public-page'
 import { siteGithub } from './site-github'
@@ -229,6 +230,11 @@ async function settingsResponse(request: Request, env: Env, auth: AuthContext) {
       .bind(page, before, before)
       .all<Pick<BookingRow, 'id' | 'contact_id' | 'created_at'> & { notes: string }>(),
   ])
+  await addRecords(
+    env,
+    auth.state.workspace,
+    [...results, ...inquiries.results].map((r) => r.contact_id),
+  )
   const contacts = new Map(auth.state.workspace.contacts.map(({ id, name }) => [id, { id, name }]))
   const bookings: WebsiteBooking[] = results.map((row) => ({
     id: row.id,
@@ -346,6 +352,7 @@ async function decideBooking(request: Request, env: Env, auth: AuthContext, id: 
         Math.max(Date.parse(event.start), Date.parse(event.end) || 0) > start,
     )
     if (conflict) throw new HttpError(409, 'The calendar already has an event during this time.')
+    await addRecords(env, workspace, [booking.contact_id])
     const contact = workspace.contacts.find((item) => item.id === booking.contact_id)
     const event: CalendarEvent = {
       id: eventId,
@@ -521,7 +528,11 @@ async function captureSubmission(
     if (attempt && (await receipt())) return
     const current = await requireWorkspace(env)
     const { workspace } = current
-    const previous = workspace.contacts.find((contact) => contact.email.trim().toLowerCase() === email)
+    const previous =
+      workspace.contacts.find((contact) => contact.email.trim().toLowerCase() === email) ??
+      (await contactForEmail(env, email))
+    if (previous && !workspace.contacts.some((row) => row.id === previous.id))
+      workspace.contacts.push(previous)
     const combined = [pointer, previous?.notes].filter(Boolean).join('\n\n')
     const contact: Contact = previous
       ? { ...previous, notes: combined.length <= 50_000 ? combined : previous.notes }

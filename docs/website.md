@@ -34,7 +34,7 @@ To restore a prior version, revert the file on GitHub, compare, preview and publ
 
 The builder shows inquiries 50 at a time in **Lead routing** and up to 100 booking requests in **Bookings**, with pending requests first. Full messages stay in the inquiries table. Contacts and deals receive a short reference. Anonymous inquiries can trigger internal team alerts for new contacts and deals. Email and SMS workflows are suppressed during capture, even when the supplied address matches an existing contact with consent. Review the inquiry before advancing the deal.
 
-The public form checks the request origin and a signed form token. Each 15-minute window permits 12 attempts per IP and 120 validated submissions across the site. Public capture stops at 1.2 MB of workspace data to reserve room for staff edits under the 1.5 MB document limit. Monitor workspace usage and back up the data before archiving records.
+The public form checks the request origin and a signed form token. Each 15-minute window permits 12 attempts per IP and 120 validated submissions across the site. Contacts and deals live in their own tables. Public capture stops at 1.2 MB of remaining workspace document data to reserve room for staff edits under the 1.5 MB document limit. Monitor workspace usage and back up the data before archiving records.
 
 ## Put the website and CRM on separate hosts
 

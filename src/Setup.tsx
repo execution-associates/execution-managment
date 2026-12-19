@@ -1,5 +1,6 @@
+import { interview, staging } from './cutover'
 import { useState, type ReactNode } from 'react'
-import { ArrowLeft, ArrowRight, Bot, Check, ListChecks, RefreshCw, SquareDashed } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Bot, Check, ListChecks, RefreshCw, SquareDashed, Upload } from 'lucide-react'
 import { newId, type PageProps, type Snapshot } from './model'
 import { api, CopyButton, Field } from './ui'
 import { makeStages } from './CRM'
@@ -135,7 +136,11 @@ export function AgentInstructions() {
   const prompt =
     'Use the Execution Managment MCP server at ' +
     endpoint +
-    '. Read workspace_context and workspace_schema. Use what you know about our company to propose a pipeline. Ask me only about consequential gaps, then use propose_onboarding to submit the company, pipeline, stages and any remaining questions for my review. Use integration_setup if I ask about a provider. Leave credential entry and consent to me.'
+    '. Read workspace_context and workspace_schema. ' +
+    interview +
+    ' If we are migrating, call integration_setup with provider import. Ask whether we will keep using the old CRM. ' +
+    staging +
+    ' Use what you know about our company to propose a pipeline. Ask me only about consequential gaps, then use propose_onboarding to submit the company, pipeline, stages and any remaining questions for my review. Use integration_setup if I ask about a provider. Leave credential entry and consent to me.'
   return (
     <div className="stack">
       <p>
@@ -162,7 +167,8 @@ export function Setup({
   demo,
   notify,
   onDone,
-}: { onDone?: () => void } & PageProps) {
+  openImport,
+}: { onDone?: () => void; openImport?: () => void } & PageProps) {
   const [mode, setMode] = useState<'guided' | 'agent' | 'choose' | 'review'>(
     data.proposal ? 'review' : 'choose',
   )
@@ -242,6 +248,7 @@ export function Setup({
     )
     setBusy(false)
     if (ok) onDone?.()
+    return ok
   }
   return (
     <Frame>
@@ -254,6 +261,29 @@ export function Setup({
             an API key or sign in with Codex CLI or Claude Code.
           </p>
           <div className="stack">
+            {openImport && !data.proposal && (
+              <button
+                className="setup-option"
+                disabled={busy}
+                onClick={async () => {
+                  if (data.setupComplete || (await complete(true))) {
+                    onDone?.()
+                    openImport()
+                  }
+                }}
+              >
+                <Upload />
+                <div>
+                  <b>Move from another CRM</b>
+                  <small>
+                    {data.setupComplete
+                      ? 'Plan your cutover and import records.'
+                      : 'Open a blank workspace, choose what to keep and plan your final import.'}
+                  </small>
+                </div>
+                <ArrowRight size={17} />
+              </button>
+            )}
             {options.map((o) => (
               <button
                 key={o.id}

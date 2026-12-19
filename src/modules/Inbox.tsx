@@ -13,8 +13,10 @@ import {
   PencilLine,
   RefreshCw,
   Reply,
+  ReplyAll,
   Search,
   Send,
+  Signature,
 } from 'lucide-react'
 import { newId, type Message, type PageProps } from '../model'
 import { api, Modal, PageHeader } from '../ui'
@@ -23,6 +25,19 @@ import { ProviderDialog } from '../ProviderDialog'
 import { downloadDemoFile } from './Files'
 import { MailReader, type OpenEmail } from './MailReader'
 import { MailAttachments, attachmentError, storeMailFiles, type MailFile } from './MailAttachments'
+import { RecipientInput, useContactMatch } from './MailRecipients'
+import { SignatureDialog, useSignature } from './MailSignature'
+import { MailThread, useConversation } from './MailThread'
+import {
+  bareAddress,
+  checkRecipients,
+  conversations,
+  maxMailRecipients,
+  replyAllRecipients,
+  signatureBlock,
+  splitAddresses,
+  type MailMessage,
+} from '../mail-compose'
 import './work.css'
 
 const fullDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
@@ -45,9 +60,15 @@ const connections = [
 ] as const
 type ComposeDraft = {
   to: string
+  cc: string
+  bcc: string
+  copies: boolean
   subject: string
+  body: string
   reply: boolean
-  forward?: { text: string; files: File[]; shortened: boolean; unopened: boolean }
+  /** A received message in this mailbox. The server threads the reply from its headers. */
+  replyToId?: string
+  forward?: { files: File[]; shortened: boolean; unopened: boolean }
 }
 type SendingStatus = 'checking' | 'ready' | 'disabled' | 'unavailable'
 
@@ -108,6 +129,10 @@ export default function Inbox({
   const [sendError, setSendError] = useState('')
   const sendPending = useRef(false)
   const attempts = useRef(new Map<string, string>())
+  const signature = useSignature(demo, me.id)
+  const [editSignature, setEditSignature] = useState(false)
+  // A message opened from its conversation that is on another page of the list.
+  const [held, hold] = useState<Message>()
 
   useEffect(() => {
     if (demo) return
@@ -178,21 +203,35 @@ export default function Inbox({
         (scope === 'read' ? message.read : !message.read),
     )
     .filter((message) =>
-      [message.from, message.to, message.subject, message.body].some((field) =>
-        field.toLowerCase().includes(query),
-      ),
+      [
+        message.from,
+        message.to,
+        message.subject,
+        message.body,
+        ...((message as MailMessage).cc ?? []),
+        ...((message as MailMessage).bcc ?? []),
+      ].some((field) => field.toLowerCase().includes(query)),
     )
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-  const message = matches.find((item) => item.id === selected) ?? matches[0]
+  const threads = conversations(matches)
+  const message =
+    matches.find((item) => item.id === selected) ??
+    (held && held.id === selected ? held : undefined) ??
+    threads[0]?.latest
+  const conversation = useConversation(message, mailbox, demo, data)
   const sent = message?.direction === 'sent'
   const sms = message?.channel === 'sms'
   const original = !demo && !sent && !sms && message?.fileIds.includes(message.id)
   const full = original && opened?.id === message.id ? opened : undefined
   const address = sent ? message?.to : message?.from
-  const contact =
-    !sms &&
-    address &&
-    data.contacts.find((item) => item.email && item.email.toLowerCase() === address.toLowerCase())
+  const contact = useContactMatch(!sms && address ? bareAddress(address) : undefined, demo, data.contacts)
+  const copied = sent ? ((message as MailMessage | undefined)?.cc ?? []) : (full?.cc ?? [])
+  const hidden = sent ? ((message as MailMessage | undefined)?.bcc ?? []) : []
+  const everyone =
+    message && !sms && !message.workflow
+      ? replyAllRecipients(message, me.email, full ? [...full.to, ...full.cc] : [])
+      : undefined
+  const canReplyAll = Boolean(everyone?.cc.length)
   const provider = message?.provider && names[message.provider as Provider]
   const canSend = demo || sendingStatus === 'ready'
   const sendingNotice = demo
@@ -241,41 +280,63 @@ export default function Inbox({
     setSelected('')
   }
 
-  function openComposer(replyTo?: Message, forward = false) {
+  function openComposer(source?: Message, mode: 'reply' | 'replyAll' | 'forward' = 'reply') {
     setSendError('')
     setChosen([])
     attempts.current.clear()
-    const address = (replyTo?.replyTo ?? replyTo?.from)?.trim() ?? ''
-    const subject = replyTo?.subject.trim() || '(No subject)'
-    if (forward && replyTo) {
+    const sig = signatureBlock(signature.signature)
+    const subject = source?.subject.trim() || '(No subject)'
+    const received = Boolean(source && source.direction !== 'sent' && !source.workflow)
+    const opened = received && full?.id === source?.id ? full : undefined
+    const blank = { cc: '', bcc: '', copies: false }
+    if (mode === 'forward' && source) {
+      // Bcc is never quoted. Only the recipients everyone on the original could see.
+      const cc = [...((source as MailMessage).cc ?? []), ...(opened?.cc ?? [])]
       const quote = [
         '',
         '',
         '---------- Forwarded message ----------',
-        'From: ' + replyTo.from,
-        'Date: ' + dateLabel(replyTo.createdAt, true),
+        'From: ' + source.from,
+        'Date: ' + dateLabel(source.createdAt, true),
         'Subject: ' + subject,
-        'To: ' + replyTo.to,
+        'To: ' + (opened?.to.length ? opened.to.join(', ') : source.to),
+        ...(cc.length ? ['Cc: ' + cc.join(', ')] : []),
         '',
-        full?.text || replyTo.body,
+        opened?.text || source.body,
       ].join('\n')
+      const room = maxBodyLength - 500 - sig.length
       setCompose({
+        ...blank,
         to: '',
         reply: false,
         subject: (/^fwd?:/i.test(subject) ? subject : 'Fwd: ' + subject).slice(0, maxSubjectLength),
+        body: sig + quote.slice(0, room),
         forward: {
-          text: quote.slice(0, maxBodyLength - 500),
-          shortened: quote.length > maxBodyLength - 500,
-          files: full?.files || [],
-          unopened: Boolean(original && !full),
+          shortened: quote.length > room,
+          files: opened?.files || [],
+          unopened: Boolean(original && !opened),
         },
       })
       return
     }
+    if (!source) {
+      setCompose({ ...blank, to: '', subject: '', body: sig, reply: false })
+      return
+    }
+    const recipients =
+      mode === 'replyAll'
+        ? replyAllRecipients(source, me.email, opened ? [...opened.to, ...opened.cc] : [])
+        : { to: bareAddress(source.replyTo ?? source.from), cc: [] }
     setCompose({
-      to: address.match(/<([^<>]+)>\s*$/)?.[1]?.trim() ?? address,
-      subject: replyTo ? (/^re:/i.test(subject) ? subject : 'Re: ' + subject).slice(0, maxSubjectLength) : '',
-      reply: !!replyTo,
+      ...blank,
+      to: recipients.to,
+      cc: recipients.cc.join(', '),
+      copies: recipients.cc.length > 0,
+      subject: (/^re:/i.test(subject) ? subject : 'Re: ' + subject).slice(0, maxSubjectLength),
+      body: sig,
+      reply: true,
+      // Following up on your own reply continues the same thread.
+      replyToId: received ? source.id : (source as MailMessage).replyToId,
     })
   }
 
@@ -290,28 +351,46 @@ export default function Inbox({
     event.preventDefault()
     if (sendPending.current || !canSend || attachmentError(chosen)) return
     const fields = new FormData(event.currentTarget)
-    const to = String(fields.get('to') ?? '').trim()
+    const typedTo = String(fields.get('to') ?? '').trim()
     const subject = String(fields.get('subject') ?? '').trim()
     const body = String(fields.get('body') ?? '')
     setSendError('')
-    if (!to || !subject || !body.trim()) {
+    if (!typedTo || !subject || !body.trim()) {
       setSendError('Enter a recipient, subject, and message.')
       return
+    }
+    // Every address is checked here and again by the server. None is ever dropped.
+    const recipients = checkRecipients(
+      typedTo,
+      splitAddresses(String(fields.get('cc') ?? '')),
+      splitAddresses(String(fields.get('bcc') ?? '')),
+    )
+    if (!recipients.ok) {
+      setSendError(recipients.error)
+      return
+    }
+    const { to, cc, bcc } = recipients
+    const replyToId = compose?.replyToId
+    const copies = {
+      ...(cc.length ? { cc } : {}),
+      ...(bcc.length ? { bcc } : {}),
+      ...(replyToId ? { replyToId } : {}),
     }
 
     sendPending.current = true
     setSending(true)
     try {
       const fileIds = await storeMailFiles(chosen, uploaded.current)
-      const fingerprint = JSON.stringify([to, subject, body, ...fileIds])
+      const fingerprint = JSON.stringify([to, subject, body, ...fileIds, copies])
       const requestId = attempts.current.get(fingerprint) ?? newId()
       attempts.current.set(fingerprint, requestId)
       if (demo) {
-        const delivery: Message = {
+        const delivery: MailMessage = {
           id: requestId,
           memberId: me.id,
           from: me.email,
           to,
+          ...copies,
           subject,
           body,
           createdAt: new Date().toISOString(),
@@ -324,7 +403,14 @@ export default function Inbox({
           return
         }
       } else {
-        const result = await api<{ ok: boolean }>('mail/send', { to, subject, body, requestId, fileIds })
+        const result = await api<{ ok: boolean }>('mail/send', {
+          to,
+          subject,
+          body,
+          requestId,
+          fileIds,
+          ...copies,
+        })
         if (!result.ok)
           throw new Error('The send could not be confirmed. Retry this message to check its status.')
       }
@@ -367,6 +453,9 @@ export default function Inbox({
                 <Plus size={15} /> Connect accounts
               </button>
             )}
+            <button className="btn" onClick={() => setEditSignature(true)}>
+              <Signature size={15} /> Signature
+            </button>
             <button className="btn" disabled={refreshing} onClick={() => void reload()}>
               <RefreshCw size={15} /> {refreshing ? 'Refreshing…' : 'Refresh'}
             </button>
@@ -460,15 +549,18 @@ export default function Inbox({
             scope === 'messages' ? 'Messages' : scope === 'sent' ? 'Sent messages' : 'Incoming messages'
           }
         >
-          {matches.length ? (
-            matches.map((item) => {
+          {threads.length ? (
+            threads.map((thread) => {
+              const item = thread.latest
               const recipient = item.direction === 'sent'
               const address = recipient ? item.to : item.from
+              const count = thread.messages.length
               return (
                 <button
-                  key={item.id}
+                  key={thread.key}
                   className="work-inbox-row"
-                  aria-pressed={item.id === message?.id}
+                  aria-pressed={thread.messages.some((entry) => entry.id === message?.id)}
+                  aria-label={count > 1 ? `${address}, ${count} messages` : undefined}
                   onClick={() => setSelected(item.id)}
                 >
                   <span
@@ -486,6 +578,11 @@ export default function Inbox({
                     </strong>
                     <span className="work-truncate">
                       {item.channel === 'sms' ? 'Text message' : item.subject || '(No subject)'}
+                      {count > 1 && (
+                        <span className="mail-count" aria-hidden="true">
+                          {count}
+                        </span>
+                      )}
                     </span>
                     {item.body && (
                       <span className="work-truncate">{item.body.trim().replace(/\s+/g, ' ')}</span>
@@ -493,9 +590,7 @@ export default function Inbox({
                   </span>
                   <span className="work-muted work-micro">
                     {dateLabel(item.createdAt)}
-                    {!recipient && !item.read && (
-                      <span className="work-inbox-dot" role="img" aria-label="Unread" />
-                    )}
+                    {thread.unread > 0 && <span className="work-inbox-dot" role="img" aria-label="Unread" />}
                   </span>
                 </button>
               )
@@ -574,8 +669,13 @@ export default function Inbox({
                       <Reply size={14} /> Reply
                     </button>
                   )}
+                  {canReplyAll && (
+                    <button className="work-button" onClick={() => openComposer(message, 'replyAll')}>
+                      <ReplyAll size={14} /> Reply all
+                    </button>
+                  )}
                   {!sms && (
-                    <button className="work-button" onClick={() => openComposer(message, true)}>
+                    <button className="work-button" onClick={() => openComposer(message, 'forward')}>
                       <Forward size={14} /> Forward
                     </button>
                   )}
@@ -604,6 +704,10 @@ export default function Inbox({
                 <strong>{message.workflow ? 'Workflow · ' + message.workflow : message.from}</strong>
                 {message.replyTo && <p className="work-muted">Reply to {message.replyTo}</p>}
                 <p className="work-muted">To {message.to}</p>
+                {copied.length > 0 && <p className="work-muted">Cc {copied.join(', ')}</p>}
+                {hidden.length > 0 && (
+                  <p className="work-muted">Bcc {hidden.join(', ')} · Only you can see Bcc recipients.</p>
+                )}
                 {contact && (
                   <button className="work-text-button" onClick={() => go('Contacts', contact.id)}>
                     View {contact.name} in Contacts
@@ -611,6 +715,14 @@ export default function Inbox({
                 )}
               </div>
             </div>
+            <MailThread
+              messages={conversation}
+              current={message.id}
+              onSelect={(id) => {
+                hold(conversation.find((item) => item.id === id))
+                setSelected(id)
+              }}
+            />
             {original ? (
               <MailReader key={message.id} message={message} opened={full} onOpen={setOpened} />
             ) : (
@@ -704,6 +816,15 @@ export default function Inbox({
           onSaved={() => void reload()}
         />
       )}
+      {editSignature && (
+        <SignatureDialog
+          signature={signature.signature}
+          available={signature.available}
+          demo={demo}
+          onSave={signature.save}
+          onClose={() => setEditSignature(false)}
+        />
+      )}
       {compose && (
         <Modal
           title={compose.forward ? 'Forward email' : compose.reply ? 'Reply to message' : 'Compose email'}
@@ -720,29 +841,49 @@ export default function Inbox({
                 {sendingNotice}
               </p>
             )}
-            <label className="field">
-              <span>To</span>
-              <input
-                type="email"
-                name="to"
-                list="mail-contacts"
-                defaultValue={compose.to}
-                maxLength={254}
-                required
-                autoFocus={!compose.reply}
-                readOnly={sending}
-              />
-            </label>
-            <datalist id="mail-contacts">
-              {data.contacts.map(
-                (item) =>
-                  item.email && (
-                    <option value={item.email} key={item.id}>
-                      {item.name}
-                    </option>
-                  ),
-              )}
-            </datalist>
+            <RecipientInput
+              label="To"
+              name="to"
+              defaultValue={compose.to}
+              required
+              autoFocus={!compose.reply}
+              disabled={sending}
+              demo={demo}
+              contacts={data.contacts}
+            />
+            {compose.copies ? (
+              <>
+                <RecipientInput
+                  label="Cc"
+                  name="cc"
+                  defaultValue={compose.cc}
+                  multiple
+                  disabled={sending}
+                  demo={demo}
+                  contacts={data.contacts}
+                  hint="Separate addresses with commas. Everyone on the email can see Cc."
+                />
+                <RecipientInput
+                  label="Bcc"
+                  name="bcc"
+                  defaultValue={compose.bcc}
+                  multiple
+                  disabled={sending}
+                  demo={demo}
+                  contacts={data.contacts}
+                  hint={`Bcc recipients are hidden from everyone else. Only your Sent copy lists them. Up to ${maxMailRecipients} people per email in total.`}
+                />
+              </>
+            ) : (
+              <button
+                type="button"
+                className="work-text-button mail-copies-toggle"
+                disabled={sending}
+                onClick={() => setCompose({ ...compose, copies: true })}
+              >
+                Add Cc or Bcc
+              </button>
+            )}
             <label className="field">
               <span>Subject</span>
               <input
@@ -766,12 +907,20 @@ export default function Inbox({
               <span>Message</span>
               <textarea
                 name="body"
-                defaultValue={compose.forward?.text}
+                defaultValue={compose.body}
                 rows={7}
                 maxLength={maxBodyLength}
                 required
                 autoFocus={compose.reply}
                 readOnly={sending}
+                // Start typing above the signature and any quoted message.
+                onFocus={(event) => {
+                  const field = event.currentTarget
+                  if (field.dataset.placed || !compose.body.startsWith('\n')) return
+                  field.dataset.placed = '1'
+                  field.setSelectionRange(0, 0)
+                  field.scrollTop = 0
+                }}
               />
             </label>
             {canAttach ? (

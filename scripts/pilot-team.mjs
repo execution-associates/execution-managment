@@ -302,6 +302,11 @@ try {
   const quotaFile = (await results.find((response) => response.status() === 201).json()).file
   await status(morgan, 'files', 413, upload('quota-rejected.bin', 600_000))
   await status(morgan, 'files/' + quotaFile.id, 200, { method: 'DELETE' })
+  await status(morgan, 'files', 413, upload('quota-in-trash.bin', 600_000))
+  const recovery = 'drive?space=recovery'
+  const trash = await (await status(morgan, recovery, 200)).json()
+  const receipt = trash.items.find((item) => item.fileId === quotaFile.id)
+  await status(morgan, recovery, 200, { method: 'POST', data: { action: 'purge', id: receipt.id } })
   await status(morgan, 'files', 201, upload('quota-reclaimed.bin', 600_000))
   await status(morgan, 'files', 415, { method: 'POST', data: { file: 'not multipart' } })
 

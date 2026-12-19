@@ -1,0 +1,181 @@
+/* Contacts, activity timeline and paged pipeline. Colors come from the shared theme tokens (light and dark). */
+.tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 6px 0 0 44px;
+}
+.tag-chip {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--accent-line);
+  background: var(--accent-bg);
+  color: var(--gold);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.6;
+}
+.crm-more,
+.lane-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--muted);
+}
+.crm-more {
+  padding: 12px 20px;
+  border-top: 1px solid var(--line);
+}
+.lane-foot {
+  padding: 4px 4px 2px;
+}
+.lane-note {
+  padding: 10px 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.crm-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 420px;
+  margin: -6px 0 16px;
+  padding: 0 12px;
+  border: 1px solid var(--control-line);
+  border-radius: 10px;
+  color: var(--muted);
+}
+.crm-search input[type='search'] {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: none;
+  box-shadow: none;
+}
+.contact-select {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+.contact-select-find {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.contact-select-find input[type='search'] {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+.contact-select-find small {
+  color: var(--muted);
+}
+.custom-fields {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.custom-fields legend {
+  padding: 0 6px;
+  font-size: 13px;
+  font-weight: 550;
+}
+.custom-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) 32px;
+  align-items: center;
+  gap: 8px;
+}
+.custom-fields .btn {
+  justify-self: start;
+}
+.contact-activity {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.contact-activity h3 {
+  margin: 0 0 10px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.timeline {
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 0;
+  max-height: 280px;
+  overflow-y: auto;
+  display: grid;
+  gap: 2px;
+}
+.timeline-item {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 10px;
+  padding: 8px 4px;
+  border-bottom: 1px solid var(--line);
+}
+.timeline-item:last-child {
+  border-bottom: 0;
+}
+.timeline-item > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.timeline-item b {
+  font-size: 13px;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.timeline-detail {
+  font-size: 12px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.timeline-item small {
+  color: var(--muted);
+}
+.timeline-icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--accent-bg);
+  color: var(--gold);
+}
+.timeline-item.payment .timeline-icon,
+.timeline-item.call .timeline-icon {
+  background: var(--wash);
+}
+.crm-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--gold);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+@media (max-width: 640px) {
+  .custom-field {
+    grid-template-columns: minmax(0, 1fr) 32px;
+  }
+  .custom-field input:nth-child(2) {
+    grid-column: 1;
+  }
+  .custom-field .icon-btn {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+  .crm-search {
+    max-width: none;
+  }
+}

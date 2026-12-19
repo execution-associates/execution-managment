@@ -13,6 +13,7 @@ import {
   prepareAutomationStatements,
   previewAutomation,
   recordAutomationOptOut,
+  recordWorkflowReply,
   type AutomationEnv,
   type AutomationEvent,
 } from './automation'
@@ -25,7 +26,10 @@ function d1ForTest(sqlite: DatabaseSync): D1Database {
     const bind = (...values: SQLInputValue[]) => ({
       first: async () => statement.get(...values) ?? null,
       all: async () => ({ results: statement.all(...values) }),
-      run: async () => ({ meta: { changes: Number(statement.run(...values).changes) } }),
+      run: async () =>
+        /^\s*SELECT\b/i.test(sql)
+          ? { results: statement.all(...values), meta: { changes: 0 } }
+          : { meta: { changes: Number(statement.run(...values).changes) } },
     })
     return { ...bind(), bind }
   }
@@ -145,6 +149,154 @@ describe('workflow queue', () => {
     expect(await listAutomationOutbox(env)).toMatchObject([
       { status: 'accepted', providerId: 'email-123', attempts: 1 },
     ])
+  })
+
+  describe('workflow conditions', () => {
+    const inbox = {
+      id: 'administrator',
+      role: 'admin',
+      active: true,
+      name: 'Example',
+      email: 'inbox@example.com',
+      quotaGB: 1,
+      access: [],
+    } as const
+    beforeEach(() => {
+      workspace.members = [{ ...inbox, access: [] }]
+      Object.assign(workspace.rules[0], { replyMemberId: inbox.id, replyMode: 'on-reply' })
+    })
+    async function incoming(
+      id: string,
+      from = 'ADA@example.com',
+      memberId: string = inbox.id,
+      channel: 'email' | 'sms' = 'email',
+    ) {
+      return env.DB.batch([
+        env.DB.prepare(
+          'INSERT INTO mailbox(id,member_id,sent,is_read,message) VALUES(?,?,0,0,?) ON CONFLICT(id) DO NOTHING',
+        ).bind(id, memberId, JSON.stringify({ from, channel })),
+        recordWorkflowReply(env, id, memberId, channel, from),
+      ])
+    }
+
+    it('uses new incoming mail for the correct inbox, channel and sender and wakes the step once', async () => {
+      await incoming('old')
+      await enqueueAutomation(env, workspace, event)
+      await incoming('old')
+      await incoming('other-address', 'elsewhere@example.com')
+      await incoming('other-inbox', 'ada@example.com', 'other')
+      await incoming('other-channel', '+14155550135', inbox.id, 'sms')
+      expect(await dispatchAutomation(env, workspace)).toMatchObject({ accepted: 0, skipped: 0 })
+      expect(await listAutomationOutbox(env, { includeChat: false })).toEqual([])
+      vi.setSystemTime(Date.now() + 10_000)
+      await incoming('right')
+      sqlite.exec('DELETE FROM mailbox')
+      const load = vi.fn(async () => workspace)
+      expect(await dispatchAutomation(env, workspace, { readWorkspace: load })).toMatchObject({ accepted: 1 })
+      expect(load).toHaveBeenCalledWith('contact-1', '')
+      await incoming('another')
+      await dispatchAutomation(env, workspace)
+      expect(send).toHaveBeenCalledTimes(1)
+      expect((await listAutomationOutbox(env))[0]).not.toHaveProperty('replyReceived')
+    })
+    it('expires a wait even when the next scheduler tick is late', async () => {
+      await enqueueAutomation(env, workspace, event)
+      vi.setSystemTime(Date.now() + 121_000)
+      await incoming('late')
+      expect(await dispatchAutomation(env, workspace)).toMatchObject({ skipped: 1 })
+      expect(send).not.toHaveBeenCalled()
+    })
+    it('stops each selected follow-up and leaves ordinary steps unchanged', async () => {
+      workspace.rules[0].replyMode = 'unless-reply'
+      workspace.rules.push(
+        { ...workspace.rules[0], id: 'later', delayMinutes: 3 },
+        { ...testWorkspace().rules[0], id: 'plain' },
+      )
+      await enqueueAutomation(env, workspace, event)
+      await incoming('response')
+      vi.setSystemTime(Date.now() + 180_000)
+      expect(await dispatchAutomation(env, workspace)).toMatchObject({ accepted: 1 })
+      const items = await listAutomationOutbox(env)
+      expect(items.filter((row) => row.status === 'skipped')).toHaveLength(2)
+      expect(items.find((row) => row.status === 'accepted')?.ruleId).toBe('plain')
+    })
+    it('sends the follow-up after no reply and refuses it when the inbox becomes unavailable', async () => {
+      workspace.rules[0].replyMode = 'unless-reply'
+      await enqueueAutomation(env, workspace, event)
+      vi.setSystemTime(Date.now() + 120_000)
+      expect(await dispatchAutomation(env, workspace)).toMatchObject({ accepted: 1 })
+      await enqueueAutomation(env, workspace, { ...event, id: 'second' })
+      workspace.members[0].active = false
+      vi.setSystemTime(Date.now() + 120_000)
+      expect(await dispatchAutomation(env, workspace)).toMatchObject({ skipped: 1 })
+    })
+    it('handles inbound SMS, preserving consent checks at send time', async () => {
+      Object.assign(workspace.rules[0], { channel: 'sms', provider: 'twilio' })
+      await enqueueAutomation(env, workspace, event)
+      await incoming('text', '+14155550135', inbox.id, 'sms')
+      workspace.contacts[0].smsConsent = false
+      expect(await dispatchAutomation(env, workspace)).toMatchObject({ skipped: 1 })
+    })
+    it('protects sibling filters of an inbox flow from manager edits', () => {
+      const rule = workspace.rules[0]
+      rule.id = 'flow_aaaaaaaaaaaa_bbbbbbbbbbbb'
+      workspace.rules.push({ ...testWorkspace().rules[0], id: 'flow_aaaaaaaaaaaa_cccccccccccc' })
+      const manager: Workspace['members'][number] = {
+        ...inbox,
+        id: 'manager',
+        role: 'manager',
+        access: ['Workflows'],
+        email: 'manager@example.com',
+      }
+      workspace.members.push(manager)
+      const visible = scopeWorkspace(workspace, manager)
+      expect(visible.rules).toEqual([])
+      visible.rules.push({ ...testWorkspace().rules[0], id: 'flow_aaaaaaaaaaaa_dddddddddddd' })
+      expect(() => mergeScopedWorkspace(workspace, visible, manager)).toThrow('Only administrators')
+    })
+    it('routes by negative stage or Otherwise, including when the matching branch is paused', async () => {
+      const base: Rule = {
+        ...testWorkspace().rules[0],
+        trigger: 'deal.created',
+        id: 'flow_aaaaaaaaaaaa_bbbbbbbbbbbb',
+        stageId: 'lost',
+        excludeStage: true,
+      }
+      workspace.rules = [
+        base,
+        {
+          ...base,
+          id: 'flow_aaaaaaaaaaaa_cccccccccccc',
+          stageId: '',
+          excludeStage: undefined,
+          otherwise: true,
+        },
+      ]
+      const deal = {
+        id: 'd1',
+        title: 'Deal',
+        stageId: 'won',
+        ownerId: 'administrator',
+        value: 1,
+        contactId: 'contact-1',
+        notes: '',
+        updatedAt: '',
+      }
+      workspace.deals = [deal]
+      const trigger: AutomationEvent = { ...event, trigger: 'deal.created', dealId: 'd1' }
+      expect(await enqueueAutomation(env, workspace, trigger)).toBe(1)
+      expect(await listAutomationOutbox(env)).toMatchObject([{ ruleId: base.id }])
+      base.enabled = false
+      expect(await enqueueAutomation(env, workspace, { ...trigger, id: 'paused' })).toBe(0)
+      base.enabled = true
+      deal.stageId = 'lost'
+      expect(await enqueueAutomation(env, workspace, { ...trigger, id: 'fallback' })).toBe(1)
+      vi.setSystemTime(Date.now() + 120_000)
+      expect(await dispatchAutomation(env, workspace)).toMatchObject({ accepted: 1, skipped: 1 })
+      expect((await listAutomationOutbox(env)).find((row) => row.status === 'accepted')?.ruleId).toBe(
+        workspace.rules[1].id,
+      )
+    })
   })
 
   it('skips address-level opt-outs before dispatch, including opt-outs saved after enqueue', async () => {
@@ -394,6 +546,7 @@ describe('workflow queue', () => {
       )
       applyMigration(legacy, '0006_workflow_chat.sql')
       applyMigration(legacy, '0018_workflow_deal_recheck.sql')
+      applyMigration(legacy, '0024_workflow_conditions.sql')
       expect(await listAutomationOutbox({ ...env, DB: d1ForTest(legacy) })).toMatchObject([
         { id: 'legacy', channel: 'sms', status: 'accepted', attempts: 2, providerId: 'previous-provider-id' },
       ])

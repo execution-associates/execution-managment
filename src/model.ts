@@ -22,6 +22,8 @@ export interface Member {
   active: boolean
 }
 export interface Contact {
+  tags?: string
+  customFields?: Record<string, string>
   id: string
   name: string
   company: string
@@ -96,7 +98,7 @@ export interface SocialPost {
   scheduledAt: string
   status: 'draft' | 'scheduled' | 'publishing' | 'published' | 'failed' | 'review'
   fileId: string
-  provider?: 'zernio' | 'composio'|'adaptlypost'|'robinreach'
+  provider?: 'zernio' | 'composio' | 'adaptlypost' | 'robinreach'
   accountId?: string
   mediaUrl?: string
   mediaApproved?: boolean
@@ -132,6 +134,10 @@ export interface Message {
 export type ContactChannel = 'email' | 'sms'
 export type ChatWorkflowProvider = 'slack' | 'mattermost'
 export interface Rule {
+  excludeStage?: boolean
+  otherwise?: boolean
+  replyMode?: 'on-reply' | 'unless-reply'
+  replyMemberId?: string
   id: string
   name: string
   trigger: 'deal.created' | 'deal.stage_changed' | 'contact.created' | 'payment.received' | 'project.created'
@@ -190,11 +196,15 @@ export interface Workspace {
   payments: Payment[]
 }
 export interface Snapshot {
+  contactCount?: number
+  dealTotals?: Record<string, { count: number; value: number }>
   workspace: Workspace
   revision: number
   memberId: string
 }
 export interface PageProps {
+  contactCount?: number
+  dealTotals?: Record<string, { count: number; value: number }>
   data: Workspace
   me: Member
   save: (patch: Partial<Workspace>, message?: string) => Promise<boolean>

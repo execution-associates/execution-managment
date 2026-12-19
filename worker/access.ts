@@ -1,3 +1,4 @@
+import { flowGroupOf, workflowConditionProblem } from '../src/workflow-conditions'
 import type { Member, Section, Workspace } from '../src/model'
 import {
   isChatWorkflowProvider,
@@ -63,6 +64,15 @@ const collections = {
     active: bool,
   }),
   contacts: shape({
+    tags: optional(text),
+    customFields: optional(
+      (value) =>
+        isObject(value) &&
+        Object.keys(value).length <= 200 &&
+        Object.entries(value).every(
+          ([k, v]) => k.length <= 200 && !['__proto__', 'prototype', 'constructor'].includes(k) && text(v),
+        ),
+    ),
     id: identifier,
     name: text,
     company: text,
@@ -157,6 +167,10 @@ const collections = {
     direction: optional(option('sent')),
   }),
   rules: shape({
+    excludeStage: optional(bool),
+    otherwise: optional(bool),
+    replyMode: optional(option('on-reply', 'unless-reply')),
+    replyMemberId: optional(identifier),
     id: identifier,
     name: text,
     trigger: option(...Object.keys(workflowTriggers)),
@@ -198,6 +212,8 @@ export function validateWorkspace(value: unknown): Workspace {
     if (ids.size !== workspace[key].length) throw new HttpError(400, `Duplicate ${key} IDs are unavailable.`)
   }
   for (const rule of workspace.rules) {
+    const problem = workflowConditionProblem(rule)
+    if (problem) throw new HttpError(400, problem)
     if (!validatesMinimumAmount(rule.trigger, rule.minimumAmount))
       throw new HttpError(400, 'This trigger does not support a minimum amount.')
     if (rule.channel === 'chat') {
@@ -225,6 +241,17 @@ export function validateMembers(workspace: Workspace) {
   }
 }
 
+// Otherwise steps depend on all the filters in their flow. Keep a manager
+// from indirectly changing a private step via a sibling or an injected rule.
+function restrictedFlowIds(workspace: Workspace) {
+  const ids = new Set<string>()
+  for (const rule of workspace.rules) {
+    const group = flowGroupOf(rule.id)
+    if (group && (rule.channel === 'chat' || rule.replyMode)) ids.add(group)
+  }
+  return ids
+}
+
 export function scopeWorkspace(workspace: Workspace, member: Member): Workspace {
   const admin = member.role === 'admin'
   const expanded = member.role !== 'member'
@@ -233,6 +260,7 @@ export function scopeWorkspace(workspace: Workspace, member: Member): Workspace 
   const tasks = workspace.tasks.filter((task) => expanded || task.assigneeId === member.id)
   const assignedProjectIds = new Set(tasks.map((task) => task.projectId))
   const dealIds = new Set(deals.map((deal) => deal.id))
+  const restricted = !admin && can('Workflows') ? restrictedFlowIds(workspace) : null
   return {
     company: workspace.company,
     setupComplete: workspace.setupComplete,
@@ -258,7 +286,13 @@ export function scopeWorkspace(workspace: Workspace, member: Member): Workspace 
     posts: can('Social') ? workspace.posts : [],
     files: can('Files') ? workspace.files.filter((file) => file.shared || file.ownerId === member.id) : [],
     messages: can('Inbox') ? workspace.messages.filter((message) => message.memberId === member.id) : [],
-    rules: can('Workflows') ? workspace.rules.filter((rule) => admin || rule.channel !== 'chat') : [],
+    rules: can('Workflows')
+      ? workspace.rules.filter(
+          (rule) =>
+            admin ||
+            (rule.channel !== 'chat' && !rule.replyMode && !restricted?.has(flowGroupOf(rule.id) ?? '')),
+        )
+      : [],
     payments: can('Payments')
       ? workspace.payments.filter((payment) => expanded || dealIds.has(payment.dealId))
       : [],
@@ -321,7 +355,13 @@ function canChange(key: Collection, before: Row | undefined, after: Row | undefi
     case 'rules': {
       const previousRule = before as Workspace['rules'][number] | undefined
       const nextRule = after as Workspace['rules'][number] | undefined
-      if (previousRule?.channel === 'chat' || nextRule?.channel === 'chat') return admin
+      if (
+        previousRule?.replyMode ||
+        nextRule?.replyMode ||
+        previousRule?.channel === 'chat' ||
+        nextRule?.channel === 'chat'
+      )
+        return admin
       return elevated && canAccess(member, 'Workflows')
     }
     case 'posts':
@@ -359,6 +399,11 @@ function safePostChange(before?: Workspace['posts'][number], after?: Workspace['
 export function mergeScopedWorkspace(current: Workspace, incoming: Workspace, member: Member): Workspace {
   const visible = scopeWorkspace(current, member)
   const admin = member.role === 'admin'
+  if (!admin && incoming.rules.length) {
+    const restricted = restrictedFlowIds(current)
+    if (incoming.rules.some((rule) => restricted.has(flowGroupOf(rule.id) ?? '')))
+      throw new HttpError(403, 'Only administrators can change these workflows.')
+  }
   if (
     !admin &&
     (incoming.company !== visible.company ||

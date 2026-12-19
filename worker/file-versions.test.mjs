@@ -9,6 +9,7 @@ import { requireWorkspace } from './platform'
 import { usedBytes } from './storage-quota'
 import { downloadFile, deleteFile, pruneFiles, replaceFile, uploadFile } from './files'
 import { sendMail } from './mail'
+import { driveRoute } from './drive'
 
 const url = 'https://crm.example.com/api/files'
 const owner = {
@@ -75,6 +76,24 @@ async function read(file, member = owner) {
 }
 const deletion = (id, revision) =>
   new Request(url + '/' + id + '?expectedRevision=' + revision, { method: 'DELETE' })
+async function recovery(file, action, id, member = owner) {
+  const request = new Request(
+    'https://crm.example.com/api/drive?space=recovery' + (file ? '&file=' + file : ''),
+    action
+      ? {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action, id }),
+        }
+      : {},
+  )
+  return (
+    await driveRoute(request, env, {
+      ...(await auth(member)),
+      sessionHash: member === owner ? 'test' : 'admin',
+    })
+  ).json()
+}
 
 it('allows independent tabs to save different files and protects same-size revisions', async () => {
   const first = await upload(doc('one'))
@@ -116,7 +135,7 @@ it.each([
   expect(updated.revision).toBe(first.revision + 1)
   expect(updated.file).toEqual({ ...first.file, size: next.size })
   expect(updated.workspace.files).toEqual([updated.file])
-  expect(await usedBytes(env, owner.id)).toBe(next.size)
+  expect(await usedBytes(env, owner.id)).toBe(first.file.size + next.size)
   expect(await read(updated.file, teammate)).toEqual(await next.arrayBuffer())
   await expect(replace(first, make('late'))).rejects.toMatchObject({ status: 409 })
   const { id } = updated.file
@@ -124,13 +143,18 @@ it.each([
   const stored = await env.DB.prepare('SELECT blob_id FROM workspace_files WHERE id=?').bind(id).first()
   await env.DB.prepare("INSERT INTO file_cleanup VALUES(?, '')").bind(stored.blob_id).run()
   await pruneFiles(env)
-  expect(await env.FILES.get('workspace/' + id)).toBeNull()
+  expect((await recovery(id)).items).toHaveLength(2)
   expect(await read(latest.file)).toEqual(await make('3000').arrayBuffer())
   await expect(deleteFile(env, await auth(), id, deletion(id, first.revision))).rejects.toMatchObject({
     status: 409,
   })
   await expect(deleteFile(env, await auth(), id)).rejects.toMatchObject({ status: 409 })
   await deleteFile(env, await auth(), id, deletion(id, latest.revision))
+  await expect(read(latest.file)).rejects.toMatchObject({ status: 404 })
+  const trash = (await recovery()).items[0]
+  expect(trash.fileId).toBe(id)
+  await recovery(null, 'purge', trash.id)
+  await pruneFiles(env)
   expect(await env.FILES.get('workspace/' + stored.blob_id)).toBeNull()
   expect(await usedBytes(env, owner.id)).toBe(0)
 })
@@ -151,7 +175,7 @@ it('blocks non-owners, non-office files, invalid content, mismatched types and m
   expect(await read(file.file)).toEqual(await doc().arrayBuffer())
 })
 
-it('counts only net growth toward quota and preserves the old file when storage is full', async () => {
+it('charges for version history and preserves the old file when storage is full', async () => {
   const file = await upload(doc())
   await env.DB.prepare(
     "INSERT INTO workspace_files(id, owner_id, name, media_type, size, created_at) VALUES ('other', ?, 'full','text/plain',?, '')",
@@ -159,6 +183,9 @@ it('counts only net growth toward quota and preserves the old file when storage 
     .bind(owner.id, 1024 ** 3 - file.file.size)
     .run()
   await expect(replace(file, doc('a'.repeat(100)))).rejects.toMatchObject({ status: 413 })
+  await expect(replace(file, doc('a'))).rejects.toMatchObject({ status: 413 })
+  expect(await read(file.file)).toEqual(await doc().arrayBuffer())
+  await env.DB.prepare("DELETE FROM workspace_files WHERE id='other'").run()
   const updated = await replace(file, doc('a'))
   expect(await read(updated.file)).toEqual(await doc('a').arrayBuffer())
 })
@@ -186,6 +213,44 @@ it('pins the latest bytes upon send and protects historical Sent copies', async 
   })
   await env.DB.prepare('DELETE FROM inbox_mail_deliveries').run()
   await expect(replace(file, doc('edited'))).rejects.toMatchObject({ status: 409 })
+  const id = file.file.id
+  await expect(
+    deleteFile(env, await auth(), id, deletion(id, (await auth()).state.revision)),
+  ).rejects.toMatchObject({ status: 409, message: expect.stringContaining('attached') })
+})
+
+it('restores private copies, rejects stale receipts and keeps history owner-only', async () => {
+  await env.DB.prepare("INSERT INTO member_sessions VALUES('admin',?,?,'','2099',NULL)")
+    .bind(teammate.id, teammate.email)
+    .run()
+  const update = await replace(await upload(doc('first')), doc('last'))
+  const id = update.file.id
+  const receipt = (await recovery(id)).items[0]
+  expect((await recovery(id, null, null, teammate)).items).toEqual([])
+  await expect(recovery(null, 'restore', receipt.id, teammate)).rejects.toMatchObject({ status: 404 })
+  const copy = (await recovery(null, 'restore', receipt.id)).file
+  expect(copy.name).toEqual('Recovered Notes.docx')
+  expect(copy.shared).toBe(false)
+  expect(copy.id).not.toBe(id)
+  expect(await read(copy)).toEqual(await doc('first').arrayBuffer())
+  expect(await read(update.file)).toEqual(await doc('last').arrayBuffer())
+  await expect(recovery(null, 'restore', receipt.id)).rejects.toMatchObject({ status: 404 })
+  await deleteFile(env, await auth(), id, deletion(id, (await auth()).state.revision))
+  const trash = (await recovery()).items[0]
+  await expect(recovery(null, 'purge', trash.id, teammate)).rejects.toMatchObject({ status: 404 })
+  const restored = (await recovery(null, 'restore', trash.id)).file
+  await expect(read(restored, teammate)).rejects.toMatchObject({ status: 404 })
+  expect(await read(restored)).toEqual(await doc('last').arrayBuffer())
+})
+
+it('caps history at twenty and expires old objects without touching live files', async () => {
+  let latest = await upload(sheet())
+  for (let i = 1; i <= 22; i++) latest = await replace(latest, sheet(String(i)))
+  expect((await recovery(latest.file.id)).items).toHaveLength(20)
+  await env.DB.prepare('UPDATE file_recovery SET expires_at=1').run()
+  await pruneFiles(env)
+  expect(await usedBytes(env, owner.id)).toEqual(latest.file.size)
+  expect(await read(latest.file)).toEqual(await sheet('22').arrayBuffer())
 })
 
 it('rolls back a staged replacement if a mail claim wins the race', async () => {

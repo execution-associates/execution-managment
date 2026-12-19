@@ -13,6 +13,22 @@ const email = { ...message, to: 'ada@example.com', subject: 'Welcome' }
 afterEach(() => vi.unstubAllGlobals())
 
 describe('provider requests', () => {
+  it('passes reply headers and copies separately to the Cloudflare binding', async () => {
+    const send = vi.fn().mockResolvedValue({ messageId: 'ok' })
+    const fields = {
+      cc: ['copy@example.net'],
+      bcc: ['private@example.net'],
+      headers: { 'In-Reply-To': '<a@example.net>' },
+    }
+    await sendMessage({ EMAIL: { send }, EMAIL_FROM: 'from@example.org' }, 'cloudflare', {
+      id: 'msg',
+      to: 'a@example.net',
+      subject: 'Reply',
+      body: 'Thanks',
+      ...fields,
+    })
+    expect(send).toHaveBeenCalledWith(expect.objectContaining(fields))
+  })
   it('uses the Cloudflare REST API without a binding and preserves unsubscribe headers', async () => {
     const submit = vi.fn<typeof fetch>().mockResolvedValue(
       Response.json({
@@ -237,11 +253,13 @@ describe('Stripe webhooks', () => {
         type,
         data: { object: { ...payment.data.object, payment_status: 'unpaid' } },
       }
-      await expect(verifyStripePayment(env, signedRequest(failure), timestamp * 1000)).resolves.toMatchObject({
-        status: 'failed',
-        sessionId: 'cs_test_123',
-        dealId: 'deal-1',
-      })
+      await expect(verifyStripePayment(env, signedRequest(failure), timestamp * 1000)).resolves.toMatchObject(
+        {
+          status: 'failed',
+          sessionId: 'cs_test_123',
+          dealId: 'deal-1',
+        },
+      )
       const paid = { ...failure, data: { object: { ...failure.data.object, payment_status: 'paid' } } }
       await expect(verifyStripePayment(env, signedRequest(paid), timestamp * 1000)).resolves.toBeNull()
       const foreign = {

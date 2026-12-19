@@ -32,7 +32,7 @@ const paths = {
   readme: join(home, 'README.md'),
 }
 const preferredPort = 8798
-import {ownerEmail,fictionalWorkspace,inboxRows} from '../hosted-demo/fixtures.mjs'
+import { ownerEmail, fictionalWorkspace, inboxRows } from '../hosted-demo/fixtures.mjs'
 const self = 'node scripts/demo-workspace.mjs'
 
 function readConfig() {
@@ -340,6 +340,13 @@ async function status() {
     const db = new DatabaseSync(file, { readOnly: true })
     const row = db.prepare('SELECT document FROM workspace_state WHERE id=1').get()
     const mail = db.prepare('SELECT count(*) AS n FROM mailbox').get()
+    const countsByTable = db.prepare("SELECT name FROM sqlite_master WHERE name='crm_contacts'").get()
+      ? db
+          .prepare(
+            'SELECT (SELECT count(*) FROM crm_contacts) AS contacts,(SELECT count(*) FROM crm_deals) AS deals',
+          )
+          .get()
+      : {}
     db.close()
     if (row) {
       const w = JSON.parse(row.document)
@@ -354,7 +361,7 @@ async function status() {
         'payments',
         'rules',
       ]
-        .map((k) => k + ' ' + w[k].length)
+        .map((k) => k + ' ' + (countsByTable[k] ?? w[k].length))
         .join(', ')
       console.log('Data:    ' + w.company + ': ' + counts + ', inbox ' + mail.n)
     }

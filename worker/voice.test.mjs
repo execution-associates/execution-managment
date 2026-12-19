@@ -132,6 +132,18 @@ it('requires training and a paused connection, checks the number without exposin
   expect(await twilio()).not.toContain('<Gather')
   expect((await ok(request({ action: 'disconnect' }))).saved).toBeUndefined()
 })
+it('records only opt-in call metadata for one exact phone match and expires it', async () => {
+  await prepare({ ...config, contactActivity: true })
+  await env.DB.prepare('INSERT INTO crm_contacts(id,data,updated) VALUES(?,?,?)')
+    .bind('ada', JSON.stringify({ id: 'ada', phone: '+1 (202) 555-0102' }), '')
+    .run()
+  expect(await twilio()).toContain('AI assistant')
+  const row = await env.DB.prepare('SELECT * FROM crm_activity').first()
+  expect(row).toMatchObject({ contact_id: 'ada', kind: 'call', text: 'Inbound call via Twilio' })
+  await env.DB.prepare("UPDATE crm_activity SET at='2020-01-01'").run()
+  await pruneVoice(env)
+  expect(await env.DB.prepare('SELECT * FROM crm_activity').first()).toBeNull()
+})
 it('discloses AI, handles one speech turn, rejects retries, enforces daily limit and routes zero to a person', async () => {
   await prepare()
   fetcher.mockResolvedValueOnce(Response.json({ choices: [{ message: { content: 'Open until five.' } }] }))

@@ -1,5 +1,7 @@
 import { bridgeSupportEmail } from './support-channels'
+import { recordWorkflowReply } from './automation'
 import { usedBytes } from './storage-quota'
+import { archive, expireRecovery } from './file-recovery'
 import { receiveSupport } from './support'
 import PostalMime from 'postal-mime'
 import type { FileEntry, Message } from '../src/model'
@@ -67,9 +69,11 @@ async function cleanFile(env: Env, id: string) {
 }
 
 export async function pruneFiles(env: Env) {
+  await expireRecovery(env)
   const due = await env.DB.prepare(
     `SELECT id FROM file_cleanup WHERE delete_after <= ?
     AND NOT EXISTS (SELECT 1 FROM workspace_files WHERE coalesce(blob_id,workspace_files.id) = file_cleanup.id)
+    AND NOT EXISTS (SELECT 1 FROM file_recovery WHERE blob_id=file_cleanup.id)
     ORDER BY delete_after LIMIT 25`,
   )
     .bind(new Date().toISOString())
@@ -136,10 +140,7 @@ export async function uploadFile(request: Request, env: Env, auth: AuthContext) 
     }
     throw new HttpError(409, 'The workspace changed. Try uploading again.')
   } catch (error) {
-    const committed = await env.DB.prepare('SELECT id FROM workspace_files WHERE id = ?')
-      .bind(entry.id)
-      .first()
-    if (!committed) await cleanFile(env, entry.id).catch(() => undefined)
+    await discardStaged(env, entry.id)
     throw error
   }
 }
@@ -166,12 +167,13 @@ async function storedFile(env: Env, id: string, ownerId: string, expectedRevisio
   return file
 }
 
-function queueCleanup(env: Env, blobId: string, writeId: string) {
-  return env.DB.prepare(
-    `INSERT INTO file_cleanup (id, delete_after) SELECT ?, ?
-     WHERE EXISTS (SELECT 1 FROM workspace_state WHERE id = 1 AND last_write = ?)
-     ON CONFLICT(id) DO UPDATE SET delete_after = excluded.delete_after`,
-  ).bind(blobId, new Date().toISOString(), writeId)
+async function discardStaged(env: Env, blobId: string) {
+  const committed = await env.DB.prepare(
+    'SELECT id FROM workspace_files WHERE coalesce(blob_id,id)=? UNION ALL SELECT id FROM file_recovery WHERE blob_id=?',
+  )
+    .bind(blobId, blobId)
+    .first()
+  if (!committed) await cleanFile(env, blobId).catch(() => undefined)
 }
 
 // A new blob is allocated on every edit. Bind the editor to that exact version
@@ -233,8 +235,8 @@ export async function replaceFile(request: Request, env: Env, auth: AuthContext,
   if (current.media_type !== file.type || current.name !== file.name || current.size !== file.size)
     throw new HttpError(409, replacementConflict)
   if (await attached(env, id)) throw new HttpError(409, attachmentConflict)
-  if ((await usedBytes(env, member.id)) - current.size + upload.size > member.quotaGB * 1024 ** 3)
-    throw new HttpError(413, 'The file exceeds your storage quota.')
+  if ((await usedBytes(env, member.id)) + upload.size > member.quotaGB * 1024 ** 3)
+    throw new HttpError(413, 'Storage is full. Delete old versions or empty Trash to save changes.')
   const oldBlobId = current.blob_id ?? id
   const source = await env.FILES.get(prefix + oldBlobId)
   if (!source || source.size !== current.size) throw new HttpError(409, replacementConflict)
@@ -259,17 +261,14 @@ export async function replaceFile(request: Request, env: Env, auth: AuthContext,
            AND EXISTS (SELECT 1 FROM workspace_state WHERE id = 1 AND last_write = ?)`,
         ).bind(blobId, updated.size, updated.type, id, member.id, writeId),
         clearCleanup(env, blobId, writeId),
-        queueCleanup(env, oldBlobId, writeId),
+        ...archive(env, file, oldBlobId, 'version', writeId),
       ],
     })
     if (!next) throw new HttpError(409, (await attached(env, id)) ? attachmentConflict : replacementConflict)
     return json({ file: updated, fileVersion: await fileVersion(updated, blobId), ...snapshot(next, member) })
   } catch (error) {
     // A lost acknowledgement might still have committed the switch.
-    const committed = await env.DB.prepare('SELECT id FROM workspace_files WHERE id=? AND blob_id=?')
-      .bind(id, blobId)
-      .first()
-    if (!committed) await cleanFile(env, blobId).catch(() => undefined)
+    await discardStaged(env, blobId)
     throw error
   }
 }
@@ -348,10 +347,8 @@ export async function downloadFile(request: Request, env: Env, auth: AuthContext
 
 export async function deleteFile(env: Env, auth: AuthContext, id: string, request?: Request) {
   const { member, state } = auth
-  if (
-    !canAccess(member, 'Files') ||
-    !state.workspace.files.some((entry) => entry.id === id && entry.ownerId === member.id)
-  ) {
+  const entry = state.workspace.files.find((entry) => entry.id === id && entry.ownerId === member.id)
+  if (!canAccess(member, 'Files') || !entry) {
     throw new HttpError(404, 'File not found.')
   }
   const file = await storedFile(env, id, member.id, state.revision)
@@ -359,14 +356,17 @@ export async function deleteFile(env: Env, auth: AuthContext, id: string, reques
   if ((file.blob_id || expected !== null) && expected !== String(state.revision))
     throw new HttpError(409, 'This file or workspace changed. Refresh Files before deleting.')
   const blobId = file.blob_id ?? id
+  if (await attached(env, id))
+    throw new HttpError(409, 'This file is attached to a sent or pending email. Keep the original in Files.')
   const next = await writeWorkspace(
     env,
     state,
     { ...state.workspace, files: state.workspace.files.filter((file) => file.id !== id) },
     {
       sessionHash: auth.sessionHash,
+      condition: { sql: 'NOT (' + mailUsesFile + ')', params: [id, id] },
       writes: (writeId) => [
-        queueCleanup(env, blobId, writeId),
+        ...archive(env, entry, blobId, 'trash', writeId),
         env.DB.prepare(
           `DELETE FROM workspace_files WHERE id = ? AND owner_id = ?
         AND EXISTS (SELECT 1 FROM workspace_state WHERE id = 1 AND last_write = ?)`,
@@ -375,7 +375,6 @@ export async function deleteFile(env: Env, auth: AuthContext, id: string, reques
     },
   )
   if (!next) throw new HttpError(409, 'The workspace changed. Try deleting again.')
-  await cleanFile(env, blobId).catch(() => undefined)
   return json(snapshot(next, member))
 }
 
@@ -471,6 +470,7 @@ export async function storeInboundEmail(env: Env, metadata: EmailMetadata, raw: 
         env.DB.prepare(
           'INSERT INTO mailbox(id,member_id,sent,is_read,message) SELECT ?,?,0,0,? WHERE EXISTS (SELECT 1 FROM workspace_state WHERE id=1 AND last_write=?)',
         ).bind(id, member.id, JSON.stringify(messageEntry), writeId),
+        recordWorkflowReply(env, id, member.id, 'email', metadata.sender),
       ],
     })
     if (next) {

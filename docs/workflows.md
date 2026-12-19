@@ -7,7 +7,7 @@ For deal, project, and payment events, you can restrict a rule to a pipeline sta
 A delayed message about a deal is also rechecked against the deal when it is due. The worker skips it in these cases:
 
 - The deal was deleted.
-- The rule has a stage and the deal is no longer in that stage, or the rule now names a different stage.
+- The deal no longer meets the stage condition or moved to another stage after entering an Otherwise branch.
 - For a stage change, the deal has left the stage that triggered it. A deal that leaves a stage and comes back gets only the follow-up from its latest move.
 - For a new deal or stage change by email or SMS, the deal now belongs to a different contact.
 
@@ -17,14 +17,28 @@ For example, a "still thinking it over?" email set for 3 days after a deal enter
 
 **Workflows → Visual builder** draws a follow-up as one flow: a trigger at the top, one column for each branch, and an ordered sequence of message steps in each column. Managers and administrators can build flows. Members can open a flow to view and test it.
 
-- **Branches.** Each branch has a label, an optional pipeline stage, and an optional inclusive minimum in USD. These are the same filters a single rule has. There is no "otherwise" branch. One event starts every branch whose stage and minimum match, so two branches exclude each other only when they name different stages. The builder lists the branches that can run together under each condition. A flow that starts when a contact is created has no filters, and all its branches run.
+- **Branches.** Use **Stage is** or **Stage is not** with an optional inclusive minimum in USD. A negative stage filter needs a deal with a known stage. One event starts every matching branch. Choose **Otherwise** on one branch to catch events that match none of the other filters. A matching branch still counts when its steps are paused or a contact has opted out. The builder lists branches that can run together. A new contact has no stage or amount, so every branch runs for that trigger.
 - **Steps and timing.** Add an email, SMS, or team chat step with the buttons under a branch, or drag one from the palette beside the trigger. Drag a step by its handle to reorder it or move it to another branch. The arrow buttons and the **Branch** menu in an open step do the same from the keyboard. Each step waits a number of minutes, hours, or days after the step before it. The card shows the resulting time after the trigger. A moved step keeps its own wait.
 - **Test run.** Choose an example contact, deal, stage, and amount. The builder marks each branch as **Runs** or **Skipped** with the reason and lists the scheduled steps in time order. **Run dry preview** renders every scheduled message and checks the recipient, consent, and opt-outs, as the rule editor's preview does. It sends nothing. With an example deal, the builder renders a branch that has a minimum amount in the browser, so stored opt-outs are checked only when you choose a real deal.
 - **Saving.** A flow saves as ordinary rules, one for each step. Each rule carries its branch's stage and minimum and its total delay from the trigger. New steps are saved paused. Steps that were already enabled stay enabled, and edits to them take effect when you save. Use **Enable all** or **Pause all** on the flow, or the switch on each rule in **Rules**.
 
 Saved flows appear under **Flows**, where you can reopen, duplicate, pause, or delete them. A duplicate is a new flow with every step paused. The steps also appear in **Rules** and the **Delivery log**, named `Flow › Branch › Step`. You can edit a step in the rule editor. If you rename it there, the builder falls back to generated branch labels. If you change its trigger there, it leaves the flow.
 
-Delivery works as it does for any rule. The worker schedules each step on its own from the trigger event, so a failed or skipped step does not hold back later steps, and a step cannot wait for a reply or for an earlier step to finish. At delivery time the worker skips paused or deleted steps and rechecks the address, consent, and opt-outs. Removing a step from a flow deletes its rule, and queued messages for it are skipped. Only administrators can add or change team chat steps. Other managers can view and test a flow that contains them. A flow can have up to 6 branches of 10 steps each, and a step can land up to 365 days after the trigger.
+The worker schedules each step independently from the trigger event. An earlier failure or skipped step leaves later steps on their original schedule. At delivery time the worker skips paused or deleted steps and rechecks the address, consent, and opt-outs. Only administrators can view or edit flows containing team chat or reply conditions. A flow can have up to 6 branches of 10 steps each, and a step can land up to 365 days after the trigger.
+
+## Waiting for replies
+
+Apply migration `0024_workflow_conditions.sql`. As an administrator, edit an email or SMS step, set a delay of at least one minute from the trigger and choose a **Reply condition** and **Inbox for replies**. Select the active mailbox that actually receives inbound mail or Twilio texts. An outbound provider alone cannot report replies.
+
+- **Stop on reply** cancels this step when the inbox receives a matching message. Enable it on every follow-up that should stop.
+- **Wait for reply** makes the step due on the first matching message. The next scheduler run can deliver it. The scheduled time becomes the reply deadline. With no matching message by that time the step is skipped.
+- **Send as scheduled** leaves this step independent of replies.
+
+For example, send an introductory email immediately. Add a reminder one day later with **Stop on reply**. A second branch can send an acknowledgement with **Wait for reply** and the same one-day deadline. In **Test run**, try both simulated reply scenarios. This uses no private inbox data and sends nothing.
+
+Each step watches from the original trigger until its deadline. Matching uses the selected inbox, the same channel and the contact's email address or phone number. An unrelated message or automatic response from the same address also counts. The system does not inspect the subject, body or thread. A replayed webhook for an older inbox message cannot activate a new wait. Removing the message later cannot reverse the decision. A message already submitted to a provider cannot be recalled.
+
+Changing the selected mailbox, removing access, or changing a reply condition cancels affected queued steps when checked for delivery. Consent and opt-outs still apply. Check **Delivery log** as an administrator to see skips and delivery outcomes.
 
 ## Slack and Mattermost
 

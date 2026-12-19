@@ -4,6 +4,14 @@ For v0.1.0 and older checkouts, open the [upgrade prompt](https://execution.asso
 
 > Update my existing Execution Managment CRM to the newest stable release at https://github.com/execution-associates/execution-managment/releases/latest. Identify my current version, deployment target (Cloudflare or VM), and any custom changes. Keep my existing domain, database, files, secrets, integrations and branding. Never display secrets or ask for them in chat. Verify a restorable backup and show me a rollback plan. Review the release notes and migrations, merge safely in a separate branch, and test before deploying. Ask before changing production. After approval, upgrade the existing deployment, verify /api/health, sign-in, existing data, Connect AI and Files, and tell me the installed version. Help me connect my preferred AI privately and test chat with a harmless question. If you lack access, tell me exactly what is missing.
 
+## Upgrading from v0.3.0 to v0.4.0
+
+This schema change requires a coordinated cutover. Pause writers including scheduled jobs, capture a matching backup of the database, files and private configuration, and record your current contact and deal totals. Rehearse the upgrade against a copy. Apply all pending migrations through `0027_stage_timing.sql` in order, even when optional reporting is off. The VM applies them on startup. On Cloudflare, keep the old Worker from writing while D1 is migrated and the new build is deployed.
+
+Cloudflare operators should expect the automatic updater to stop for a configuration review on this release. The D1 migration notice in `wrangler.jsonc` is intentional. Preserve your database ID, bucket, domains and bindings when reconciling the configuration. Review the cutover with your deployment agent and upgrade manually. Self-hosted VM operators should schedule their backups and service restart together.
+
+Migration 0022 moves the existing contact and deal arrays to indexed tables and empties those arrays in the workspace document. IDs and relationships are preserved. The following migrations support file history and recovery, workflow reply conditions, mail signatures, reporting feeds and stage timing. Verify contact and stage totals, search for an older record, check a linked deal and test the public lead form before reopening access. To roll back, restore the matching backup and code together. Older code alone cannot see the moved data. Reconcile any later writes before restoring a backup.
+
 ## Upgrading to v0.3.0
 
 Back up the database, storage and private configuration together. Record the current deployment version. Apply all pending migrations through `0021_file_versions.sql`. Version 0.2.0 installations have six new migrations. After someone saves a document in place, older code cannot reliably locate the current file contents. Plan a matched restore before rolling back and preserve any work created after the backup.

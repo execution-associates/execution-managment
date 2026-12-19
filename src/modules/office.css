@@ -345,7 +345,17 @@ html:not([data-theme='dark']) .office-home img {
 .office-page .office-footer {
   padding: 9px 16px;
   gap: 5px 16px;
+  flex-wrap: wrap;
   font-size: 12px;
+}
+.office-autosave {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+}
+.office-autosave input[type='checkbox'] {
+  width: auto;
+  margin: 0;
 }
 .office-page .office-footer strong {
   color: var(--gold);

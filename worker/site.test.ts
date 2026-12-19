@@ -312,10 +312,13 @@ describe('CRM website', () => {
       .first<{ document: string }>()
     const full = JSON.parse(state!.document)
     for (let i = 0; i < 25; i++)
-      full.contacts.push({
-        ...full.contacts[0],
+      full.events.push({
+        title: 'Existing event',
+        start: '',
+        end: '',
+        memberId: 'administrator',
+        shared: false,
         id: 'large-' + i,
-        email: i + '@example.org',
         notes: 'a'.repeat(48500),
       })
     await database

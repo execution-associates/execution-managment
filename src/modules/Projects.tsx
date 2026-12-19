@@ -13,6 +13,7 @@ import {
   UserRound,
 } from 'lucide-react'
 import { newId, type PageProps, type Project, type Task } from '../model'
+import { useDealPicker } from '../deal-picker'
 import { searchDestination } from '../workspace-search'
 import { Modal, PageHeader } from '../ui'
 import './work.css'
@@ -37,15 +38,26 @@ function upsert<T extends { id: string }>(items: T[], value: T): T[] {
     : [...items, value]
 }
 
-export default function Projects({ data, me, save, go, openId }: PageProps & { openId?: string }) {
+export default function Projects({
+  data,
+  me,
+  save,
+  go,
+  openId,
+  demo,
+  dealTotals,
+}: PageProps & { openId?: string }) {
   const [selectedId, setSelectedId] = useState(() =>
-    openId?.startsWith('task:') ? data.tasks.find((task) => task.id === openId.slice(5))?.projectId ?? '' : openId ?? '',
+    openId?.startsWith('task:')
+      ? (data.tasks.find((task) => task.id === openId.slice(5))?.projectId ?? '')
+      : (openId ?? ''),
   )
   const [search, setSearch] = useState('')
   const [editor, setEditor] = useState<Editor | null>(null)
   const [pendingDelete, setPendingDelete] = useState<Editor | null>(null)
   const [working, setWorking] = useState(false)
 
+  const picker = useDealPicker({ data, demo, dealTotals }, editor?.type === 'project')
   const team = me.role !== 'member'
   const members = data.members.filter((member) => member.active)
   const query = search.trim().toLowerCase()
@@ -189,8 +201,12 @@ export default function Projects({ data, me, save, go, openId }: PageProps & { o
               const assignee = data.members.find((member) => member.id === task.assigneeId)
               const editable = canEditTask(task)
               return (
-                <div key={task.id} className="work-task" data-complete={task.done}
-                  {...searchDestination(openId === 'task:' + task.id)}>
+                <div
+                  key={task.id}
+                  className="work-task"
+                  data-complete={task.done}
+                  {...searchDestination(openId === 'task:' + task.id)}
+                >
                   <button
                     className="work-task-check"
                     aria-label={task.title + ' completion'}
@@ -311,7 +327,10 @@ export default function Projects({ data, me, save, go, openId }: PageProps & { o
           </aside>
 
           <div className="work-project-detail">
-            <section className="work-panel work-project-summary" {...searchDestination(openId === project.id)}>
+            <section
+              className="work-panel work-project-summary"
+              {...searchDestination(openId === project.id)}
+            >
               <div className="work-project-title">
                 <div>
                   <h2>{project.name}</h2>
@@ -422,18 +441,20 @@ export default function Projects({ data, me, save, go, openId }: PageProps & { o
                     Due date
                     <input type="date" name="due" defaultValue={editor.value.due} />
                   </label>
+                  {picker.search}
                   <label className="field span-2">
                     Linked deal
                     <select name="dealId" defaultValue={editor.value.dealId}>
                       <option value="">No linked deal</option>
-                      {data.deals.map((item) => (
+                      {picker.deals.map((item) => (
                         <option key={item.id} value={item.id}>
                           {item.title}
                         </option>
                       ))}
-                      {editor.value.dealId && !data.deals.some((item) => item.id === editor.value.dealId) && (
-                        <option value={editor.value.dealId}>Current linked deal</option>
-                      )}
+                      {editor.value.dealId &&
+                        !picker.deals.some((item) => item.id === editor.value.dealId) && (
+                          <option value={editor.value.dealId}>Current linked deal</option>
+                        )}
                     </select>
                   </label>
                   <label className="field span-2">

@@ -1,11 +1,13 @@
 import { readFileSync } from 'node:fs'
-import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
+import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { emptyWorkspace, type Member, type Workspace } from '../src/model'
 import { sendMail } from './mail'
 import type { AuthContext, Env } from './platform'
+import { mailMigrations, testDatabase } from './mail-fixture'
 
 const origin = 'https://crm.example.com'
+
 const admin: Member = {
   id: 'administrator',
   name: 'Admin',
@@ -23,19 +25,6 @@ const member: Member = {
   access: ['Inbox'],
   quotaGB: 1,
   active: true,
-}
-
-function testDatabase(sqlite: DatabaseSync): D1Database {
-  return {
-    prepare(sql: string) {
-      const statement = sqlite.prepare(sql)
-      const bind = (...values: SQLInputValue[]) => ({
-        first: async () => statement.get(...values) ?? null,
-        run: async () => ({ meta: { changes: Number(statement.run(...values).changes) } }),
-      })
-      return { ...bind(), bind }
-    },
-  } as unknown as D1Database
 }
 
 function draft(): { to: string; subject: string; body: string; requestId: string } {
@@ -73,12 +62,7 @@ describe('inbox sending', () => {
     vi.setSystemTime(new Date('2026-12-15T17:00:00Z'))
     provider.mockReset().mockResolvedValue({ messageId: '<email-1@example.com>' })
     sqlite = new DatabaseSync(':memory:')
-    for (const migration of [
-      '0001_core.sql',
-      '0004_mail.sql',
-      '0005_mailbox.sql',
-      '0021_file_versions.sql',
-    ]) {
+    for (const migration of mailMigrations) {
       sqlite.exec(readFileSync(new URL(`../migrations/${migration}`, import.meta.url), 'utf8'))
     }
     const now = new Date().toISOString()

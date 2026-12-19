@@ -1,0 +1,136 @@
+.ops-head {
+  background: var(--wash);
+  padding: 20px;
+  border-radius: 18px;
+}
+.ops-head h3,
+.ops-total {
+  font: clamp(28px, 3vw, 38px)/1.05 var(--serif);
+  margin: 0;
+  color: var(--gold);
+}
+.ops h4,
+.ops p {
+  margin: 0;
+}
+.ops p {
+  font-size: 14px;
+  line-height: 1.5;
+}
+.ops summary {
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 550;
+}
+.ops details[open] summary {
+  margin-bottom: 12px;
+}
+.ops-options {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.ops-head select {
+  max-width: 220px;
+}
+.ops .rp-note {
+  overflow-wrap: anywhere;
+  display: grid;
+  gap: 8px;
+  font-size: 14px;
+}
+.ops-line,
+.ops-stage,
+.ops-evidence button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-content: space-between;
+  font-size: 14px;
+}
+.ops-meter {
+  background: var(--wash);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.ops-meter > div {
+  height: 8px;
+  border-radius: 8px;
+}
+.ops-stage,
+.ops-evidence button {
+  padding: 12px 4px;
+  text-align: left;
+  width: 100%;
+  border-bottom: 1px solid var(--line);
+}
+.ops-stage[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.ops-stage span,
+.ops-evidence span {
+  flex: 1;
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.ops-stage:hover,
+.ops-evidence button:hover {
+  color: var(--gold);
+}
+.ops-action {
+  background: var(--wash);
+  padding: 15px;
+  border-radius: 12px;
+}
+.ops-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.ops-row input[type='checkbox'] {
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+.ops-row button {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ops-visits {
+  margin: 6px 0 12px 28px;
+  font-size: 13px;
+}
+.ops-visits summary {
+  cursor: pointer;
+}
+.ops-visits li {
+  margin-bottom: 10px;
+}
+.ops-visits small {
+  display: block;
+}
+.ops-evidence {
+  max-height: 320px;
+  overflow: auto;
+}
+.ops small {
+  line-height: 1.5;
+}
+@media (max-width: 680px) {
+  .ops-options {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ops-head {
+    padding: 12px;
+  }
+  .ops .rp-card {
+    display: flex;
+    flex-direction: column;
+  }
+  .ops-stage,
+  .ops-evidence button {
+    flex-wrap: wrap;
+  }
+}

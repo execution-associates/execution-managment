@@ -7,12 +7,16 @@ Both editors run in the browser. Files use your personal quota in the same R2 bu
 ## Save, share and reopen
 
 1. Name the new file and choose **Private** (default) or **Team shared**. Everyone with Files access can read team files.
-2. Choose **Save to Files**, or press Ctrl+S or Command+S. Keep working in the same tab. Changes stay in this tab until you save. Check the status at the bottom before leaving.
+2. Choose **Save to Files**, or press Ctrl+S or Command+S. After the first save, the full-page editor automatically saves your edits after three seconds without typing. You can turn **Autosave** off in the footer. Check for **Saved in Files** before leaving.
 3. Bookmark the new address or use **Copy link**. Links work for signed-in people who already have access. The link opens the last saved version.
 4. **Save** updates your own file in place and preserves its name and sharing. Use **Save a copy** to choose another name and keep a separate private version. When you edit someone else’s file, the save shortcut makes a private copy automatically.
 5. Use **Download** for a local `.docx` or `.xlsx` copy of your current work. Downloading leaves the stored version unchanged.
 
-If another tab saved this file or a simultaneous workspace update conflicted, saving may be blocked to prevent overwriting newer changes. Files attached to sent or pending email are also protected. Choose **Save a copy** or **Download** before reloading. There is no automatic version history.
+Autosave applies to files you own, including files you share. Changes to shared files become visible to teammates when saved. Turn autosave off before drafting changes you want to keep private, or start with **Save a copy**.
+
+If another tab saved this file or a simultaneous workspace update conflicted, saving may be blocked to prevent overwriting newer changes. Files attached to sent or pending email are also protected. Autosave turns off after an unsuccessful update. Choose **Save a copy** or **Download** before reloading.
+
+Open **Version history** in the editor toolbar or the file's menu. You can download an earlier version or choose **Recover as copy** to move it into My Drive as a separate private file. The current file remains intact. Only the owner can see this history. Each autosave and manual update retains the previous version for up to 30 days, with a maximum of 20 previous versions per file. Versions use storage space. Delete older versions or empty [Trash](files.md) to free space.
 
 The quick editor under **Create** or in the file menu saves a new file and closes. Use the full-page editor for repeated saves. The local sample workspace uses the quick editor and keeps file contents only in the current page session. Download your work before leaving the sample.
 

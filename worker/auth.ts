@@ -11,7 +11,7 @@ import {
   requiredText,
   toHex,
 } from './http'
-import { initializeWorkspace, type AuthContext, type Env, readWorkspace, snapshot } from './platform'
+import { initializeWorkspace, type AuthContext, type Env, readWorkspace, fullSnapshot } from './platform'
 
 const sessionCookie = 'execution_session'
 const sessionLifetime = 7 * 24 * 60 * 60
@@ -135,7 +135,7 @@ export async function login(request: Request, env: Env) {
     )
       .bind(sessionHash, member.id, memberEmail(member), now, expires)
       .run()
-    return json(snapshot(state, member), 200, {
+    return json(await fullSnapshot(env, state, member), 200, {
       'Set-Cookie': cookie(request, env, sessionToken, sessionLifetime),
     })
   }
@@ -185,7 +185,7 @@ export async function login(request: Request, env: Env) {
     ]
     const [result] = await env.DB.batch(statements)
     if (result.meta.changes !== 1) throw invalid()
-    return json(snapshot(state, member), 200, {
+    return json(await fullSnapshot(env, state, member), 200, {
       'Set-Cookie': cookie(request, env, sessionToken, sessionLifetime),
     })
   }
@@ -208,7 +208,7 @@ export async function login(request: Request, env: Env) {
     .bind(sessionHash, member.id, email, now, expires, member.id, hash, state.revision)
     .run()
   if (inserted.meta.changes !== 1) throw invalid()
-  return json(snapshot(state, member), 200, {
+  return json(await fullSnapshot(env, state, member), 200, {
     'Set-Cookie': cookie(request, env, sessionToken, sessionLifetime),
   })
 }

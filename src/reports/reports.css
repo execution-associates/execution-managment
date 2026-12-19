@@ -1,0 +1,147 @@
+.modal.wide:has(.rp) {
+  width: min(1080px, 96vw);
+}
+.rp {
+  overflow-wrap: anywhere;
+}
+.rp .actions {
+  flex-wrap: wrap;
+}
+.rp .actions .btn {
+  max-width: 100%;
+  white-space: normal;
+}
+.rp-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 16px;
+}
+.rp label {
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+  min-width: 0;
+}
+.rp input,
+.rp select,
+.rp textarea {
+  width: 100%;
+  min-width: 0;
+}
+.rp-note {
+  padding: 14px;
+  color: var(--info);
+  background: var(--info-bg);
+  border-radius: 12px;
+}
+.rp-card {
+  display: grid;
+  gap: 12px;
+  background: var(--paper);
+  min-width: 0;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: 0 3px 12px #32150806;
+}
+.rp-card header {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.rp-card h3 {
+  flex: 1;
+  margin: 0;
+  font-size: 20px;
+}
+.rp-card small {
+  color: var(--muted);
+  font: 12px/1.5 var(--mono);
+}
+.rp-grip {
+  cursor: grab;
+  color: var(--muted);
+  display: flex;
+  padding: 6px 0;
+}
+.rp-card.moving {
+  opacity: 0.6;
+}
+.rp-stat {
+  font: 46px/1.2 var(--serif);
+  color: var(--gold);
+  padding: 14px 0;
+}
+.rp-line {
+  color: var(--gold);
+  height: 142px;
+  width: 100%;
+}
+.rp-point {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.rp-point > div {
+  grid-column: 1/-1;
+  background: var(--wash);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.rp-point > div > div {
+  height: 7px;
+  border-radius: 8px;
+}
+@media (max-width: 760px) {
+  .rp-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rp-card {
+    padding: 12px;
+  }
+  .rp-card header {
+    flex-wrap: wrap;
+  }
+  .rp-card h3 {
+    flex-basis: 80%;
+  }
+}
+
+.rp-math {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+  font-size: 13px;
+}
+.rp-math summary {
+  color: var(--gold);
+  cursor: pointer;
+}
+.rp-math div {
+  display: grid;
+  gap: 5px;
+  margin-top: 10px;
+}
+
+.rp .rp-confirm {
+  grid-template-columns: auto 1fr;
+  gap: 10px;
+  line-height: 1.5;
+  align-items: start;
+}
+.rp .rp-confirm input {
+  width: 17px;
+  accent-color: var(--primary);
+}
+.rp .rp-card summary {
+  cursor: pointer;
+}
+.rp .rp-card code {
+  overflow-wrap: anywhere;
+}
+.rp-card h3 svg {
+  vertical-align: middle;
+}

@@ -1,3 +1,4 @@
+import { useDealPicker } from './deal-picker'
 import { useMemo, useState, type DragEvent } from 'react'
 import {
   ArrowLeft,
@@ -17,7 +18,9 @@ import {
   Trash2,
   Zap,
 } from 'lucide-react'
-import type { Deal, PageProps, Rule } from './model'
+import type { Contact, Deal, PageProps, Rule } from './model'
+import ContactSelect from './ContactSelect'
+import WorkflowReplies, { replyLabel } from './WorkflowReplies'
 import { api } from './ui'
 import {
   channelLabels,
@@ -108,6 +111,8 @@ export default function WorkflowDesigner({
   const [field, setField] = useState<'subject' | 'body'>('body')
   const [testing, setTesting] = useState(false)
   const [contactId, setContactId] = useState(data.contacts[0]?.id ?? '')
+  const [selectedContact, setSelectedContact] = useState<Contact>()
+  const [simulateReply, setSimulateReply] = useState(false)
   const [dealId, setDealId] = useState('')
   const [stageId, setStageId] = useState(data.stages[0]?.id ?? '')
   const [value, setValue] = useState('')
@@ -127,14 +132,16 @@ export default function WorkflowDesigner({
   const newSteps = rules.filter(({ id }) => !saved.has(id)).length
   const liveSteps = rules.filter(({ enabled }) => enabled).length
 
-  const contact = data.contacts.find(({ id }) => id === contactId)
-  const deals = contactId ? data.deals.filter((deal) => deal.contactId === contactId) : data.deals
+  const contact = data.contacts.find(({ id }) => id === contactId) ?? selectedContact
+  const picker = useDealPicker(page, testing, contactId || undefined)
+  const deals = picker.deals
   const deal = filters ? deals.find(({ id }) => id === dealId) : undefined
   const dealValue = deal ? deal.value : Number(value) || 0
   const paymentAmount = amount === '' || !Number.isFinite(Number(amount)) ? undefined : Number(amount)
   const outcomes = evaluateBranches(flow, { stageId, dealValue, amount: paymentAmount })
   const outcomeOf = (branchId: string) => outcomes.find((item) => item.branchId === branchId)
   const running = outcomes.filter(({ runs }) => runs).length
+  const wouldSend = (step: FlowStep) => !step.replyMode || (step.replyMode === 'on-reply') === simulateReply
   const timeline = flow.branches
     .flatMap((branch) =>
       outcomeOf(branch.id)?.runs
@@ -207,10 +214,10 @@ export default function WorkflowDesigner({
     try {
       const results: Record<string, Preview> = {}
       for (const { step, rule } of timeline) {
-        if (!rule) continue
+        if (!rule || !wouldSend(step)) continue
         const chat = rule.channel === 'chat'
         const values = {
-          stageName: data.stages.find(({ id }) => id === (rule.stageId || stageId))?.name,
+          stageName: data.stages.find(({ id }) => id === stageId)?.name,
           projectId: chat ? project || 'project-example' : undefined,
           projectName: chat ? undefined : project || undefined,
           amount: paymentAmount,
@@ -220,7 +227,7 @@ export default function WorkflowDesigner({
         const serverCanJudge = !filters || Boolean(deal) || payment || rule.minimumAmount === undefined
         if (!demo && (chat || contactId) && serverCanJudge) {
           results[step.id] = await api<Preview>('automation/preview', {
-            rule,
+            rule: { ...rule, stageId },
             contactId: chat ? undefined : contactId,
             dealId: deal?.id,
             projectId: values.projectId,
@@ -285,7 +292,11 @@ export default function WorkflowDesigner({
                 const channel = event.target.value as Rule['channel']
                 setField('body')
                 edit((previous) =>
-                  updateStep(previous, step.id, { channel, provider: channelProviders[channel][0] }),
+                  updateStep(previous, step.id, {
+                    channel,
+                    provider: channelProviders[channel][0],
+                    ...(channel === 'chat' && { replyMode: undefined, replyMemberId: undefined }),
+                  }),
                 )
               }}
             >
@@ -312,6 +323,13 @@ export default function WorkflowDesigner({
             </select>
           </label>
         </div>
+        {admin && step.channel !== 'chat' && (
+          <WorkflowReplies
+            selection={step}
+            members={data.members}
+            onChange={(patch) => edit((previous) => updateStep(previous, step.id, patch))}
+          />
+        )}
         {!demo && ready === false && (
           <p className="label-hint">
             {providerLabels[step.provider]} still needs setup on the server before this step can deliver.
@@ -493,6 +511,8 @@ export default function WorkflowDesigner({
                 <strong>{stepTitle(step)}</strong>
                 <small>
                   {channelLabels[step.channel]} · {providerLabels[step.provider]} ·{' '}
+                  {step.replyMode && replyLabel(step.replyMode) + ' · '}
+                  {step.replyMode === 'on-reply' && 'by '}
                   {rule?.delayMinutes ? `${formatDuration(rule.delayMinutes)} after trigger` : 'Immediately'}
                 </small>
               </span>
@@ -617,41 +637,67 @@ export default function WorkflowDesigner({
             )}
           </div>
           {filters ? (
-            <div className="wd-pair">
+            <>
               <label className="field">
-                <span>If stage is</span>
+                <span>Branch condition</span>
                 <select
-                  value={branch.stageId}
-                  disabled={readOnly || !data.stages.length}
-                  onChange={(event) => editBranch(branch.id, { stageId: event.target.value })}
+                  disabled={readOnly}
+                  value={branch.otherwise ? 'otherwise' : branch.excludeStage ? 'exclude' : 'include'}
+                  onChange={(event) => {
+                    const value = event.target.value
+                    editBranch(
+                      branch.id,
+                      value === 'otherwise'
+                        ? { otherwise: true, excludeStage: undefined, stageId: '', minimumAmount: undefined }
+                        : { otherwise: undefined, excludeStage: value === 'exclude' || undefined },
+                    )
+                  }}
                 >
-                  <option value="">Any stage</option>
-                  {data.stages.map((stage) => (
-                    <option value={stage.id} key={stage.id}>
-                      {[data.pipelines.find(({ id }) => id === stage.pipelineId)?.name, stage.name]
-                        .filter(Boolean)
-                        .join(' / ')}
-                    </option>
-                  ))}
+                  <option value="include">Stage is</option>
+                  <option value="exclude">Stage is not</option>
+                  <option value="otherwise">Otherwise</option>
                 </select>
               </label>
-              <label className="field">
-                <span>{payment ? 'and payment is at least' : 'and deal value is at least'}</span>
-                <input
-                  type="number"
-                  min={0}
-                  step="0.01"
-                  placeholder="Any amount"
-                  disabled={readOnly}
-                  value={branch.minimumAmount ?? ''}
-                  onChange={(event) =>
-                    editBranch(branch.id, {
-                      minimumAmount: event.target.value === '' ? undefined : event.target.valueAsNumber,
-                    })
-                  }
-                />
-              </label>
-            </div>
+              {branch.otherwise ? (
+                <p className="wd-note">Runs only if no other branch matches. Paused branches still count.</p>
+              ) : (
+                <div className="wd-pair">
+                  <label className="field">
+                    <span>{branch.excludeStage ? 'If stage is not' : 'If stage is'}</span>
+                    <select
+                      value={branch.stageId}
+                      disabled={readOnly || !data.stages.length}
+                      onChange={(event) => editBranch(branch.id, { stageId: event.target.value })}
+                    >
+                      <option value="">{branch.excludeStage ? 'Choose a stage' : 'Any stage'}</option>
+                      {data.stages.map((stage) => (
+                        <option value={stage.id} key={stage.id}>
+                          {[data.pipelines.find(({ id }) => id === stage.pipelineId)?.name, stage.name]
+                            .filter(Boolean)
+                            .join(' / ')}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>{payment ? 'and payment is at least' : 'and deal value is at least'}</span>
+                    <input
+                      type="number"
+                      min={0}
+                      step="0.01"
+                      placeholder="Any amount"
+                      disabled={readOnly}
+                      value={branch.minimumAmount ?? ''}
+                      onChange={(event) =>
+                        editBranch(branch.id, {
+                          minimumAmount: event.target.value === '' ? undefined : event.target.valueAsNumber,
+                        })
+                      }
+                    />
+                  </label>
+                </div>
+              )}
+            </>
           ) : (
             <p className="wd-note">This trigger has no stage or amount filters. Every branch runs.</p>
           )}
@@ -786,6 +832,8 @@ export default function WorkflowDesigner({
                       : previous.branches.map((branch) => ({
                           ...branch,
                           stageId: '',
+                          otherwise: undefined,
+                          excludeStage: undefined,
                           minimumAmount: undefined,
                         })),
                   }))
@@ -850,27 +898,36 @@ export default function WorkflowDesigner({
           <aside className="wd-test" aria-label="Test run">
             <h2>Test run</h2>
             <p className="muted">Pick an example event to see which branches start. Nothing is sent.</p>
-            <label className="field">
-              <span>Contact</span>
-              <select
-                value={contactId}
-                onChange={(event) =>
-                  scenario(() => {
-                    setContactId(event.target.value)
-                    setDealId('')
-                  })
-                }
-              >
-                <option value="">Example contact</option>
-                {data.contacts.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <ContactSelect
+              data={data}
+              demo={demo}
+              value={contactId}
+              contact={selectedContact}
+              label="Contact"
+              empty="Example contact"
+              onChange={(id, contact) =>
+                scenario(() => {
+                  setContactId(id)
+                  setSelectedContact(contact)
+                  setDealId('')
+                })
+              }
+            />
+            {rules.some((rule) => rule.replyMode) && (
+              <label className="field">
+                <span>Simulate replies</span>
+                <select
+                  value={simulateReply ? 'yes' : 'no'}
+                  onChange={(event) => scenario(() => setSimulateReply(event.target.value === 'yes'))}
+                >
+                  <option value="no">No replies</option>
+                  <option value="yes">Replies before all deadlines</option>
+                </select>
+              </label>
+            )}
             {filters && (
               <>
+                {picker.search}
                 <label className="field">
                   <span>Deal</span>
                   <select
@@ -878,13 +935,13 @@ export default function WorkflowDesigner({
                     onChange={(event) =>
                       scenario(() => {
                         setDealId(event.target.value)
-                        const picked = data.deals.find(({ id }) => id === event.target.value)
+                        const picked = deals.find(({ id }) => id === event.target.value)
                         if (picked) setStageId(picked.stageId)
                       })
                     }
                   >
                     <option value="">Example deal</option>
-                    {deals.map((item) => (
+                    {picker.options(dealId).map((item) => (
                       <option key={item.id} value={item.id}>
                         {item.title}
                       </option>
@@ -952,9 +1009,13 @@ export default function WorkflowDesigner({
                       <small>
                         {filters &&
                           [
-                            branch.stageId
-                              ? (data.stages.find(({ id }) => id === branch.stageId)?.name ?? 'Deleted stage')
-                              : 'Any stage',
+                            branch.otherwise
+                              ? 'Otherwise'
+                              : branch.stageId
+                                ? (branch.excludeStage ? 'Except ' : '') +
+                                  (data.stages.find(({ id }) => id === branch.stageId)?.name ??
+                                    'Deleted stage')
+                                : 'Any stage',
                             branch.minimumAmount !== undefined && `${usd.format(branch.minimumAmount)}+`,
                           ]
                             .filter(Boolean)
@@ -974,11 +1035,16 @@ export default function WorkflowDesigner({
                   return (
                     <li key={step.id}>
                       <span className="wd-time">
+                        {step.replyMode === 'on-reply' && 'By '}
                         {rule?.delayMinutes ? `+${formatDuration(rule.delayMinutes)}` : 'At once'}
                       </span>
                       <span>
                         <strong>{stepTitle(step)}</strong>
                         <small>
+                          {step.replyMode &&
+                            (wouldSend(step)
+                              ? replyLabel(step.replyMode) + ' · '
+                              : 'Skipped by reply condition · ')}
                           {branch.label} · {channelLabels[step.channel]}
                           {result ? (result.eligible ? ' · Would send' : ` · Blocked: ${result.reason}`) : ''}
                           {rule && !rule.enabled ? ' · Paused' : ''}

@@ -1,0 +1,199 @@
+.dashboard-bell {
+  position: relative;
+}
+.dashboard-bell i {
+  position: absolute;
+  right: 5px;
+  top: 5px;
+  width: 7px;
+  height: 7px;
+  background: var(--danger);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px var(--paper);
+}
+.home .dashboard-bell i {
+  background: #ffbd77;
+  box-shadow: 0 0 0 1px #231934;
+}
+.dashboard-tools p,
+.dashboard-tools small,
+.dashboard-steps small {
+  display: block;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.dashboard-tools p[role='alert'] {
+  color: var(--danger);
+}
+.dashboard-tools p,
+.dashboard-tools > small {
+  margin-block: 10px;
+}
+.dashboard-tools h3 {
+  font-size: 12px;
+  letter-spacing: 0.065em;
+  text-transform: uppercase;
+  color: var(--gold);
+  font-family: var(--mono);
+  border-bottom: 1px solid var(--line);
+  margin: 20px 0 0;
+  padding-bottom: 8px;
+}
+.dashboard-tools .dash-option,
+.dashboard-tools .dash-row,
+.dashboard-steps > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.dashboard-tools .dash-option,
+.dashboard-tools .dash-row {
+  width: 100%;
+  text-align: left;
+  font-size: 14px;
+  border-bottom: 1px solid var(--line);
+  min-height: 40px;
+}
+.dashboard-tools .dash-option label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  padding: 8px 0;
+  cursor: pointer;
+}
+.dashboard-tools input[type='checkbox'] {
+  accent-color: var(--gold);
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+.dashboard-tools .dash-option label:has(:disabled) {
+  cursor: default;
+  color: var(--muted);
+}
+.dashboard-tools .dash-row {
+  padding: 12px 4px;
+  line-height: 1.4;
+  border-radius: 0;
+}
+.dashboard-tools .dash-row span:first-child {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.dashboard-tools .dash-row:hover {
+  background: var(--wash);
+}
+.dashboard-tools .dash-row svg {
+  color: var(--gold);
+  flex-shrink: 0;
+}
+.dashboard-tools .dash-state {
+  font-size: 12px;
+  background: var(--wash);
+  color: var(--muted);
+  border-radius: var(--button-radius);
+  padding: 4px 8px;
+  font-weight: 550;
+  max-width: 35%;
+  overflow-wrap: anywhere;
+}
+.dashboard-tools .dash-state:is([data-state='Configured'], [data-state='Enabled'], [data-state='Online']) {
+  color: var(--success);
+  background: var(--success-bg);
+}
+.dashboard-tools
+  .dash-state:is([data-state='Unavailable'], [data-state='Offline'], [data-state='Needs setup']) {
+  color: var(--danger);
+  background: var(--danger-bg);
+}
+.dashboard-tools .modal-actions {
+  flex-wrap: wrap;
+}
+.dashboard-steps {
+  padding-bottom: 22px;
+  margin-bottom: 26px;
+  border-bottom: 1px solid var(--line);
+}
+.dashboard-steps > div {
+  flex-wrap: wrap;
+}
+.dashboard-steps .icon-btn {
+  margin-left: auto;
+}
+.dashboard-steps > div + div {
+  margin-top: 12px;
+}
+.dashboard-steps > div + div button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  border-radius: var(--button-radius);
+  padding: 9px 14px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+}
+.dashboard-steps > div + div button:hover {
+  border-color: var(--gold);
+}
+.dashboard-steps button[data-done='true'] {
+  color: var(--success);
+}
+.overview .task-line time.task-overdue {
+  color: var(--danger);
+  font-weight: 550;
+}
+@media (max-width: 1430px) {
+  .shell .top-actions .finder span,
+  .shell .top-actions .finder kbd {
+    display: none;
+  }
+  .shell .top-actions .finder {
+    padding: 0;
+    border: none;
+  }
+}
+@media (max-width: 1280px) {
+  .shell .top-actions .sample {
+    display: none;
+  }
+}
+@media (max-width: 480px) {
+  .shell .topbar .mobile-title {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .shell .topbar .brand img {
+    max-width: clamp(44px, calc(100vw - 281px), 82px);
+  }
+  .shell .topbar .top-actions {
+    gap: 0;
+  }
+  .dashboard-tools .dash-row {
+    gap: 6px;
+    padding-inline: 0;
+  }
+  .dashboard-steps > div + div {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dashboard-steps > div + div button {
+    text-align: left;
+  }
+}
+@media (max-width: 340px) {
+  .shell .topbar {
+    padding-inline: 9px;
+    gap: 2px;
+  }
+  .shell .topbar .top-actions .icon-btn,
+  .shell .topbar .finder {
+    min-width: 30px;
+    width: 30px;
+  }
+}

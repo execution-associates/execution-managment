@@ -28,7 +28,10 @@ describe('workspace search', () => {
     for (const term of [' MAYA@EXAMPLE.COM ', '2025550137', '(202) 555-0137', 'northline studio']) {
       expect(search(term)).toMatchObject([{ section: 'Contacts', id: 'c0' }])
     }
-    expect(search('deal')).toEqual([])
+    expect(search('deal').filter((item) => 'section' in item)).toEqual([])
+    expect(search('new deal')).toMatchObject([{ overlay: 'deal' }])
+    expect(search('csv')).toMatchObject([{ overlay: 'import' }])
+    expect(search('csv', (s) => s !== 'Settings')).toEqual([])
     expect(search('Brand workshop')).toMatchObject([{ section: 'Pipeline', id: 'd0' }])
   })
 

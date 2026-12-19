@@ -4,7 +4,7 @@ A self-hosted CRM and team workspace by Execution Associates. Each installation 
 
 ## Already installed?
 
-[Copy the upgrade prompt](https://execution.associates/crm/#update) for Claude Code or Codex, or read the [upgrade guide](docs/updates.md). Version 0.3.0 adds [full-page document and spreadsheet editors](docs/office.md), [personal folders](docs/files.md) and [voice support](docs/voice-agents.md). Connect an API key or a local CLI in **Overview → Connect AI**.
+[Copy the upgrade prompt](https://execution.associates/crm/#update) for Claude Code or Codex, or read the [upgrade guide](docs/updates.md). Version 0.4.0 adds [guided CRM imports](docs/import.md), indexed contacts and deals, and an optional [Reporting studio and Operations center](docs/reports.md). **Back up and coordinate the database cutover before upgrading.** Connect an API key or a local CLI in **Overview → Connect AI**.
 
 ## Start here
 
@@ -65,6 +65,10 @@ Open **Settings → General → [Module marketplace](docs/marketplace.md)** for 
 
 **[Customer support](docs/support.md)** brings website chat, Facebook Messenger, Twilio SMS and Cloudflare Email into one admin desk. Set goals, add approved answers and practice with your API model or CLI before granting access per channel. Email always requires review. Other channels support optional automatic replies and human takeover.
 
+Open **Contacts → Import contacts** to [move records from any CSV export](docs/import.md), use a [custom read-only API](docs/custom-import.md) with a local agent, or connect HubSpot or HighLevel. Preview fields and stages, resume interrupted batches and draft paused workflows with AI. See [Overview](docs/dashboard.md) for setup, notifications and integration checks.
+
+For optional dashboards, enable [Reporting studio](docs/reports.md) in **Create → Module marketplace**. Build charts from full CRM totals, describe a metric, or adapt exported Tableau, Power BI and Looker charts. Open the [Operations center](docs/reports.md#operations-center) to explain payment changes, review slow deals and prepare paused team reminders. Export Excel workbooks, open editable private spreadsheets or connect another reporting tool through [read-only CSV and JSON feeds](docs/reports.md#refresh-an-external-report).
+
 Use **Files → New document** or **New spreadsheet** to open a [full-page editor](docs/office.md) in a new tab. Save in place, bookmark a file, or share it with the team. [Personal folders, stars and search](docs/files.md) organize R2 or VM storage.
 
 In **Settings → Integrations → Voice setup**, [enable website voice controls or connect an inbound number](docs/voice-agents.md) with Twilio or Vonage. Choose **Guide me with AI** for a walkthrough. Phone calls require an API model and provider service.
@@ -91,6 +95,7 @@ Optional `MCP_SCOPES` grants workspace-wide permissions, comma-separated. Enable
 | `contacts:write` | create_contact with consent disabled |
 | `tasks:read` | list_projects and list_tasks |
 | `tasks:write` | create_task |
+| `reports:read` | [run_report and operations_summary](docs/reports.md) for aggregate deal, contact and payment metrics without owner or company grouping |
 | `deals:read` | list_deals with optional stage filter |
 | `modules:read` | module_catalog and module_guide |
 | `website:draft` | draft_landing_page for new campaign drafts |
@@ -112,7 +117,7 @@ The MCP client has no direct mail, payment, publish or credential tools. Keep th
 
 ## Pilot limits
 
-The non-mail workspace records share a revisioned JSON document capped at 1,500,000 bytes. Concurrent edits can require refreshing and retrying. Mail is paginated in its own table. Original messages and uploaded files are stored separately, limited to 20 MiB each. Back up the database, files and credential key before upgrades. For larger organizations, move CRM collections to individually indexed tables before scaling up.
+Contacts and deals live in indexed tables with paged reads. Other workspace collections still share a revisioned JSON document capped at 1,500,000 bytes. Concurrent edits can require refreshing and retrying. Mail is paginated in its own table. Original messages and uploaded files are stored separately, limited to 20 MiB each. Back up the database, files and credential key before upgrades. Run `npm run pilot:scale` to exercise the migration, 52,000 synthetic contacts and 201 deals on VM SQLite and local D1 emulation. This measures local behavior only.
 
 ## License
 

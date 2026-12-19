@@ -18,4 +18,37 @@ import m16 from '../migrations/0018_workflow_deal_recheck.sql'
 import m17 from '../migrations/0019_voice.sql'
 import m18 from '../migrations/0020_drive.sql'
 import m19 from '../migrations/0021_file_versions.sql'
-export default [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19]
+import m20 from '../migrations/0022_crm_records.sql'
+import m21 from '../migrations/0023_drive_history.sql'
+import m22 from '../migrations/0024_workflow_conditions.sql'
+import m23 from '../migrations/0025_mail.sql'
+import m24 from '../migrations/0026_report_feeds.sql'
+import m25 from '../migrations/0027_stage_timing.sql'
+export default [
+  m0,
+  m1,
+  m2,
+  m3,
+  m4,
+  m5,
+  m6,
+  m7,
+  m8,
+  m9,
+  m10,
+  m11,
+  m12,
+  m13,
+  m14,
+  m15,
+  m16,
+  m17,
+  m18,
+  m19,
+  m20,
+  m21,
+  m22,
+  m23,
+  m24,
+  m25,
+]

@@ -11,6 +11,8 @@
     "run_worker_first": ["/", "/index.html", "/api/*", "/mcp", "/site", "/site/*", "/landing/*", "/agent/modules/*", "/support", "/support/*", "/social-media/*"],
   },
   "d1_databases": [
+    // v0.4.0 moves contacts and deals out of the workspace document.
+    // Pause old writers before 0022. See docs/updates.md for the coordinated D1 cutover.
     { "binding": "DB", "database_name": "execution-managment", "migrations_dir": "migrations" },
   ],
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "execution-managment-files" }],

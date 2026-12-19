@@ -1,6 +1,6 @@
 # Inbox, contacts and attachments
 
-Set up the [Cloudflare sending domain and mail routing](../DEPLOYMENT.md) first. The Inbox uses the signed-in member’s address and accepts one recipient per message. Plain-text sends, replies and forwards all use the same limit of 20 attempts per member per rolling hour. Cloudflare’s account limits also apply.
+Set up the [Cloudflare sending domain and mail routing](../DEPLOYMENT.md) first. The Inbox uses the signed-in member’s address. Each email has one **To** address and can add people in **Cc** and **Bcc**, up to 20 recipients in total. Plain-text sends, replies and forwards all use the same limit of 20 attempts per member per rolling hour. Cloudflare’s account limits also apply.
 
 ## Read and forward
 
@@ -8,7 +8,22 @@ Set up the [Cloudflare sending domain and mail routing](../DEPLOYMENT.md) first.
 2. Select **Read full email & attachments** for a received message with an original. The browser reads your private email file on demand. Use **Show plain text** or **Show HTML** to switch views when available. The formatted view keeps basic headings, emphasis, lists, tables and web links. It strips sender styles, forms and scripts, skips images and displays link destinations. Check a link’s host before opening it.
 3. Choose a file by name to download an attachment. **Original email** downloads the entire `.eml` file. Treat attachments as untrusted. The app does not scan their contents for malware.
 4. **Reply** uses the sender’s Reply-To address when present. **Forward** opens an editable quote with an empty recipient. Open the full email first to forward the full text and choose from its attachments. Otherwise the quote uses the preview. Review the quote and add the files you intend to share. Forwarding never includes files automatically. Long quotes are shortened to leave room for your note.
-5. With Contacts access, choose a suggested address in **To** or use the contact button on a matching message to open that person’s record. A reply or forward never changes a contact’s marketing consent.
+5. **Reply all** appears on a sent message with Cc recipients, and on a received message after you open the full email. The original sender goes in To and the other visible recipients go in Cc. You are left out, and Bcc recipients are never copied.
+6. With Contacts access, type part of a name, company or address in To, Cc or Bcc to see suggestions. You can also use the contact button on a matching message to open that person’s record. A reply or forward never changes a contact’s marketing consent. Workflow opt-outs still apply only to automated messages.
+
+## Conversations
+
+The message list groups email by subject, ignoring `Re:` and `Fwd:` prefixes, and by the other person in the exchange. It groups texts by number. A row shows the newest message and how many messages the conversation has. Select a conversation, then choose any message under **Conversation** to read it. Older messages from other pages are included. Conversations only ever contain messages from your own mailbox.
+
+Replies to received email carry the original’s `In-Reply-To` and `References` headers. Recipients’ mail apps then keep the thread together. The server reads these headers from the stored original. If the original is unavailable, the reply is sent without them.
+
+## Cc, Bcc and privacy
+
+Choose **Add Cc or Bcc** in the composer and separate addresses with commas. Everyone on the email can see To and Cc. Bcc recipients receive the message, but no header lists them. Bcc addresses appear only in your own Sent copy, which nobody else in the workspace can open. They are never added to a Reply all or quoted in a forward. An invalid, repeated or excess address blocks the whole send, with a message naming the problem. The Inbox never silently drops a recipient. Cc and Bcc require a sending provider that supports them. Cloudflare Email Sending does. If the provider cannot carry them, the send is refused and nothing is delivered.
+
+## Signature
+
+Choose **Signature** to save one plain-text signature of up to 1,000 characters. New messages, replies and forwards start with it below a standard `-- ` line, ready to edit. Leave it empty to stop adding one. Signatures are private to each member. In the sample workspace a signature is saved only in this browser. On a hosted workspace, saving a signature requires migration `0025_mail.sql`.
 
 Incoming mail can be up to 20 MiB and counts against the recipient’s storage quota. Very large or complex messages may have a limited preview. The browser limits formatted HTML and plain text to 512 Ki characters each and falls back to text for deeply nested or complex HTML. If parsing fails, download the original.
 
@@ -22,4 +37,4 @@ The sender uses the same Cloudflare attachment format on [Workers](https://devel
 
 ## Test without external delivery
 
-Run `npx vitest run worker/mail worker/providers worker/platform` for provider, scoping and retry tests. With a Playwright Chromium headless shell installed, run `node scripts/pilot-inbox.mjs` to exercise an HTML email, a download, forwarding, private uploads and a retry in a browser. Set `CHROME_PATH` if needed. The pilot intercepts all network requests.
+Run `npx vitest run worker/mail worker/providers worker/platform` for provider, scoping, retry, Cc/Bcc, threading and signature tests. With a Playwright Chromium headless shell installed, run `node scripts/pilot-inbox.mjs` to exercise an HTML email, a download, forwarding, private uploads and a retry in a browser. Set `CHROME_PATH` if needed. The pilot intercepts all network requests.

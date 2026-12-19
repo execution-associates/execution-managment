@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { loadCheckpoint } from './import-csv'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDown,
   ArrowUp,
@@ -8,9 +9,33 @@ import {
   Search,
   SlidersHorizontal,
   Trash2,
+  Upload,
 } from 'lucide-react'
-import { newId, type Contact, type Deal, type PageProps, type Stage } from './model'
-import { Avatar, Field, FormActions, Modal, PageHeader, Toggle, money } from './ui'
+import { newId, type Contact, type Deal, type Stage } from './model'
+import { api, Avatar, Field, FormActions, Modal, PageHeader, Toggle, money } from './ui'
+import ContactActivity from './ContactActivity'
+import ContactSelect from './ContactSelect'
+import {
+  contactMatches,
+  contactsUrl,
+  dealMatches,
+  dealsUrl,
+  fieldRows,
+  finishContact,
+  localDetail,
+  mergeById,
+  stageIsPartial,
+  stageTotals,
+  tagList,
+  upsertById,
+  type ContactDetail,
+  type ContactPage,
+  type CrmContact,
+  type CrmProps,
+  type DealPage,
+  type FieldRow,
+} from './crm-data'
+import './crm.css'
 
 export const colors = ['#bb9351', '#729788', '#879cc4', '#aa88a7', '#57926d', '#c87d64']
 export function makeStages(names: string[], pipelineId: string): Stage[] {
@@ -22,19 +47,33 @@ export function makeStages(names: string[], pipelineId: string): Stage[] {
     outcome: /^(closed )?won$/i.test(name) ? 'won' : /^(closed )?lost$/i.test(name) ? 'lost' : 'open',
   }))
 }
-function upsert<T extends { id: string }>(rows: T[], row: T) {
-  return rows.some((r) => r.id === row.id) ? rows.map((r) => (r.id === row.id ? row : r)) : [...rows, row]
+const errorText = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback)
+// Large workspaces load a bounded page per request; stop after this many all-duplicate pages in a row.
+const SKIP_PAGES = 8
+
+function useDebounced(value: string, ms = 250) {
+  const [debounced, setDebounced] = useState(value)
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced(value), ms)
+    return () => clearTimeout(timer)
+  }, [value, ms])
+  return debounced
 }
+
 export function ContactEditor({
   item,
   close,
   props,
+  saved,
 }: {
-  item?: Contact
+  item?: CrmContact
   close: () => void
-  props: PageProps
+  props: CrmProps
+  /** Called with the stored contact so a paged list can replace its stale copy. */
+  saved?: (contact: CrmContact) => void
 }) {
-  const [c, set] = useState<Contact>(
+  const { data, demo, me, go } = props
+  const [c, setForm] = useState<CrmContact>(
     () =>
       item ?? {
         id: newId(),
@@ -47,15 +86,71 @@ export function ContactEditor({
         emailConsent: false,
       },
   )
-  const { save, data } = props
+  const [rows, setRows] = useState<FieldRow[]>(() => fieldRows(item?.customFields))
+  const [remote, setRemote] = useState<ContactDetail | null>(null)
+  const [activityError, setActivityError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const dirty = useRef(false)
+  // The copy the person started editing; the server compares it to detect concurrent changes.
+  const original = useRef<CrmContact | undefined>(item)
+  const set = (next: CrmContact) => {
+    dirty.current = true
+    setForm(next)
+  }
+
+  useEffect(() => {
+    if (!item || demo) return
+    const controller = new AbortController()
+    api<ContactDetail>('contacts/' + encodeURIComponent(item.id), undefined, 'GET', controller.signal).then(
+      (detail) => {
+        setRemote(detail)
+        if (detail.contact && !dirty.current) {
+          original.current = detail.contact
+          setForm(detail.contact)
+          setRows(fieldRows(detail.contact.customFields))
+        }
+      },
+      (e) => {
+        if (!controller.signal.aborted) setActivityError(errorText(e, 'Activity is unavailable right now.'))
+      },
+    )
+    return () => controller.abort()
+  }, [item?.id, demo]) // eslint-disable-line react-hooks/exhaustive-deps
+  const local = useMemo(() => (item && demo ? localDetail(data, item) : null), [data, item, demo])
+  const detail = demo ? local : remote
+  const canOpenDeals = me.role === 'admin' || me.access.includes('Pipeline')
+
+  async function submit(e: { preventDefault: () => void }) {
+    e.preventDefault()
+    if (busy) return
+    const next = finishContact(c, rows, original.current)
+    setError('')
+    if (demo) {
+      if (await props.save({ contacts: upsertById(data.contacts, next) }, 'Contact saved')) {
+        saved?.(next)
+        close()
+      }
+      return
+    }
+    setBusy(true)
+    try {
+      const result = await api<{ contact?: CrmContact }>(
+        'contacts',
+        original.current ? { contact: next, original: original.current } : { contact: next },
+      )
+      saved?.(result.contact ?? next)
+      await props.refresh()
+      props.notify('Contact saved')
+      close()
+    } catch (e) {
+      setError(errorText(e, 'Unable to save this contact.'))
+      setBusy(false)
+    }
+  }
   return (
     <Modal title={item ? 'Edit contact' : 'New contact'} onClose={close}>
-      <form
-        onSubmit={async (e) => {
-          e.preventDefault()
-          if (await save({ contacts: upsert(data.contacts, c) }, 'Contact saved')) close()
-        }}
-      >
+      <form onSubmit={submit}>
         <div className="form-grid">
           {(['name', 'company', 'email', 'phone'] as const).map((key) => (
             <Field key={key} label={key === 'name' ? 'Full name' : key[0].toUpperCase() + key.slice(1)}>
@@ -68,9 +163,63 @@ export function ContactEditor({
               />
             </Field>
           ))}
+          <Field wide label="Tags">
+            <input
+              value={c.tags ?? ''}
+              onChange={(e) => set({ ...c, tags: e.target.value })}
+              placeholder="client, newsletter, referral"
+            />
+          </Field>
           <Field wide label="Notes">
             <textarea rows={4} value={c.notes} onChange={(e) => set({ ...c, notes: e.target.value })} />
           </Field>
+          <fieldset className="custom-fields span-2">
+            <legend>Custom fields</legend>
+            {rows.map((row, i) => (
+              <div className="custom-field" key={i}>
+                <input
+                  aria-label={'Custom field name ' + (i + 1)}
+                  placeholder="Field name"
+                  value={row.key}
+                  onChange={(e) => {
+                    dirty.current = true
+                    setRows(rows.map((r, j) => (i === j ? { ...r, key: e.target.value } : r)))
+                  }}
+                />
+                <input
+                  aria-label={'Custom field value ' + (i + 1)}
+                  placeholder="Value"
+                  value={row.value}
+                  onChange={(e) => {
+                    dirty.current = true
+                    setRows(rows.map((r, j) => (i === j ? { ...r, value: e.target.value } : r)))
+                  }}
+                />
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label={'Remove custom field ' + (i + 1)}
+                  onClick={() => {
+                    dirty.current = true
+                    setRows(rows.filter((_, j) => j !== i))
+                  }}
+                >
+                  <Trash2 />
+                </button>
+              </div>
+            ))}
+            <button
+              type="button"
+              className="btn small"
+              onClick={() => {
+                dirty.current = true
+                setRows([...rows, { key: '', value: '' }])
+              }}
+            >
+              <Plus />
+              Add field
+            </button>
+          </fieldset>
           <Toggle
             label="Email consent recorded"
             checked={c.emailConsent}
@@ -82,42 +231,204 @@ export function ContactEditor({
             onChange={(v) => set({ ...c, smsConsent: v })}
           />
         </div>
+        {item && (
+          <ContactActivity
+            detail={detail}
+            stages={data.stages}
+            error={activityError}
+            openDeal={
+              canOpenDeals
+                ? (id) => {
+                    close()
+                    go('Pipeline', id)
+                  }
+                : undefined
+            }
+          />
+        )}
+        {error && (
+          <p className="request-error" role="alert">
+            {error}
+          </p>
+        )}
         <FormActions
           close={close}
           submit={item ? 'Save contact' : 'Create contact'}
-          disabled={!c.name.trim()}
+          disabled={!c.name.trim() || busy}
         />
       </form>
     </Modal>
   )
 }
-export function Contacts(props: PageProps & { openId?: string }) {
-  const { data } = props
+
+interface RemoteContacts {
+  q: string
+  rows: CrmContact[]
+  /** Server offset of the next page; rows can be fewer because duplicates of the snapshot are skipped. */
+  next: number
+  total: number
+  loading: boolean
+  error: string
+}
+
+export function Contacts(props: CrmProps & { openId?: string; openImport?: () => void }) {
+  const { data, me, demo, contactCount, openImport, openId } = props
+  const pending = me.role === 'admin' && !demo && openImport ? loadCheckpoint() : undefined
   const [filter, search] = useState('')
-  const [edit, set] = useState<Contact | null | undefined>(() =>
-    data.contacts.find((c) => c.id === props.openId),
+  const [edit, set] = useState<CrmContact | null | undefined>(() =>
+    data.contacts.find((c) => c.id === openId),
   )
-  const contacts = data.contacts.filter((c) =>
-    [c.name, c.company, c.email, c.phone].join(' ').toLowerCase().includes(filter.toLowerCase()),
-  )
+  const [remote, setRemote] = useState<RemoteContacts | null>(null)
+  const term = filter.trim()
+  const debounced = useDebounced(term)
+  const current = useRef(term)
+  current.current = term
+  // The snapshot is complete unless the server says it holds more contacts than the snapshot carries.
+  const partial = !demo && contactCount !== undefined && contactCount > data.contacts.length
+
+  // A contact outside the snapshot (opened from Inbox or search) is fetched on demand.
+  useEffect(() => {
+    if (!openId || demo || data.contacts.some((c) => c.id === openId)) return
+    const controller = new AbortController()
+    api<{ contact?: CrmContact }>(
+      'contacts/' + encodeURIComponent(openId),
+      undefined,
+      'GET',
+      controller.signal,
+    ).then(
+      (r) => r.contact && set(r.contact),
+      (e) => {
+        if (!controller.signal.aborted) props.notify(errorText(e, 'That contact is no longer available.'))
+      },
+    )
+    return () => controller.abort()
+  }, [openId]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Remote search runs only for a typed term in a partial workspace.
+  useEffect(() => {
+    if (!partial || !debounced) {
+      setRemote((r) => (r && r.q === '' ? r : null))
+      return
+    }
+    const controller = new AbortController()
+    setRemote({ q: debounced, rows: [], next: 0, total: 0, loading: true, error: '' })
+    api<ContactPage>(contactsUrl(debounced, 0), undefined, 'GET', controller.signal).then(
+      (page) =>
+        setRemote({
+          q: debounced,
+          rows: page.contacts,
+          next: page.contacts.length,
+          total: page.total,
+          loading: false,
+          error: '',
+        }),
+      (e) => {
+        if (!controller.signal.aborted)
+          setRemote({
+            q: debounced,
+            rows: [],
+            next: 0,
+            total: 0,
+            loading: false,
+            error: errorText(e, 'Search failed.'),
+          })
+      },
+    )
+    return () => controller.abort()
+  }, [debounced, partial])
+
+  async function loadMore() {
+    const base: RemoteContacts =
+      remote && remote.q === term
+        ? remote
+        : { q: term, rows: [], next: 0, total: contactCount ?? 0, loading: false, error: '' }
+    setRemote({ ...base, loading: true, error: '' })
+    // Browsing starts from the snapshot's recent rows, so skip pages that add nothing new.
+    const seen = new Set<string>([
+      ...(term ? [] : data.contacts.map((c) => c.id)),
+      ...base.rows.map((c) => c.id),
+    ])
+    let { rows, next, total } = base
+    try {
+      for (let attempt = 0; attempt < SKIP_PAGES; attempt++) {
+        const page = await api<ContactPage>(contactsUrl(term, next))
+        const fresh = page.contacts.filter((c) => !seen.has(c.id))
+        fresh.forEach((c) => seen.add(c.id))
+        rows = [...rows, ...fresh]
+        next += page.contacts.length
+        total = page.total
+        if (fresh.length || !page.contacts.length || next >= total) break
+      }
+      if (current.current === base.q) setRemote({ q: base.q, rows, next, total, loading: false, error: '' })
+    } catch (e) {
+      if (current.current === base.q)
+        setRemote({ ...base, rows, next, total, loading: false, error: errorText(e, 'Unable to load more.') })
+    }
+  }
+
+  const matches = data.contacts.filter((c) => contactMatches(c, term))
+  const live = remote && remote.q === term ? remote : null
+  const contacts: CrmContact[] = !partial
+    ? matches
+    : !term
+      ? mergeById<CrmContact>(data.contacts, live?.rows ?? [])
+      : live
+        ? mergeById<CrmContact>(live.rows, matches)
+        : matches
+  const total = !partial ? contacts.length : term ? live?.total : (live?.total ?? contactCount)
+  const more =
+    partial && (live ? live.next < live.total : !term && (contactCount ?? 0) > data.contacts.length)
+  const searching = partial && Boolean(term) && (!live || live.loading)
+  const dealCount = (c: Contact) => {
+    const n = data.deals.filter((d) => d.contactId === c.id).length
+    const partialDeals =
+      props.dealTotals &&
+      Object.values(props.dealTotals).reduce((total, s) => total + s.count, 0) > data.deals.length
+    return partialDeals ? (n ? String(n) + '+' : '—') : String(n)
+  }
+  const replace = (next: CrmContact) =>
+    setRemote((r) => r && { ...r, rows: r.rows.map((c) => (c.id === next.id ? next : c)) })
   return (
     <>
       <PageHeader
         title="Contacts"
-        description={data.contacts.length + ' people in your address book'}
+        description={(contactCount ?? data.contacts.length).toLocaleString() + ' people in your address book'}
         actions={
-          <button className="btn primary" onClick={() => set(null)}>
-            <Plus />
-            New contact
-          </button>
+          <>
+            {openImport && me.role === 'admin' && (
+              <button className="btn" onClick={openImport}>
+                <Upload />
+                Import contacts
+              </button>
+            )}
+            <button className="btn primary" onClick={() => set(null)}>
+              <Plus />
+              New contact
+            </button>
+          </>
         }
       />
+      {(pending?.pendingFinal || pending?.finalPass) && (
+        <div className="card inset stack">
+          <strong>Final CRM import pending</strong>
+          <p>
+            {pending.finalPass
+              ? 'Keep old entries paused. Resume the final import and reconcile changes before switching off the old CRM.'
+              : 'Keep adding records in the old CRM. Hold changes to fields and automations. At the cutoff, pause old entries and import the remaining records before retiring it.'}
+          </p>
+          <div>
+            <button className="btn small" onClick={openImport}>
+              Review cutover
+            </button>
+          </div>
+        </div>
+      )}
       <div className="card table-card">
         <label className="filter">
           <Search size={17} />
           <input
             type="search"
-            placeholder="Find a person or company"
+            placeholder="Find a person, company, tag or phone"
             aria-label="Search contacts"
             value={filter}
             onChange={(e) => search(e.target.value)}
@@ -136,50 +447,85 @@ export function Contacts(props: PageProps & { openId?: string }) {
               </tr>
             </thead>
             <tbody>
-              {contacts.map((c) => (
-                <tr key={c.id} onClick={() => set(c)}>
-                  <td>
-                    <button className="person">
-                      <Avatar name={c.name} />
-                      {c.name}
-                    </button>
-                  </td>
-                  <td>{c.company || '—'}</td>
-                  <td>{c.email || '—'}</td>
-                  <td>{c.phone || '—'}</td>
-                  <td>{data.deals.filter((d) => d.contactId === c.id).length}</td>
-                  <td>
-                    <ArrowUpRight size={15} />
-                  </td>
-                </tr>
-              ))}
+              {contacts.map((c) => {
+                const tags = tagList(c.tags)
+                return (
+                  <tr key={c.id} onClick={() => set(c)}>
+                    <td>
+                      <button className="person">
+                        <Avatar name={c.name} />
+                        {c.name}
+                      </button>
+                      {tags.length > 0 && (
+                        <span className="tag-row">
+                          {tags.slice(0, 3).map((t) => (
+                            <span className="tag-chip" key={t}>
+                              {t}
+                            </span>
+                          ))}
+                          {tags.length > 3 && <span className="tag-chip">+{tags.length - 3}</span>}
+                        </span>
+                      )}
+                    </td>
+                    <td>{c.company || '—'}</td>
+                    <td>{c.email || '—'}</td>
+                    <td>{c.phone || '—'}</td>
+                    <td>{dealCount(c)}</td>
+                    <td>
+                      <ArrowUpRight size={15} />
+                    </td>
+                  </tr>
+                )
+              })}
             </tbody>
           </table>
         </div>
-        {!contacts.length && (
+        {!contacts.length && !searching && (
           <div className="empty">
             {filter ? 'No contacts match your search.' : 'Add your first contact to start a conversation.'}
           </div>
         )}
+        {partial && (
+          <div className="crm-more" role="status" aria-live="polite">
+            <small>
+              {searching
+                ? 'Searching all contacts…'
+                : live?.error ||
+                  `Showing ${contacts.length.toLocaleString()}${total !== undefined && total > contacts.length ? ' of ' + total.toLocaleString() : ''}`}
+            </small>
+            {more && (
+              <button className="btn small" disabled={live?.loading} onClick={() => void loadMore()}>
+                Load more
+              </button>
+            )}
+          </div>
+        )}
       </div>
       {edit !== undefined && (
-        <ContactEditor props={props} item={edit ?? undefined} close={() => set(undefined)} />
+        <ContactEditor props={props} item={edit ?? undefined} saved={replace} close={() => set(undefined)} />
       )}
     </>
   )
 }
+
 export function DealEditor({
   item,
   close,
   props,
   stageId,
+  contact,
+  saved,
 }: {
   item?: Deal
   close: () => void
-  props: PageProps
+  props: CrmProps
   stageId?: string
+  /** The linked contact when the caller already has it (GET deals/:id or a loaded lane). */
+  contact?: Contact
+  /** Called with the stored deal so a paged lane can drop its stale copy. */
+  saved?: (deal: Deal) => void
 }) {
-  const { data, save, me } = props
+  const { data, save, me, demo } = props
   const [d, set] = useState<Deal>(
     () =>
       item ?? {
@@ -194,26 +540,38 @@ export function DealEditor({
       },
   )
   const [value, setValue] = useState(item ? String(item.value) : '')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  async function submit(e: { preventDefault: () => void }) {
+    e.preventDefault()
+    if (busy) return
+    const next = { ...d, value: Number(value), updatedAt: new Date().toISOString() }
+    setError('')
+    if (demo) {
+      if (await save({ deals: upsertById(data.deals, next) }, 'Deal saved')) {
+        saved?.(next)
+        close()
+      }
+      return
+    }
+    setBusy(true)
+    try {
+      const result = await api<{ deal?: Deal }>(
+        'deals',
+        item ? { deal: next, original: item } : { deal: next },
+      )
+      saved?.(result.deal ?? next)
+      await props.refresh()
+      props.notify('Deal saved')
+      close()
+    } catch (e) {
+      setError(errorText(e, 'Unable to save this deal.'))
+      setBusy(false)
+    }
+  }
   return (
     <Modal title={item ? 'Deal details' : 'New deal'} onClose={close}>
-      <form
-        onSubmit={async (e) => {
-          e.preventDefault()
-          if (
-            await save(
-              {
-                deals: upsert(data.deals, {
-                  ...d,
-                  value: Number(value),
-                  updatedAt: new Date().toISOString(),
-                }),
-              },
-              'Deal saved',
-            )
-          )
-            close()
-        }}
-      >
+      <form onSubmit={submit}>
         <div className="form-grid">
           <Field wide label="Deal name">
             <input required value={d.title} onChange={(e) => set({ ...d, title: e.target.value })} />
@@ -228,16 +586,15 @@ export function DealEditor({
               onChange={(e) => setValue(e.target.value)}
             />
           </Field>
-          <Field label="Contact">
-            <select value={d.contactId} onChange={(e) => set({ ...d, contactId: e.target.value })}>
-              <option value="">Unassigned</option>
-              {data.contacts.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </Field>
+          <ContactSelect
+            data={data}
+            demo={demo}
+            value={d.contactId}
+            contact={contact}
+            label="Contact"
+            empty="Unassigned"
+            onChange={(id) => set({ ...d, contactId: id })}
+          />
           <Field label="Pipeline stage">
             <select required value={d.stageId} onChange={(e) => set({ ...d, stageId: e.target.value })}>
               {data.pipelines.map((p) => (
@@ -272,9 +629,14 @@ export function DealEditor({
             <textarea rows={3} value={d.notes} onChange={(e) => set({ ...d, notes: e.target.value })} />
           </Field>
         </div>
+        {error && (
+          <p className="request-error" role="alert">
+            {error}
+          </p>
+        )}
         <FormActions
           close={close}
-          disabled={!d.title.trim() || !d.stageId}
+          disabled={!d.title.trim() || !d.stageId || busy}
           submit={item ? 'Save deal' : 'Create deal'}
         />
       </form>
@@ -287,10 +649,10 @@ function PipelineEditor({
   close,
 }: {
   pipelineId: string
-  props: PageProps
+  props: CrmProps
   close: (id?: string) => void
 }) {
-  const { data, save } = props
+  const { data, save, dealTotals } = props
   const [id] = useState(() => pipelineId || newId())
   const [name, setName] = useState(data.pipelines.find((p) => p.id === id)?.name ?? '')
   const [rows, setRows] = useState(() =>
@@ -313,7 +675,7 @@ function PipelineEditor({
           if (
             await save(
               {
-                pipelines: upsert(data.pipelines, { id, name }),
+                pipelines: upsertById(data.pipelines, { id, name }),
                 stages: [...data.stages.filter((s) => s.pipelineId !== id), ...rows],
               },
               'Pipeline saved',
@@ -327,8 +689,11 @@ function PipelineEditor({
         </Field>
         <p className="label-hint">Stages · Move any linked deals or workflows before removing a stage.</p>
         {rows.map((s, i) => {
+          // Server totals cover deals the snapshot does not carry.
           const inUse =
-            data.deals.some((d) => d.stageId === s.id) || data.rules.some((r) => r.stageId === s.id)
+            data.deals.some((d) => d.stageId === s.id) ||
+            (dealTotals?.[s.id]?.count ?? 0) > 0 ||
+            data.rules.some((r) => r.stageId === s.id)
           return (
             <div className="stage-editor" key={s.id}>
               <input
@@ -399,18 +764,202 @@ function PipelineEditor({
     </Modal>
   )
 }
-export function Pipeline(props: PageProps & { openId?: string }) {
-  const { data, me, save } = props
-  const item = data.deals.find((d) => d.id === props.openId)
-  const targetStageId = item?.stageId ?? props.openId
+
+// Server-backed older deals for one lane. `q` ties the rows to the search term they answer.
+interface Lane {
+  q: string
+  deals: Deal[]
+  next: number
+  total: number
+  value: number
+  loading: boolean
+  error: string
+}
+
+export function Pipeline(props: CrmProps & { openId?: string }) {
+  const { data, me, save, demo, dealTotals, openId } = props
+  const item = data.deals.find((d) => d.id === openId)
+  const targetStageId = item?.stageId ?? openId
   const [id, select] = useState(
     data.stages.find((s) => s.id === targetStageId)?.pipelineId ?? data.pipelines[0]?.id ?? '',
   )
   const [editor, edit] = useState<string>()
-  const [deal, setDeal] = useState<{ item?: Deal; stageId?: string } | null>(item ? { item } : null)
+  const [deal, setDeal] = useState<{ item?: Deal; stageId?: string; contact?: Contact } | null>(
+    item ? { item } : null,
+  )
   const stages = data.stages.filter((s) => s.pipelineId === id)
   const admin = me.role === 'admin'
   const [over, setOver] = useState('')
+  const [query, setQuery] = useState('')
+  const [lanes, setLanes] = useState<Record<string, Lane>>({})
+  const [extraContacts, setExtraContacts] = useState<Contact[]>([])
+  const term = query.trim()
+  const debounced = useDebounced(term, 300)
+  const current = useRef(term)
+  current.current = term
+
+  const localByStage = (stageId: string) => data.deals.filter((d) => d.stageId === stageId)
+  // Stages whose server total exceeds what the snapshot carries; only these ever need remote requests.
+  const partialIds = stages
+    .filter((s) => !demo && stageIsPartial(s, localByStage(s.id), dealTotals))
+    .map((s) => s.id)
+    .join('|')
+  const contactOf = useMemo(() => {
+    const map = new Map<string, Contact>()
+    for (const c of [...extraContacts, ...data.contacts]) map.set(c.id, c)
+    return (cid: string) => map.get(cid)
+  }, [data.contacts, extraContacts])
+  const known = useMemo(() => {
+    const map = new Map<string, Deal>()
+    for (const lane of Object.values(lanes)) for (const d of lane.deals) map.set(d.id, d)
+    for (const d of data.deals) map.set(d.id, d)
+    return map
+  }, [data.deals, lanes])
+  const addContacts = (rows: Contact[]) => rows.length && setExtraContacts((prev) => mergeById(prev, rows))
+
+  // A deal outside the snapshot (opened from Projects or search) is fetched on demand.
+  useEffect(() => {
+    if (!openId || demo || item || data.stages.some((s) => s.id === openId)) return
+    const controller = new AbortController()
+    api<{ deal?: Deal; contact?: Contact }>(
+      'deals/' + encodeURIComponent(openId),
+      undefined,
+      'GET',
+      controller.signal,
+    ).then(
+      (r) => {
+        if (!r.deal) return
+        const stage = data.stages.find((s) => s.id === r.deal!.stageId)
+        if (stage) select(stage.pipelineId)
+        setDeal({ item: r.deal, contact: r.contact })
+      },
+      (e) => {
+        if (!controller.signal.aborted) props.notify(errorText(e, 'That deal is no longer available.'))
+      },
+    )
+    return () => controller.abort()
+  }, [openId]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Remote search: one request per partial stage, and only while a term is typed.
+  useEffect(() => {
+    const ids = partialIds ? partialIds.split('|') : []
+    if (!debounced || !ids.length) {
+      setLanes((l) => {
+        const keep = Object.entries(l).filter(([, lane]) => lane.q === '')
+        return keep.length === Object.keys(l).length ? l : Object.fromEntries(keep)
+      })
+      return
+    }
+    const controller = new AbortController()
+    const blank = { q: debounced, deals: [], next: 0, total: 0, value: 0, error: '' }
+    setLanes((l) => ({
+      ...Object.fromEntries(Object.entries(l).filter(([, lane]) => lane.q === '')),
+      ...Object.fromEntries(ids.map((sid) => [sid, { ...blank, loading: true }])),
+    }))
+    for (const sid of ids)
+      api<DealPage>(dealsUrl(sid, debounced, 0), undefined, 'GET', controller.signal).then(
+        (page) => {
+          setLanes((l) => ({
+            ...l,
+            [sid]: {
+              q: debounced,
+              deals: page.deals,
+              next: page.deals.length,
+              total: page.total,
+              value: page.value,
+              loading: false,
+              error: '',
+            },
+          }))
+          addContacts(page.contacts)
+        },
+        (e) => {
+          if (!controller.signal.aborted)
+            setLanes((l) => ({
+              ...l,
+              [sid]: { ...blank, loading: false, error: errorText(e, 'Search failed.') },
+            }))
+        },
+      )
+    return () => controller.abort()
+  }, [debounced, partialIds]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function loadMore(stage: Stage) {
+    const base: Lane =
+      lanes[stage.id]?.q === term
+        ? lanes[stage.id]
+        : {
+            q: term,
+            deals: [],
+            next: 0,
+            total: stageTotals(stage.id, [], dealTotals).count,
+            value: 0,
+            loading: false,
+            error: '',
+          }
+    setLanes((l) => ({ ...l, [stage.id]: { ...base, loading: true, error: '' } }))
+    const seen = new Set<string>([...localByStage(stage.id).map((d) => d.id), ...base.deals.map((d) => d.id)])
+    let { deals, next, total, value } = base
+    try {
+      // Page 1 usually repeats the snapshot's recent deals, so keep going until something new arrives.
+      for (let attempt = 0; attempt < SKIP_PAGES; attempt++) {
+        const page = await api<DealPage>(dealsUrl(stage.id, term, next))
+        addContacts(page.contacts)
+        const fresh = page.deals.filter((d) => !seen.has(d.id))
+        fresh.forEach((d) => seen.add(d.id))
+        deals = [...deals, ...fresh]
+        next += page.deals.length
+        total = page.total
+        value = page.value
+        if (fresh.length || !page.deals.length || next >= total) break
+      }
+      if (current.current === base.q)
+        setLanes((l) => ({
+          ...l,
+          [stage.id]: { q: base.q, deals, next, total, value, loading: false, error: '' },
+        }))
+    } catch (e) {
+      if (current.current === base.q)
+        setLanes((l) => ({
+          ...l,
+          [stage.id]: {
+            q: base.q,
+            deals,
+            next,
+            total,
+            value,
+            loading: false,
+            error: errorText(e, 'Unable to load more deals.'),
+          },
+        }))
+    }
+  }
+  // After a write the refreshed snapshot carries the deal, so drop any stale copy from the lanes.
+  const dropRemote = (dealId: string) =>
+    setLanes((l) =>
+      Object.fromEntries(
+        Object.entries(l).map(([k, lane]) => [
+          k,
+          { ...lane, deals: lane.deals.filter((d) => d.id !== dealId) },
+        ]),
+      ),
+    )
+  async function move(d: Deal, stage: Stage) {
+    const next = { ...d, stageId: stage.id, updatedAt: new Date().toISOString() }
+    if (demo) {
+      void save({ deals: upsertById(data.deals, next) }, 'Moved to ' + stage.name)
+      return
+    }
+    try {
+      await api('deals', { deal: next, original: d })
+      dropRemote(d.id)
+      await props.refresh()
+      props.notify('Moved to ' + stage.name)
+    } catch (e) {
+      props.notify(errorText(e, 'Unable to move this deal.'))
+    }
+  }
+  const showSearch = Boolean(partialIds) || data.deals.length > 6 || Boolean(term)
   return (
     <>
       <PageHeader
@@ -444,6 +993,18 @@ export function Pipeline(props: PageProps & { openId?: string }) {
           </button>
         )}
       </div>
+      {id && showSearch && (
+        <label className="crm-search">
+          <Search size={16} />
+          <input
+            type="search"
+            aria-label="Search deals"
+            placeholder="Search deals by name, notes or contact"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </label>
+      )}
       {!id ? (
         <div className="card empty">
           {admin
@@ -453,7 +1014,20 @@ export function Pipeline(props: PageProps & { openId?: string }) {
       ) : (
         <div className="board">
           {stages.map((stage) => {
-            const deals = data.deals.filter((d) => d.stageId === stage.id)
+            const local = localByStage(stage.id)
+            const live = lanes[stage.id]?.q === term ? lanes[stage.id] : undefined
+            const shown = term ? local.filter((d) => dealMatches(d, term, contactOf(d.contactId))) : local
+            const deals = mergeById(shown, live?.deals ?? [])
+            const totals =
+              live && term
+                ? { count: Math.max(live.total, deals.length), value: live.value }
+                : term
+                  ? { count: deals.length, value: deals.reduce((n, d) => n + d.value, 0) }
+                  : stageTotals(stage.id, local, dealTotals)
+            const more = live
+              ? live.next < live.total
+              : !term && !demo && stageIsPartial(stage, local, dealTotals)
+            const waiting = Boolean(live?.loading)
             return (
               <section
                 className={'lane' + (over === stage.id ? ' dragover' : '')}
@@ -465,26 +1039,15 @@ export function Pipeline(props: PageProps & { openId?: string }) {
                 onDrop={(e) => {
                   e.preventDefault()
                   setOver('')
-                  const source = e.dataTransfer.getData('text/deal')
-                  const d = data.deals.find((d) => d.id === source)
-                  if (d && d.stageId !== stage.id)
-                    void save(
-                      {
-                        deals: upsert(data.deals, {
-                          ...d,
-                          stageId: stage.id,
-                          updatedAt: new Date().toISOString(),
-                        }),
-                      },
-                      'Moved to ' + stage.name,
-                    )
+                  const d = known.get(e.dataTransfer.getData('text/deal'))
+                  if (d && d.stageId !== stage.id) void move(d, stage)
                 }}
               >
                 <header>
                   <div className="row">
                     <span className="dot" style={{ background: stage.color }} />
                     <b>{stage.name}</b>
-                    <span className="count">{deals.length}</span>
+                    <span className="count">{totals.count}</span>
                     <button
                       className="icon-btn"
                       aria-label={'New deal in ' + stage.name}
@@ -493,10 +1056,10 @@ export function Pipeline(props: PageProps & { openId?: string }) {
                       <Plus />
                     </button>
                   </div>
-                  <strong>{money(deals.reduce((n, d) => n + d.value, 0))}</strong>
+                  <strong>{money(totals.value)}</strong>
                 </header>
                 {deals.map((d) => {
-                  const c = data.contacts.find((c) => c.id === d.contactId)
+                  const c = contactOf(d.contactId)
                   const owner = data.members.find((m) => m.id === d.ownerId)
                   return (
                     <button
@@ -504,11 +1067,13 @@ export function Pipeline(props: PageProps & { openId?: string }) {
                       key={d.id}
                       onDragStart={(e) => e.dataTransfer.setData('text/deal', d.id)}
                       onDragEnd={() => setOver('')}
-                      onClick={() => setDeal({ item: d })}
+                      onClick={() => setDeal({ item: d, contact: c })}
                       className="deal card"
                     >
                       <span className="row">
-                        <small>{c?.company || c?.name || 'Unassigned'}</small>
+                        <small>
+                          {c?.company || c?.name || (d.contactId ? 'Linked contact' : 'Unassigned')}
+                        </small>
                         <GripVertical size={15} />
                       </span>
                       <b>{d.title}</b>
@@ -519,10 +1084,32 @@ export function Pipeline(props: PageProps & { openId?: string }) {
                     </button>
                   )
                 })}
-                {!deals.length && (
+                {!deals.length && !term && (
                   <button className="lane-add" onClick={() => setDeal({ stageId: stage.id })}>
                     <Plus size={15} /> Add deal
                   </button>
+                )}
+                {!deals.length && Boolean(term) && !waiting && (
+                  <p className="lane-note">No matching deals.</p>
+                )}
+                {(more || waiting || live?.error) && (
+                  <div className="lane-foot" role="status" aria-live="polite">
+                    <small>
+                      {waiting && !deals.length
+                        ? 'Searching…'
+                        : live?.error || `Showing ${deals.length} of ${totals.count}`}
+                    </small>
+                    {more && (
+                      <button
+                        className="btn small"
+                        aria-label={'Load more deals in ' + stage.name}
+                        disabled={waiting}
+                        onClick={() => void loadMore(stage)}
+                      >
+                        Load more
+                      </button>
+                    )}
+                  </div>
                 )}
               </section>
             )
@@ -539,7 +1126,9 @@ export function Pipeline(props: PageProps & { openId?: string }) {
           }}
         />
       )}
-      {deal && <DealEditor {...deal} props={props} close={() => setDeal(null)} />}
+      {deal && (
+        <DealEditor {...deal} props={props} saved={(d) => dropRemote(d.id)} close={() => setDeal(null)} />
+      )}
     </>
   )
 }

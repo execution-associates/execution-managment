@@ -2,12 +2,88 @@ import { canAccess } from './access'
 import { HttpError, json, readJsonObject, requiredText } from './http'
 import type { AuthContext, Env } from './platform'
 import type { Message } from '../src/model'
+import { baseSubject, cleanSignature, maxSignatureLength, threadKey } from '../src/mail-compose'
 
 const mailboxChannel = "coalesce(json_extract(message, '$.channel'), 'email')"
 const receivedAt =
   "coalesce(strftime('%Y-%m-%dT%H:%M:%fZ', json_extract(message, '$.createdAt')), '1970-01-01T00:00:00.000Z')"
 const acceptedAt = "strftime('%Y-%m-%dT%H:%M:%fZ', updated_at / 1000.0, 'unixepoch')"
 const pageSize = 30
+const threadScan = 200
+const threadLimit = 50
+
+function missingTable(error: unknown) {
+  return error instanceof Error && /no such table/i.test(error.message)
+}
+
+// Signatures live in their own table (migration 0025). Before it is applied, reads return
+// an empty signature and saving explains what is missing.
+async function signatureRoute(request: Request, env: Env, memberId: string, input?: Record<string, unknown>) {
+  if (request.method === 'GET') {
+    try {
+      const row = await env.DB.prepare('SELECT signature FROM mail_signatures WHERE member_id=?')
+        .bind(memberId)
+        .first<{ signature: string }>()
+      return json({ signature: row?.signature ?? '', available: true })
+    } catch (error) {
+      if (missingTable(error)) return json({ signature: '', available: false })
+      throw error
+    }
+  }
+  const signature = cleanSignature(input?.signature)
+  if (signature === null)
+    throw new HttpError(
+      400,
+      `Use plain text of up to ${maxSignatureLength.toLocaleString('en-US')} characters.`,
+    )
+  try {
+    if (signature)
+      await env.DB.prepare(
+        `INSERT INTO mail_signatures(member_id,signature,updated_at) VALUES(?,?,?)
+         ON CONFLICT(member_id) DO UPDATE SET signature=excluded.signature, updated_at=excluded.updated_at`,
+      )
+        .bind(memberId, signature, Date.now())
+        .run()
+    else await env.DB.prepare('DELETE FROM mail_signatures WHERE member_id=?').bind(memberId).run()
+  } catch (error) {
+    if (missingTable(error))
+      throw new HttpError(
+        503,
+        'Signatures need the latest database migration. Ask an administrator to apply it.',
+      )
+    throw error
+  }
+  return json({ ok: true, signature })
+}
+
+// A conversation: this member's own messages with the same base subject and other party.
+async function threadRoute(env: Env, memberId: string, id: string) {
+  const anchor = await env.DB.prepare('SELECT is_read, message FROM mailbox WHERE id=? AND member_id=?')
+    .bind(id, memberId)
+    .first<{ is_read: number; message: string }>()
+  if (!anchor) throw new HttpError(404, 'Message unavailable.')
+  const first = JSON.parse(anchor.message) as Message
+  const key = threadKey(first)
+  // Narrow with the longest word of the base subject, then compare exact keys.
+  const word = baseSubject(first.subject)
+    .split(' ')
+    .reduce((longest, part) => (part.length > longest.length ? part : longest), '')
+  const sms = first.channel === 'sms'
+  const filter = sms
+    ? `${mailboxChannel}='sms'`
+    : `${mailboxChannel}='email' AND instr(lower(json_extract(message,'$.subject')), ?) > 0`
+  const { results } = await env.DB.prepare(
+    `SELECT is_read, message FROM mailbox WHERE member_id=? AND ${filter} ORDER BY position DESC LIMIT ${threadScan}`,
+  )
+    .bind(...(sms ? [memberId] : [memberId, word]))
+    .all<{ is_read: number; message: string }>()
+  const messages = results
+    .map((row) => ({ ...(JSON.parse(row.message) as Message), read: !!row.is_read }))
+    .filter((message) => threadKey(message) === key)
+    .slice(0, threadLimit)
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+  return json({ messages, truncated: results.length === threadScan })
+}
 
 // The channel-aware feed orders both sources by UTC time, then by a stable, source-specific key.
 // Callers without a channel keep their original numeric mailbox positions.
@@ -41,6 +117,7 @@ export async function mailboxRoute(request: Request, env: Env, auth: AuthContext
   const url = new URL(request.url)
   if (request.method === 'POST' && url.pathname === '/api/mail') {
     const input = await readJsonObject(request)
+    if ('signature' in input) return signatureRoute(request, env, member.id, input)
     const id = requiredText(input.id, 'message', 100)
     if (typeof input.read !== 'boolean') throw new HttpError(400, 'Choose a read status.')
     const result = await env.DB.prepare('UPDATE mailbox SET is_read=? WHERE id=? AND member_id=? AND sent=0')
@@ -50,6 +127,13 @@ export async function mailboxRoute(request: Request, env: Env, auth: AuthContext
     return json({ ok: true })
   }
   if (request.method !== 'GET') throw new HttpError(405, 'Use GET.')
+  if (url.pathname === '/api/mail' && url.searchParams.has('signature'))
+    return signatureRoute(request, env, member.id)
+  const thread = url.searchParams.get('thread')
+  if (url.pathname === '/api/mail' && thread !== null) {
+    if (!/^[\w:.-]{1,100}$/.test(thread)) throw new HttpError(400, 'Invalid message.')
+    return threadRoute(env, member.id, thread)
+  }
   const unified = url.searchParams.has('channel')
   const channel = url.searchParams.get('channel') ?? 'all'
   const folder = url.searchParams.get('folder') ?? 'all'
@@ -83,7 +167,9 @@ export async function mailboxRoute(request: Request, env: Env, auth: AuthContext
     params.push(folder === 'read' ? 1 : 0)
   }
   if (search) {
+    // Cc and Bcc are searchable only within the member's own mailbox, which is the only scope here.
     const fields = ['from', 'to', 'subject', 'body'].map((field) => `json_extract(message, '$.${field}')`)
+    fields.push(`coalesce(json_extract(message, '$.cc'), '')`, `coalesce(json_extract(message, '$.bcc'), '')`)
     filters.push(searchFilter(fields, search, params))
   }
   const key = unified ? `${receivedAt} || printf('m%020d',position)` : 'position'

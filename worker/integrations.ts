@@ -40,8 +40,8 @@ type UpdateWorkspace = (
 ) => Promise<unknown>
 
 export interface IntegrationDependencies {
-  readWorkspace(): Promise<Workspace>
-  readScopedWorkspace(): Promise<Workspace>
+  readWorkspace(contactIds?: string[], dealIds?: string[]): Promise<Workspace>
+  readScopedWorkspace(contactIds?: string[], dealIds?: string[]): Promise<Workspace>
   updateWorkspace: UpdateWorkspace
   canAccess(section: Section): boolean
   isAdmin: boolean
@@ -87,10 +87,12 @@ async function createCheckout(request: Request, env: AutomationEnv, deps: Integr
   ) {
     throw new HttpError(400, 'Enter a valid payment amount in dollars and cents.')
   }
-  const workspace = await deps.readScopedWorkspace()
+  const workspace = await deps.readScopedWorkspace([], [dealId])
   const deal = workspace.deals.find(({ id }) => id === dealId)
   if (!deal) throw new HttpError(404, 'Deal unavailable.')
-  const contact = (await deps.readWorkspace()).contacts.find(({ id }) => id === deal.contactId)
+  const contact = (await deps.readWorkspace([deal.contactId])).contacts.find(
+    ({ id }) => id === deal.contactId,
+  )
   if (!contact) throw new HttpError(400, 'Add a contact to this deal before creating a payment link.')
 
   const previous = workspace.payments
@@ -234,7 +236,10 @@ async function handleUnsubscribe(request: Request, env: AutomationEnv, url: URL)
 async function handlePreview(request: Request, env: AutomationEnv, deps: IntegrationDependencies) {
   requireSection(deps, 'Workflows')
   const input = await readJsonObject(request, 65_536)
-  const workspace = await deps.readScopedWorkspace()
+  const workspace = await deps.readScopedWorkspace(
+    typeof input.contactId === 'string' ? [input.contactId] : [],
+    typeof input.dealId === 'string' ? [input.dealId] : [],
+  )
   const draft = input.rule
   let rule = workspace.rules.find(({ id }) => id === input.ruleId)
   if (isObject(draft)) {
@@ -338,7 +343,9 @@ export async function handleIntegrations(
       requireSection(dependencies, 'Workflows')
       const items = await listAutomationOutbox(env, { includeChat: dependencies.isAdmin })
       if (dependencies.isAdmin) return json({ items })
-      const contacts = new Set((await dependencies.readScopedWorkspace()).contacts.map(({ id }) => id))
+      const contacts = new Set(
+        (await dependencies.readScopedWorkspace(items.map((i) => i.contactId))).contacts.map(({ id }) => id),
+      )
       return json({ items: items.filter(({ contactId }) => contacts.has(contactId)) })
     }
     case '/api/automation/preview':

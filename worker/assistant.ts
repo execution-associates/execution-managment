@@ -6,6 +6,7 @@ import { sections } from './access'
 import { clientAdmin, connectedClient } from './studio-client'
 import { canPair, pairedChat } from './paired'
 import { parsePageAnswer } from '../src/site-edit'
+import { draftFormat, parseDraft } from './structured'
 import { sitePrompt } from './site-prompt'
 
 export const endpoints = {
@@ -85,20 +86,32 @@ export async function assistantRoute(
   )
     throw new HttpError(400, 'Use a JPEG or PNG screenshot up to 1.5 MB.')
   const page = sitePrompt(body.siteEdit)
+  const kind =
+    body.operations === true
+      ? 'operations'
+      : body.briefing === true
+        ? 'briefing'
+        : body.report === true
+          ? 'report'
+          : undefined
   const payload = {
     model: env[model],
     max_tokens: 2600,
     messages: [
-      { role: 'system', content: page ?? systemPrompt(auth.state.workspace, section) },
-      ...turns,
+      {
+        role: 'system',
+        content: draftFormat(kind) ?? page ?? systemPrompt(auth.state.workspace, section, auth.state),
+      },
+      ...(kind ? [] : turns),
       {
         role: 'user',
-        content: image
-          ? [
-              { type: 'text', text: message },
-              { type: 'image_url', image_url: { url: image } },
-            ]
-          : message,
+        content:
+          image && !kind
+            ? [
+                { type: 'text', text: message },
+                { type: 'image_url', image_url: { url: image } },
+              ]
+            : message,
       },
     ],
   }
@@ -129,6 +142,7 @@ export async function assistantRoute(
   }
   if (typeof answer !== 'string') throw new HttpError(502, 'The model did not return an answer.')
   try {
+    if (kind) return json(parseDraft(kind, answer))
     return json(page ? parsePageAnswer(answer) : parseSuggestion(answer, auth.state.workspace))
   } catch {
     throw new HttpError(

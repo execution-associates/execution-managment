@@ -49,6 +49,9 @@ function setup(optedOut = false) {
     TWILIO_API_KEY_SECRET: 'secret',
     TWILIO_MESSAGING_SERVICE_SID: 'MG' + '2'.repeat(32),
     DB: {
+      async batch([state]) {
+        return [{ results: [await state.first()] }, { results: [] }, { results: [] }]
+      },
       prepare(query) {
         return {
           bind() {

@@ -1,5 +1,7 @@
 import type { Contact, Rule } from './model'
 import { channelProviders, validateWorkflowDraft } from './workflow-template'
+import { flowGroupOf, matchesStage } from './workflow-conditions'
+export { flowGroupOf }
 
 // The visual builder stores nothing of its own. A flow is a group of ordinary
 // workflow rules: the group lives in the rule ID, the flow and branch labels
@@ -67,7 +69,6 @@ export const exampleContact: Contact = {
 export const flowLimits = { branches: 6, steps: 10, name: 50, label: 40, delay: 525_600 }
 
 const separator = ' › '
-const flowRuleId = /^flow_([0-9a-f]{12})_[0-9a-f]{12}$/
 
 export interface FlowStep {
   /** Also the ID of the rule this step compiles to. */
@@ -78,6 +79,8 @@ export interface FlowStep {
   body: string
   /** Minutes after the previous step, or after the trigger for the first step. */
   waitMinutes: number
+  replyMode?: Rule['replyMode']
+  replyMemberId?: string
   enabled: boolean
 }
 
@@ -85,6 +88,8 @@ export interface FlowBranch {
   id: string
   label: string
   stageId: string
+  excludeStage?: boolean
+  otherwise?: boolean
   minimumAmount?: number
   steps: FlowStep[]
 }
@@ -114,10 +119,6 @@ function hex() {
 
 function cleanLabel(value: string) {
   return value.replaceAll('›', ' ').replace(/\s+/g, ' ').trim()
-}
-
-export function flowGroupOf(ruleId: string) {
-  return flowRuleId.exec(ruleId)?.[1]
 }
 
 export function flowHasFilters(trigger: Rule['trigger']) {
@@ -188,6 +189,12 @@ export function compileFlow(flow: Flow, current: readonly Rule[] = []): Rule[] {
         enabled: enabled.get(step.id) ?? false,
       }
       if (filters && branch.minimumAmount !== undefined) rule.minimumAmount = branch.minimumAmount
+      if (filters && branch.excludeStage) rule.excludeStage = true
+      if (filters && branch.otherwise) rule.otherwise = true
+      if (step.replyMode) {
+        rule.replyMode = step.replyMode
+        rule.replyMemberId = step.replyMemberId
+      }
       return rule
     })
   })
@@ -209,11 +216,19 @@ export function flowsFromRules(rules: readonly Rule[]): Flow[] {
     for (const rule of members) {
       const parts = rule.name.split(separator)
       const label = parts.length >= 3 ? parts[1] : ''
-      const key = JSON.stringify([rule.stageId, rule.minimumAmount ?? null, label])
+      const key = JSON.stringify([
+        rule.stageId,
+        !!rule.excludeStage,
+        !!rule.otherwise,
+        rule.minimumAmount ?? null,
+        label,
+      ])
       let entry = branches.get(key)
       if (!entry) {
         const branch = newBranch(label || `Branch ${branches.size + 1}`)
         branch.stageId = rule.stageId
+        if (rule.excludeStage) branch.excludeStage = true
+        if (rule.otherwise) branch.otherwise = true
         if (rule.minimumAmount !== undefined) branch.minimumAmount = rule.minimumAmount
         entry = { branch, delays: [] }
         branches.set(key, entry)
@@ -226,6 +241,7 @@ export function flowsFromRules(rules: readonly Rule[]): Flow[] {
         body: rule.body,
         waitMinutes: 0,
         enabled: rule.enabled,
+        ...(rule.replyMode && { replyMode: rule.replyMode, replyMemberId: rule.replyMemberId }),
       })
       entry.delays.push(
         Number.isFinite(rule.delayMinutes)
@@ -278,6 +294,18 @@ export function flowProblems(flow: Flow): FlowProblem[] {
   if (!flow.branches.length) problems.push({ message: 'Add a branch.' })
   if (flow.branches.length > flowLimits.branches)
     problems.push({ message: `A flow can have up to ${flowLimits.branches} branches.` })
+  const fallbacks = flow.branches.filter((branch) => branch.otherwise)
+  if (fallbacks.length > 1) problems.push({ message: 'Use only one Otherwise branch per flow.' })
+  if (
+    fallbacks.length &&
+    (fallbacks.length === flow.branches.length ||
+      flow.branches.some(
+        (branch) => !branch.otherwise && !branch.stageId && branch.minimumAmount === undefined,
+      ))
+  )
+    problems.push({
+      message: 'Otherwise needs at least one other branch, with a filter on each other branch.',
+    })
   const rules = new Map(compileFlow(flow).map((rule) => [rule.id, rule]))
   for (const branch of flow.branches) {
     const branchId = branch.id
@@ -309,14 +337,13 @@ export function flowProblems(flow: Flow): FlowProblem[] {
 }
 
 function stagesCanCoincide(flow: Flow, a: FlowBranch, b: FlowBranch) {
-  return !flowHasFilters(flow.trigger) || !a.stageId || !b.stageId || a.stageId === b.stageId
+  if (a.otherwise || b.otherwise) return false
+  if (!flowHasFilters(flow.trigger) || !a.stageId || !b.stageId || (a.excludeStage && b.excludeStage))
+    return true
+  return a.excludeStage || b.excludeStage ? a.stageId !== b.stageId : a.stageId === b.stageId
 }
 
-/**
- * The other branches that one event can start together with this one. The
- * filters are "stage is" and "amount is at least", so there is no "otherwise"
- * branch: two branches exclude each other only when they name different stages.
- */
+/** The other branches that one event can start together with this one. */
 export function coincidingBranches(flow: Flow, branchId: string): FlowBranch[] {
   const branch = flow.branches.find(({ id }) => id === branchId)
   if (!branch) return []
@@ -326,11 +353,17 @@ export function coincidingBranches(flow: Flow, branchId: string): FlowBranch[] {
 /** Which branches an example event starts, using the same filters as delivery. */
 export function evaluateBranches(flow: Flow, scenario: FlowScenario) {
   const payment = flow.trigger === 'payment.received'
-  return flow.branches.map((branch) => {
+  function evaluate(branch: FlowBranch) {
     if (!flowHasFilters(flow.trigger))
       return { branchId: branch.id, runs: true, reason: 'Runs for every new contact.' }
-    if (branch.stageId && branch.stageId !== scenario.stageId)
-      return { branchId: branch.id, runs: false, reason: 'The event is in a different stage.' }
+    if (!matchesStage(branch, scenario.stageId))
+      return {
+        branchId: branch.id,
+        runs: false,
+        reason: branch.excludeStage
+          ? 'The stage is missing or excluded.'
+          : 'The event is in a different stage.',
+      }
     if (branch.minimumAmount !== undefined) {
       const amount = payment ? scenario.amount : scenario.dealValue
       if (amount === undefined || amount < branch.minimumAmount)
@@ -341,6 +374,16 @@ export function evaluateBranches(flow: Flow, scenario: FlowScenario) {
         }
     }
     return { branchId: branch.id, runs: true, reason: 'The stage and amount match.' }
+  }
+  const regular = flow.branches.filter((branch) => !branch.otherwise)
+  const fallback = regular.length > 0 && !regular.some((branch) => evaluate(branch).runs)
+  return flow.branches.map((branch) => {
+    if (!branch.otherwise) return evaluate(branch)
+    return {
+      branchId: branch.id,
+      runs: fallback,
+      reason: fallback ? 'No other branch matches.' : 'Another branch matches or no filters are defined.',
+    }
   })
 }
 

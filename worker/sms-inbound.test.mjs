@@ -5,8 +5,9 @@ import { join } from 'node:path'
 import { build } from 'esbuild'
 import { Miniflare } from 'miniflare'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { openDatabase } from '../vm/storage.mjs'
-import { isAutomationOptedOut } from './automation'
+import { localFiles, openDatabase } from '../vm/storage.mjs'
+import { enqueueAutomation, isAutomationOptedOut, listAutomationOutbox } from './automation'
+import { storeInboundEmail } from './files'
 import { initializeWorkspace, writeWorkspace } from './platform'
 import runtime from './runtime'
 
@@ -121,6 +122,62 @@ describe('Twilio SMS on SQLite', () => {
     expect((await submit()).status).toBe(200)
     expect(await (await admin('mail/count')).json()).toEqual({ unread: 0 })
     expect(await messages()).toHaveLength(1)
+  })
+
+  it('cancels only same-channel follow-ups on verified inbound SMS and stored email', async () => {
+    env.FILES = localFiles(directory)
+    env.AUTOMATION_SEND_ENABLED = 'true'
+    const { workspace } = await initializeWorkspace(env)
+    const contact = {
+      id: 'contact',
+      name: 'Ada',
+      email: 'ada@example.org',
+      phone: incoming.From,
+      emailConsent: true,
+      smsConsent: true,
+    }
+    workspace.contacts = [contact]
+    workspace.rules = ['sms', 'email'].map((channel) => ({
+      id: channel,
+      name: 'Follow-up',
+      trigger: 'contact.created',
+      channel,
+      provider: channel === 'sms' ? 'twilio' : 'cloudflare',
+      subject: 'Example',
+      body: 'Following up',
+      stageId: '',
+      delayMinutes: 60,
+      enabled: true,
+      replyMode: 'unless-reply',
+      replyMemberId: 'administrator',
+    }))
+    const state = async () =>
+      Object.fromEntries((await listAutomationOutbox(env)).map((row) => [row.channel, row.status]))
+    expect(
+      await enqueueAutomation(env, workspace, {
+        id: 'welcome',
+        trigger: 'contact.created',
+        contactId: contact.id,
+      }),
+    ).toBe(2)
+    expect(await state()).toEqual({ sms: 'queued', email: 'queued' })
+    expect((await submit()).status).toBe(200)
+    expect(await state()).toEqual({ sms: 'skipped', email: 'queued' })
+    const raw = new TextEncoder().encode(
+      `From: ${contact.email}\r\nTo: ${env.ADMIN_EMAIL}\r\nSubject: Hello\r\n\r\nHi`,
+    ).buffer
+    await storeInboundEmail(
+      env,
+      {
+        recipient: env.ADMIN_EMAIL,
+        sender: contact.email,
+        subject: 'Hello',
+        contentType: 'text/plain',
+        transferEncoding: '7bit',
+      },
+      raw,
+    )
+    expect(await state()).toEqual({ sms: 'skipped', email: 'skipped' })
   })
 
   it('rejects invalid signatures, changes to signed content, wrong routing and malformed payloads', async () => {

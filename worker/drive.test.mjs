@@ -5,6 +5,7 @@ import { Miniflare } from 'miniflare'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { openDatabase } from '../vm/storage.mjs'
 import { driveRoute } from './drive'
+import { archive } from './file-recovery'
 
 const members = ['alice', 'bob', 'admin', 'inbox'].map((id) => ({
   id,
@@ -71,9 +72,14 @@ describe.each(['VM SQLite', 'Cloudflare D1'])('Personal drive on %s', (adapter) 
   })
   beforeEach(async () => {
     await db.batch([
-      ...['member_drives', 'workspace_state', 'workspace_files', 'member_sessions'].map((table) =>
-        db.prepare('DELETE FROM ' + table),
-      ),
+      ...[
+        'member_drives',
+        'workspace_state',
+        'workspace_files',
+        'member_sessions',
+        'file_recovery',
+        'file_cleanup',
+      ].map((table) => db.prepare('DELETE FROM ' + table)),
       db
         .prepare("INSERT INTO workspace_state VALUES (1, ?, 1, 'seed', '2026')")
         .bind(JSON.stringify(workspace)),
@@ -88,9 +94,9 @@ describe.each(['VM SQLite', 'Cloudflare D1'])('Personal drive on %s', (adapter) 
     ])
   })
 
-  async function call(member, input, snapshot = state, DB = db) {
+  async function call(member, input, snapshot = state, DB = db, space = '') {
     const request = new Request(
-      'https://example.org/api/drive',
+      'https://example.org/api/drive' + space,
       input === undefined
         ? {}
         : {
@@ -108,6 +114,68 @@ describe.each(['VM SQLite', 'Cloudflare D1'])('Personal drive on %s', (adapter) 
     expect(response.headers.get('Cache-Control')).toBe('no-store')
     return response.json()
   }
+
+  it('keeps team folders separate and rejects private files and unauthorized moves', async () => {
+    const team = (member, input) => call(member, input, state, db, '?space=team')
+    await expect(team(alice, create('Private'))).rejects.toMatchObject({ status: 403 })
+    const {
+      folders: [{ id }],
+    } = await team(admin, create('Launch'))
+    expect(await call(admin)).toEqual(empty)
+    await expect(team(admin, file('private', id, false))).rejects.toMatchObject({ status: 404 })
+    await expect(team(alice, file('shared', id, false))).rejects.toMatchObject({ status: 403 })
+    await expect(team(bob, file('shared', id, true))).rejects.toMatchObject({ status: 400 })
+    await team(bob, file('shared', id, false))
+    expect((await team(alice)).items).toEqual([{ fileId: 'shared', folderId: id, starred: false }])
+    await expect(team(inbox)).rejects.toMatchObject({ status: 403 })
+  })
+
+  it('archives only committed changes and queues a trash purge with every previous version', async () => {
+    const env = { DB: db }
+    const entry = {
+      id: 'receipt-test',
+      ownerId: alice.id,
+      name: 'Report.docx',
+      type: 'application/octet-stream',
+      size: 10,
+    }
+    await db.batch([
+      ...archive(env, entry, 'old', 'version', 'seed'),
+      ...archive(env, entry, 'new', 'trash', 'seed'),
+      ...archive(env, entry, 'stale', 'trash', 'lost-race'),
+    ])
+    const recovery = (member, body) => call(member, body, state, db, '?space=recovery')
+    expect((await recovery(bob)).items).toHaveLength(0)
+    const { items } = await recovery(alice)
+    expect(items).toHaveLength(1)
+    expect(items[0]).not.toHaveProperty('blob_id')
+    const purge = { action: 'purge', id: items[0].id }
+    await expect(recovery(bob, purge)).rejects.toMatchObject({ status: 404 })
+    await recovery(alice, purge)
+    await expect(recovery(alice, purge)).rejects.toMatchObject({ status: 404 })
+    expect((await db.prepare('SELECT id FROM file_cleanup ORDER BY id').all()).results).toEqual([
+      { id: 'new' },
+      { id: 'old' },
+    ])
+    expect((await db.prepare('SELECT id FROM file_recovery').all()).results).toHaveLength(0)
+  })
+
+  it('paginates Trash without returning expired or other members’ entries', async () => {
+    await db
+      .prepare(
+        `WITH RECURSIVE counter(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM counter WHERE n<53)
+      INSERT INTO file_recovery SELECT 'r'||n,'b'||n,'f'||n,CASE n WHEN 53 THEN 'bob' ELSE 'alice' END,
+      'sample','text/plain',1,'trash',n,CASE n WHEN 52 THEN 1 ELSE 9999999999999 END FROM counter`,
+      )
+      .run()
+    const trash = (page) => call(alice, undefined, state, db, '?space=recovery&page=' + page)
+    const first = await trash(1)
+    expect(first.items).toHaveLength(50)
+    expect(first.more).toBe(true)
+    expect(first.items[0].id).toBe('r51')
+    expect(await trash(2)).toMatchObject({ items: [{ id: 'r1' }], more: false })
+    await expect(trash(-1)).rejects.toMatchObject({ status: 400 })
+  })
 
   it('lets each member independently organize shared files without editing the workspace', async () => {
     expect(await call(alice)).toEqual(empty)

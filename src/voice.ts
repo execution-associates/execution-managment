@@ -12,6 +12,7 @@ export type VoiceInfo = {
     account: string
     transfer: string
     daily: number
+    contactActivity?: boolean
     enabled: boolean
   }
   calls: number

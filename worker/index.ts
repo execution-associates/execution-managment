@@ -1,3 +1,11 @@
+import { crmRoute } from './crm'
+import { importRoute } from './import'
+import { briefingRoute } from './briefing'
+import { manageFeeds, serveFeed } from './report-feeds'
+import { operationsRoute } from './operations'
+import { reportsRoute } from './reports'
+import { importSourceRoute } from './import-sources'
+import { addRecords } from './records'
 import { supportAdmin, supportCli, dispatchSupport, receiveSupport, publicSupport } from './support'
 import { metaWebhook } from './support-channels'
 import { incomingVoice, voiceAdmin, pruneVoice } from './voice'
@@ -47,15 +55,25 @@ import {
   mutateWorkspace,
   readWorkspace,
   requireWorkspace,
-  snapshot,
+  fullSnapshot,
   writeWorkspace,
 } from './platform'
 
 function integrationDependencies(env: Env, auth?: AuthContext): IntegrationDependencies {
-  const read = async () => (await requireWorkspace(env)).workspace
+  const read = async (contacts: string[] = [], deals: string[] = []) => {
+    const ws = (await requireWorkspace(env)).workspace
+    await addRecords(env, ws, contacts, deals)
+    return ws
+  }
   return {
     readWorkspace: read,
-    readScopedWorkspace: auth ? async () => scopeWorkspace(auth.state.workspace, auth.member) : read,
+    readScopedWorkspace: auth
+      ? async (contacts = [], deals = []) => {
+          const ws = auth.state.workspace
+          await addRecords(env, ws, contacts, deals)
+          return scopeWorkspace(ws, auth.member)
+        }
+      : read,
     updateWorkspace: (update) => mutateWorkspace(env, update),
     canAccess: integrationAccess(auth?.member),
     isAdmin: auth?.member.role === 'admin',
@@ -71,23 +89,72 @@ function integrationDependencies(env: Env, auth?: AuthContext): IntegrationDepen
 }
 
 async function workspaceRoute(request: Request, env: Env, auth: AuthContext) {
-  if (request.method === 'GET') return json(snapshot(auth.state, auth.member))
+  if (request.method === 'GET') return json(await fullSnapshot(env, auth.state, auth.member))
   if (request.method !== 'PUT') throw new HttpError(405, 'Use GET or PUT.')
-  const body = await readJsonObject(request, 1_600_000)
+  const body = await readJsonObject(request, 4_000_000)
   if (typeof body.revision !== 'number' || !Number.isSafeInteger(body.revision) || body.revision < 0) {
     throw new HttpError(400, 'A workspace revision is required.')
   }
   if (body.revision !== auth.state.revision)
     throw new HttpError(409, 'The workspace changed. Refresh and try again.')
   const incoming = validateWorkspace(body.workspace)
+  const base = auth.state.workspace
+  const linkIds = [
+    ...new Set(
+      incoming.projects
+        .filter(
+          (p) =>
+            p.dealId &&
+            !base.deals.some((d) => d.id === p.dealId) &&
+            !base.projects.some((old) => old.id === p.id && old.dealId === p.dealId),
+        )
+        .map((p) => p.dealId),
+    ),
+  ]
+  if (linkIds.length) {
+    const original = scopeWorkspace(
+      { ...base, contacts: [...base.contacts], deals: [...base.deals] },
+      auth.member,
+    )
+    await addRecords(env, base, [], linkIds)
+    const expanded = scopeWorkspace(base, auth.member)
+    if (
+      linkIds.some(
+        (id) => !expanded.deals.some((d) => d.id === id) && !incoming.deals.some((d) => d.id === id),
+      )
+    )
+      throw new HttpError(400, 'Choose an accessible deal for this project.')
+    incoming.deals.push(
+      ...expanded.deals.filter(
+        (d) =>
+          !original.deals.some((old) => old.id === d.id) && !incoming.deals.some((row) => row.id === d.id),
+      ),
+    )
+    incoming.contacts.push(
+      ...expanded.contacts.filter(
+        (c) =>
+          !original.contacts.some((old) => old.id === c.id) &&
+          !incoming.contacts.some((row) => row.id === c.id),
+      ),
+    )
+  }
   const merged = mergeScopedWorkspace(auth.state.workspace, incoming, auth.member)
+  const { workspace, contactCount = 0, dealCount = 0 } = auth.state
+  if (
+    (contactCount > workspace.contacts.length || dealCount > workspace.deals.length) &&
+    (['contacts', 'deals'] as const).some((k) => {
+      const old = new Set<unknown>(workspace[k])
+      return merged[k].length !== old.size || merged[k].some((r) => !old.has(r))
+    })
+  )
+    throw new HttpError(409, 'Use the contact or deal editor to change paged records. Refresh to continue.')
   const next = await writeWorkspace(env, auth.state, merged, {
     sessionHash: auth.sessionHash,
     retainSessionFor: auth.member.id,
   })
   if (!next) throw new HttpError(409, 'The workspace changed. Refresh and try again.')
   const member = merged.members.find((item) => item.id === auth.member.id && item.active)
-  return json(snapshot(next, member ?? auth.member))
+  return json(await fullSnapshot(env, next, member ?? auth.member))
 }
 
 async function api(request: Request, env: Env, pathname: string) {
@@ -106,6 +173,8 @@ async function api(request: Request, env: Env, pathname: string) {
     )
   }
   requireSameOrigin(request)
+  const feed = pathname.match(/^\/api\/report-data\/([a-f0-9-]{36})\.(csv|json)$/)
+  if (feed) return serveFeed(request, env, feed[1], feed[2])
   if (pathname === '/api/studio-runner') return studioRunner(request, env)
   if (pathname === '/api/health') {
     if (request.method !== 'GET') throw new HttpError(405, 'Use GET.')
@@ -123,6 +192,14 @@ async function api(request: Request, env: Env, pathname: string) {
   }
 
   const auth = await authenticate(request, env)
+  if (pathname === '/api/briefing') return briefingRoute(request, env, auth)
+  if (pathname === '/api/reports/feeds') return manageFeeds(request, env, auth)
+  if (pathname === '/api/reports/operations') return operationsRoute(request, env, auth)
+  if (pathname === '/api/reports') return reportsRoute(request, env, auth)
+  if (pathname === '/api/import') return importRoute(request, env, auth)
+  if (pathname === '/api/import/source') return importSourceRoute(request, env, auth)
+  const record = pathname.match(/^\/api\/(contacts|deals)(?:\/([\w.-]{1,100}))?$/)
+  if (record) return crmRoute(request, env, auth, record[1] === 'contacts' ? 'contacts' : 'deals', record[2])
   if (pathname === '/api/voice') return voiceAdmin(request, env, auth)
   if (pathname === '/api/support') return supportAdmin(request, env, auth)
   if (pathname === '/api/diagnostics' || pathname.startsWith('/api/diagnostics/'))
@@ -182,7 +259,11 @@ export async function runScheduled(env: Env) {
       pruneVoice(env),
       dispatchSupport(env),
       dispatchAutomation(env, state.workspace, {
-        readWorkspace: async () => (await requireWorkspace(env)).workspace,
+        readWorkspace: async (contactId, dealId) => {
+          const ws = (await requireWorkspace(env)).workspace
+          await addRecords(env, ws, [contactId], dealId ? [dealId] : [])
+          return ws
+        },
       }).then(() => undefined),
       dispatchSocialPosts(env, state.workspace, (update) => mutateWorkspace(env, update)),
       pruneSocialMedia(env, state.workspace),

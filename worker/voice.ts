@@ -116,6 +116,7 @@ export async function voiceAdmin(
           secret,
           transfer,
           daily,
+          contactActivity: body.contactActivity === true,
           enabled: false,
           connection: crypto.randomUUID(),
         }
@@ -127,6 +128,7 @@ export async function voiceAdmin(
           (body.provider !== current.provider ||
             body.number !== current.number ||
             body.transfer !== current.transfer ||
+            !!body.contactActivity !== !!current.contactActivity ||
             body.daily !== current.daily)
         )
           throw new HttpError(409, 'Reload the saved phone setup before enabling calls.')
@@ -148,6 +150,7 @@ export async function voiceAdmin(
         account: config.account,
         transfer: config.transfer,
         daily: config.daily,
+        contactActivity: !!config.contactActivity,
         enabled: config.enabled,
       }
     : undefined
@@ -162,6 +165,9 @@ export async function voiceAdmin(
 }
 export async function pruneVoice(env: Env) {
   await env.DB.batch([
+    env.DB.prepare("DELETE FROM crm_activity WHERE kind='call' AND at<?").bind(
+      new Date(Date.now() - 30 * day).toISOString(),
+    ),
     env.DB.prepare('DELETE FROM voice_receipts WHERE received<?').bind(Date.now() - lifetime),
     env.DB.prepare(
       "UPDATE voice_calls SET history='[]',status='ended' WHERE started<? AND status IN ('active','thinking')",
@@ -215,6 +221,19 @@ export async function incomingVoice(request: Request, env: Env, provider: Carrie
       .bind(id, provider, now, revision, config.connection, today(), config.daily)
       .first()
     if (!row) return end()
+    if (config.contactActivity) {
+      // Caller ID alone is not proof of identity. Never expose a contact to the caller or model.
+      await env.DB.prepare(
+        "INSERT INTO crm_activity (contact_id,at,kind,text) SELECT min(id),?,'call',? FROM crm_contacts WHERE phone=? HAVING count(*)=1",
+      )
+        .bind(
+          new Date(now).toISOString(),
+          'Inbound call via ' + (provider === 'twilio' ? 'Twilio' : 'Vonage'),
+          from.replace(/^\+/, ''),
+        )
+        .run()
+        .catch(() => console.warn('Call activity could not be recorded.'))
+    }
     return reply({
       say: 'Hello. I am an AI assistant. Your speech is processed to answer questions. Say human or press zero for our team. How can I help?',
       next,

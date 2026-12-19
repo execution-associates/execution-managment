@@ -13,6 +13,7 @@ import {
   FolderInput,
   FolderPlus,
   HardDrive,
+  History,
   LayoutGrid,
   List,
   LockKeyhole,
@@ -28,6 +29,7 @@ import {
 import { newId, type FileEntry, type PageProps } from '../model'
 import { searchDestination } from '../workspace-search'
 import { api, Modal, PageHeader, sessionFetch } from '../ui'
+import FileRecovery from './FileRecovery'
 import {
   demoDrive,
   descendantIds,
@@ -138,6 +140,13 @@ export default function Files({
   const [query, setQuery] = useState('')
   const [scope, setScope] = useState<DriveScope>('all')
   const [view, setView] = useState<DriveView>('drive')
+  const [recovery, setRecovery] = useState<string>()
+  const team = !demo && view === 'shared'
+  const folderView = team || view === 'drive'
+  const manage = !team || me.role !== 'member'
+  const destination = team ? 'shared' : 'drive'
+  const endpoint = team ? 'drive?space=team' : 'drive'
+  const rootName = team ? 'Team folders' : 'My Drive'
   const [folderId, setFolderId] = useState('')
   const [sort, setSort] = useState<'date' | 'name'>('date')
   const [layout, setLayout] = useState<'list' | 'grid'>(storedLayout)
@@ -184,7 +193,7 @@ export default function Files({
       return
     }
     let current = true
-    api<unknown>('drive')
+    api<unknown>(endpoint)
       .then((value) => {
         if (!current) return
         setDrive(parseDrive(value))
@@ -196,7 +205,7 @@ export default function Files({
     return () => {
       current = false
     }
-  }, [demo, me.id, revision])
+  }, [demo, me.id, revision, endpoint])
 
   // A search result opens in the folder that holds the file.
   useEffect(() => {
@@ -225,22 +234,32 @@ export default function Files({
   const fileIds = useMemo(() => new Set(data.files.map((file) => file.id)), [data.files])
   const currentFolder = folders && drive.folders.some((folder) => folder.id === folderId) ? folderId : ''
   const crumbs = folders ? folderPath(drive.folders, currentFolder) : []
-  const contents = driveContents(data.files, folders ? drive : emptyDrive(), {
-    view,
-    folderId: currentFolder,
-    query,
-    scope,
-    memberId: me.id,
-    sort,
-  })
+  const contents = driveContents(
+    team ? data.files.filter((file) => file.shared) : data.files,
+    folders ? drive : emptyDrive(),
+    {
+      view: team ? 'drive' : view,
+      folderId: currentFolder,
+      query,
+      scope,
+      memberId: me.id,
+      sort,
+    },
+  )
   const searching = Boolean(query.trim())
   const demoUsage = data.files.reduce((sum, file) => (file.ownerId === me.id ? sum + file.size : sum), 0)
   const used = demo ? demoUsage : storedUsage
   const quota = me.quotaGB.toLocaleString() + ' GiB'
-  const uploadFolder = folders && view === 'drive' && !searching ? currentFolder : ''
-  const folderName = (id: string) => drive.folders.find((folder) => folder.id === id)?.name ?? 'My Drive'
+  const uploadFolder = folders && folderView && !searching ? currentFolder : ''
+  const folderName = (id: string) => drive.folders.find((folder) => folder.id === id)?.name ?? rootName
 
   function navigate(nextView: DriveView, nextFolder = '') {
+    if (working) return
+    if (!demo && team !== (nextView === 'shared')) {
+      setDriveState('loading')
+      setDrive(emptyDrive())
+      setScope('all')
+    }
     setView(nextView)
     setFolderId(nextFolder)
     setQuery('')
@@ -258,7 +277,7 @@ export default function Files({
   }
 
   async function driveRequest(action: DriveAction) {
-    const next = demo ? demoDrive(me.id, action, fileIds) : parseDrive(await api<unknown>('drive', action))
+    const next = demo ? demoDrive(me.id, action, fileIds) : parseDrive(await api<unknown>(endpoint, action))
     setDrive(next)
     return next
   }
@@ -333,7 +352,7 @@ export default function Files({
     setWorking(true)
     setError('')
     const failures: string[] = []
-    const target = uploadFolder
+    const target = team && !visibility ? '' : uploadFolder
     const placed: string[] = []
     let uploaded = 0
     const uploadedDemo: { entry: FileEntry; file: File }[] = []
@@ -395,7 +414,7 @@ export default function Files({
             else
               setDrive(
                 parseDrive(
-                  await api<unknown>('drive', { action: 'file', fileId, folderId: target, starred: false }),
+                  await api<unknown>(endpoint, { action: 'file', fileId, folderId: target, starred: false }),
                 ),
               )
           } catch {
@@ -440,7 +459,7 @@ export default function Files({
         await refresh()
       }
       setRemoving(null)
-      notify('File removed')
+      notify(demo ? 'File removed' : 'Moved to Trash')
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'The file could not be removed.')
     } finally {
@@ -472,7 +491,8 @@ export default function Files({
 
   function dragProps(id: string) {
     return {
-      draggable: folders && !working,
+      draggable:
+        folders && !working && (manage || data.files.some((f) => f.id === id && f.ownerId === me.id)),
       onDragStart: (event: DragEvent) => {
         event.dataTransfer.setData(dragType, id)
         event.dataTransfer.effectAllowed = 'move'
@@ -507,12 +527,14 @@ export default function Files({
   }
 
   function fileActions(file: FileEntry) {
+    const canMove = folders && (manage || file.ownerId === me.id)
+    const canLocate = folders && itemFor(drive, file.id).folderId && (searching || !folderView)
     const starred = itemFor(drive, file.id).starred
     const kind = officeKind(file.name)
     const menuId = 'file:' + file.id
     return (
       <div className="work-inline drive-actions">
-        {folders && (
+        {folders && !team && (
           <button
             className="work-icon-button drive-star"
             aria-label={(starred ? 'Unstar ' : 'Star ') + file.name}
@@ -557,7 +579,7 @@ export default function Files({
             <Trash2 size={15} />
           </button>
         )}
-        {(folders || (kind && !demo)) && (
+        {(canMove || canLocate || (kind && !demo)) && (
           <div className="drive-menu-anchor" data-drive-menu>
             <button
               className="work-icon-button"
@@ -593,7 +615,19 @@ export default function Files({
                     <Pencil size={14} /> Open here
                   </button>
                 )}
-                {folders && (
+                {kind && !demo && file.ownerId === me.id && (
+                  <button
+                    role="menuitem"
+                    onClick={() => {
+                      setMenu(undefined)
+                      setRecovery(file.id)
+                    }}
+                  >
+                    <History size={14} />
+                    Version history
+                  </button>
+                )}
+                {canMove && (
                   <button
                     role="menuitem"
                     disabled={working}
@@ -606,8 +640,11 @@ export default function Files({
                     <FolderInput size={14} /> Move to…
                   </button>
                 )}
-                {folders && itemFor(drive, file.id).folderId && (searching || view !== 'drive') && (
-                  <button role="menuitem" onClick={() => navigate('drive', itemFor(drive, file.id).folderId)}>
+                {canLocate && (
+                  <button
+                    role="menuitem"
+                    onClick={() => navigate(destination, itemFor(drive, file.id).folderId)}
+                  >
                     <Folder size={14} /> Show file location
                   </button>
                 )}
@@ -620,6 +657,7 @@ export default function Files({
   }
 
   function folderActions(folder: DriveFolder) {
+    if (!manage) return null
     const menuId = 'folder:' + folder.id
     return (
       <div className="work-inline drive-actions">
@@ -705,7 +743,7 @@ export default function Files({
     const location = itemFor(drive, file.id).folderId
     const parts = [bytesLabel(file.size)]
     if (owner && file.ownerId !== me.id) parts.push(owner.name)
-    if (folders && (searching || view !== 'drive')) parts.push('in ' + folderName(location))
+    if (folders && (searching || !folderView)) parts.push('in ' + folderName(location))
     return parts.join(' · ')
   }
 
@@ -745,7 +783,7 @@ export default function Files({
         description="Organize files in folders, create documents and spreadsheets, and export to Word (.docx) or Excel (.xlsx)."
         actions={
           <>
-            {folders && (
+            {folders && manage && (
               <button
                 className="btn"
                 disabled={working}
@@ -757,50 +795,53 @@ export default function Files({
                 <FolderPlus size={16} /> New folder
               </button>
             )}
-            {(['docx', 'xlsx'] as const).map((kind) => {
-              const title = kind === 'docx' ? 'New document' : 'New spreadsheet'
-              const Icon = kind === 'docx' ? FileText : Sheet
-              const folder = uploadFolder && !searching ? '?folder=' + encodeURIComponent(uploadFolder) : ''
-              return (
-                <span key={kind} className="drive-new">
-                  {!demo && (
-                    <a
-                      className="btn"
-                      href={officeHref(kind) + folder}
-                      target="_blank"
-                      rel="noopener"
-                      aria-label={title + ' in a new tab'}
-                      title={title + ' in a new tab'}
-                    >
-                      <Icon size={16} />
-                      {title}
-                      <ExternalLink size={14} />
-                    </a>
-                  )}
-                  <button
-                    className={demo ? 'btn' : 'btn drive-tab-link'}
-                    disabled={working}
-                    onClick={() => setEditor(blankFile(kind))}
-                    aria-label={demo ? title : title + ' here'}
-                    title={demo ? title : 'Quick edit here'}
-                  >
-                    {demo ? (
-                      <>
+            {!team &&
+              (['docx', 'xlsx'] as const).map((kind) => {
+                const title = kind === 'docx' ? 'New document' : 'New spreadsheet'
+                const Icon = kind === 'docx' ? FileText : Sheet
+                const folder = uploadFolder && !searching ? '?folder=' + encodeURIComponent(uploadFolder) : ''
+                return (
+                  <span key={kind} className="drive-new">
+                    {!demo && (
+                      <a
+                        className="btn"
+                        href={officeHref(kind) + folder}
+                        target="_blank"
+                        rel="noopener"
+                        aria-label={title + ' in a new tab'}
+                        title={title + ' in a new tab'}
+                      >
                         <Icon size={16} />
                         {title}
-                      </>
-                    ) : (
-                      <Pencil size={14} />
+                        <ExternalLink size={14} />
+                      </a>
                     )}
-                  </button>
-                </span>
-              )
-            })}
+                    <button
+                      className={demo ? 'btn' : 'btn drive-tab-link'}
+                      disabled={working}
+                      onClick={() => setEditor(blankFile(kind))}
+                      aria-label={demo ? title : title + ' here'}
+                      title={demo ? title : 'Quick edit here'}
+                    >
+                      {demo ? (
+                        <>
+                          <Icon size={16} />
+                          {title}
+                        </>
+                      ) : (
+                        <Pencil size={14} />
+                      )}
+                    </button>
+                  </span>
+                )
+              })}
             <button className="btn primary" disabled={working} onClick={() => picker.current?.click()}>
               <Upload size={16} />{' '}
               {working && !removing && !folderDialog && !moving && !removingFolder
                 ? 'Working…'
-                : 'Upload files'}
+                : team
+                  ? 'Upload shared files'
+                  : 'Upload files'}
             </button>
           </>
         }
@@ -814,47 +855,54 @@ export default function Files({
         onChange={(event) => {
           const files = Array.from(event.currentTarget.files ?? [])
           event.currentTarget.value = ''
-          void upload(files)
+          void upload(files, team || shared)
         }}
       />
 
-      <div
-        className="work-file-drop"
-        data-active={dragging}
-        onDragOver={(event) => {
-          if (!event.dataTransfer.types.includes('Files')) return
-          event.preventDefault()
-          event.dataTransfer.dropEffect = working ? 'none' : 'copy'
-          if (!working) setDragging(true)
-        }}
-        onDragLeave={(event) => {
-          if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget))
+      {team ? (
+        <p className="work-muted work-small">
+          Everyone with Files access sees these folders and uploads. Managers organize folders. You can move
+          your own shared files here.
+        </p>
+      ) : (
+        <div
+          className="work-file-drop"
+          data-active={dragging}
+          onDragOver={(event) => {
+            if (!event.dataTransfer.types.includes('Files')) return
+            event.preventDefault()
+            event.dataTransfer.dropEffect = working ? 'none' : 'copy'
+            if (!working) setDragging(true)
+          }}
+          onDragLeave={(event) => {
+            if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget))
+              setDragging(false)
+          }}
+          onDrop={(event) => {
+            if (!event.dataTransfer.types.includes('Files')) return
+            event.preventDefault()
             setDragging(false)
-        }}
-        onDrop={(event) => {
-          if (!event.dataTransfer.types.includes('Files')) return
-          event.preventDefault()
-          setDragging(false)
-          void upload(Array.from(event.dataTransfer.files))
-        }}
-      >
-        <span className="work-file-drop-text">
-          <Upload size={17} aria-hidden="true" /> Drop files here
-          {uploadFolder ? ' into ' + folderName(uploadFolder) : ''} · 20 MiB per file
-        </span>
-        <label className="work-inline work-small">
-          Upload as
-          <select
-            className="work-select"
-            value={shared ? 'shared' : 'private'}
-            disabled={working}
-            onChange={(event) => setShared(event.target.value === 'shared')}
-          >
-            <option value="private">Private</option>
-            <option value="shared">Team shared</option>
-          </select>
-        </label>
-      </div>
+            void upload(Array.from(event.dataTransfer.files))
+          }}
+        >
+          <span className="work-file-drop-text">
+            <Upload size={17} aria-hidden="true" /> Drop files here
+            {uploadFolder ? ' into ' + folderName(uploadFolder) : ''} · 20 MiB per file
+          </span>
+          <label className="work-inline work-small">
+            Upload as
+            <select
+              className="work-select"
+              value={shared ? 'shared' : 'private'}
+              disabled={working}
+              onChange={(event) => setShared(event.target.value === 'shared')}
+            >
+              <option value="private">Private</option>
+              <option value="shared">Team shared</option>
+            </select>
+          </label>
+        </div>
+      )}
 
       {demo && (
         <p className="work-muted work-small">Demo uploads and folders last until you reload the page.</p>
@@ -878,11 +926,17 @@ export default function Files({
               aria-pressed={view === id && !(id === 'drive' && searching)}
               disabled={id === 'starred' && !folders}
               onClick={() => navigate(id)}
-              {...(id === 'drive' ? dropProps('') : {})}
+              {...(id === destination ? dropProps('') : {})}
             >
               <Icon size={15} aria-hidden="true" /> {label}
             </button>
           ))}
+          {!demo && (
+            <button onClick={() => setRecovery('')}>
+              <Trash2 size={15} />
+              Trash
+            </button>
+          )}
           <span className="drive-usage work-muted work-micro">
             <HardDrive size={14} aria-hidden="true" />
             {used === undefined ? quota + ' storage quota' : bytesLabel(used) + ' of ' + quota + ' used'}
@@ -941,16 +995,16 @@ export default function Files({
             </div>
           </div>
 
-          {view === 'drive' && !searching ? (
+          {folderView && !searching ? (
             <nav className="drive-crumbs" aria-label="Folder path">
               <ol>
                 <li>
                   <button
                     aria-current={crumbs.length ? undefined : 'page'}
-                    onClick={() => navigate('drive')}
+                    onClick={() => navigate(destination)}
                     {...dropProps('')}
                   >
-                    My Drive
+                    {rootName}
                   </button>
                 </li>
                 {crumbs.map((crumb, index) => (
@@ -958,7 +1012,7 @@ export default function Files({
                     <ChevronRight size={14} aria-hidden="true" />
                     <button
                       aria-current={index === crumbs.length - 1 ? 'page' : undefined}
-                      onClick={() => navigate('drive', crumb.id)}
+                      onClick={() => navigate(destination, crumb.id)}
                       {...dropProps(crumb.id)}
                     >
                       {crumb.name}
@@ -994,7 +1048,7 @@ export default function Files({
                     <button
                       className="drive-card-open"
                       aria-label={'Open folder ' + folder.name}
-                      onClick={() => navigate('drive', folder.id)}
+                      onClick={() => navigate(destination, folder.id)}
                     >
                       <span className="work-file-icon drive-folder-icon">
                         <Folder size={17} aria-hidden="true" />
@@ -1062,7 +1116,7 @@ export default function Files({
                             <button
                               className="office-open drive-folder-open"
                               aria-label={'Open folder ' + folder.name}
-                              onClick={() => navigate('drive', folder.id)}
+                              onClick={() => navigate(destination, folder.id)}
                             >
                               <strong>{folder.name}</strong>
                             </button>
@@ -1077,7 +1131,16 @@ export default function Files({
                       <td className="work-file-type">Folder</td>
                       <td className="drive-access">
                         <span className="work-badge">
-                          <LockKeyhole size={12} aria-hidden="true" /> Personal
+                          {team ? (
+                            <>
+                              <Users size={12} />
+                              Team
+                            </>
+                          ) : (
+                            <>
+                              <LockKeyhole size={12} aria-hidden="true" /> Personal
+                            </>
+                          )}
                         </span>
                       </td>
                       <td className="work-file-date work-muted">—</td>
@@ -1180,6 +1243,7 @@ export default function Files({
 
       {moving && (
         <MoveDialog
+          rootName={rootName}
           target={moving}
           drive={drive}
           working={working}
@@ -1235,6 +1299,13 @@ export default function Files({
         </Modal>
       )}
 
+      {recovery !== undefined && (
+        <FileRecovery
+          fileId={recovery}
+          onClose={() => setRecovery(undefined)}
+          onChanged={() => void refresh()}
+        />
+      )}
       {removing && (
         <Modal
           title="Remove file"
@@ -1243,7 +1314,10 @@ export default function Files({
           }}
         >
           <p className="work-small">
-            Remove <strong>{removing.name}</strong> from storage?
+            Remove <strong>{removing.name}</strong>
+            {demo
+              ? ' from storage?'
+              : ' from Files? It stays in your private Trash for 30 days and counts toward storage.'}
           </p>
           {error && (
             <p className="work-error" role="alert">
@@ -1265,6 +1339,7 @@ export default function Files({
 }
 
 function MoveDialog({
+  rootName,
   target,
   drive,
   current,
@@ -1273,6 +1348,7 @@ function MoveDialog({
   onClose,
   onMove,
 }: {
+  rootName: string
   target: MoveTarget
   drive: DriveListing
   current: string
@@ -1311,7 +1387,7 @@ function MoveDialog({
           <legend className="drive-visually-hidden">Destination folder</legend>
           <label style={{ paddingInlineStart: 8 }}>
             <input type="radio" name="destination" checked={choice === ''} onChange={() => setChoice('')} />
-            <HardDrive size={14} aria-hidden="true" /> My Drive
+            <HardDrive size={14} aria-hidden="true" /> {rootName}
           </label>
           {rows.map(({ folder, depth }) => (
             <label key={folder.id} style={{ paddingInlineStart: 8 + depth * 16 }}>

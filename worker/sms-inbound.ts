@@ -1,7 +1,7 @@
 import { bridgeSupportSms } from './support-channels'
 import { receiveSupport } from './support'
 import type { Member, Message } from '../src/model'
-import { normalizeRecipient, recordAutomationOptOut } from './automation'
+import { normalizeRecipient, recordAutomationOptOut, recordWorkflowReply } from './automation'
 import { HttpError, readBody } from './http'
 import { canAccess, readWorkspace, type Env } from './platform'
 
@@ -109,13 +109,15 @@ export async function twilioInbound(request: Request, env: Env) {
     const state = await readWorkspace(env)
     const member = state?.workspace.members.find((m) => m.email.trim().toLowerCase() === config.email)
     if (!state || !member || !canAccess(member, 'Inbox')) throw new HttpError(503, 'Text inbox unavailable.')
-    const stored = await env.DB.prepare(
+    const insert = env.DB.prepare(
       `INSERT INTO mailbox (id,member_id,sent,is_read,message)
      SELECT ?,?,0,0,? FROM workspace_state WHERE id=1 AND revision=?
      ON CONFLICT(id) DO NOTHING`,
-    )
-      .bind(message.id, member.id, JSON.stringify({ ...message, memberId: member.id }), state.revision)
-      .run()
+    ).bind(message.id, member.id, JSON.stringify({ ...message, memberId: member.id }), state.revision)
+    const [stored] = await env.DB.batch([
+      insert,
+      recordWorkflowReply(env, message.id, member.id, 'sms', from),
+    ])
     const delivered =
       stored.meta.changes ||
       (await env.DB.prepare('SELECT 1 FROM mailbox WHERE id=?').bind(message.id).first())

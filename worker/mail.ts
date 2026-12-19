@@ -1,5 +1,5 @@
-import type { Message } from '../src/model'
 import { attachmentLimit, attachmentName, maxMailBytes, maxMailFiles } from '../src/mail-attachments'
+import { checkRecipients, mailAddress, maxMailRecipients, type MailMessage } from '../src/mail-compose'
 import {
   digest,
   HttpError,
@@ -10,14 +10,14 @@ import {
   requiredText,
 } from './http'
 import { canAccess, requireWorkspace, type AuthContext, type Env } from './platform'
-import { getProviderStatus, ProviderError, sendMessage } from './providers'
+import { getProviderStatus, ProviderError, sendMessage, supportsEmailCopies } from './providers'
+import { threadingHeaders } from './mail-thread'
 
 const sendsPerHour = 20
 const hourMs = 60 * 60_000
 const sendingTimeoutMs = 2 * 60_000
 const uuid = /^[\da-f]{8}-[\da-f]{4}-[1-8][\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i
 const domainPattern = /^(?:[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?\.)+[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?$/i
-const localPattern = /^[a-z\d!#$%&'*+/=?^_\x60{|}~.-]+$/i
 
 interface Delivery {
   messageId: string
@@ -51,21 +51,15 @@ const senderAuthorized = `
   )
 `
 
-function mailbox(value: string): string | null {
-  if (value.length > 254) return null
-  const [local, domain, extra] = value.trim().split('@')
+function addressList(value: unknown, label: string): string[] {
+  if (value === undefined || value === null) return []
   if (
-    !domain ||
-    extra !== undefined ||
-    local.length > 64 ||
-    !localPattern.test(local) ||
-    !domainPattern.test(domain) ||
-    local.startsWith('.') ||
-    local.endsWith('.') ||
-    local.includes('..')
+    !Array.isArray(value) ||
+    value.length > maxMailRecipients ||
+    value.some((item) => typeof item !== 'string' || item.length > 254)
   )
-    return null
-  return `${local}@${domain.toLowerCase()}`
+    throw new HttpError(400, `List up to ${maxMailRecipients} ${label} addresses.`)
+  return value as string[]
 }
 
 function attachmentIds(value: unknown): string[] {
@@ -167,7 +161,7 @@ function checkDelivery(delivery: Delivery, payloadHash: string) {
   )
 }
 
-async function saveSentMessage(env: Env, message: Message) {
+async function saveSentMessage(env: Env, message: MailMessage) {
   try {
     const { workspace } = await requireWorkspace(env)
     if (
@@ -195,7 +189,7 @@ export async function sendMail(request: Request, env: Env, auth: AuthContext): P
 
   const domain = env.INBOX_SEND_DOMAIN?.trim().toLowerCase()
   if (!domain || !domainPattern.test(domain)) throw new HttpError(503, 'An inbox sending domain is required.')
-  const from = mailbox(auth.member.email)?.toLowerCase()
+  const from = mailAddress(auth.member.email)?.toLowerCase()
   if (!from || from.split('@')[1] !== domain) {
     throw new HttpError(403, 'Your inbox email address must belong to the configured sending domain.')
   }
@@ -203,8 +197,23 @@ export async function sendMail(request: Request, env: Env, auth: AuthContext): P
   const input = await readJsonObject(request, 65_536)
   const requestId = requiredText(input.requestId, 'send request ID', 36).toLowerCase()
   if (!uuid.test(requestId)) throw new HttpError(400, 'A UUID is required for the send request ID.')
-  const to = mailbox(requiredText(input.to, 'recipient email address', 254))
-  if (!to) throw new HttpError(400, 'Enter one valid recipient email address.')
+  const recipients = checkRecipients(
+    requiredText(input.to, 'recipient email address', 254),
+    addressList(input.cc, 'Cc'),
+    addressList(input.bcc, 'Bcc'),
+  )
+  if (!recipients.ok) throw new HttpError(400, recipients.error)
+  const { to, cc, bcc } = recipients
+  if ((cc.length || bcc.length) && !supportsEmailCopies('cloudflare'))
+    throw new HttpError(
+      501,
+      'Cc and Bcc are not available with this email provider. Send separate emails instead.',
+    )
+  let replyToId: string | undefined
+  if (input.replyToId !== undefined && input.replyToId !== null) {
+    replyToId = requiredText(input.replyToId, 'original message', 100)
+    if (!/^[\w:.-]{1,100}$/.test(replyToId)) throw new HttpError(400, 'Choose a message to reply to.')
+  }
   const rawSubject = input.subject
   if (typeof rawSubject !== 'string' || /[\x00-\x1f\x7f]/.test(rawSubject)) {
     throw new HttpError(400, 'Use a single line for the subject.')
@@ -224,16 +233,24 @@ export async function sendMail(request: Request, env: Env, auth: AuthContext): P
   const fileIds = attachmentIds(input.fileIds)
   // The claim pins attached IDs to the version read at this revision.
   // Preserve hashes of older, attachment-free retries.
-  const payloadHash = await digest(JSON.stringify([from, to, subject, body, ...fileIds]))
+  // Copies and the reply link join the hash only when used, so older retries keep their hash.
+  const extra = cc.length || bcc.length || replyToId ? [{ cc, bcc, replyToId: replyToId ?? null }] : []
+  const payloadHash = await digest(JSON.stringify([from, to, subject, body, ...fileIds, ...extra]))
   const providerEnv = { ...env, EMAIL_FROM: from }
   let delivery = await findDelivery(env, memberId, requestId)
   let claimed = false
   let attachments: Awaited<ReturnType<typeof readAttachments>> | undefined
+  let headers: Record<string, string> | undefined
   if (!delivery) {
     if (!getProviderStatus(providerEnv).cloudflare) {
       throw new HttpError(503, 'Configure Cloudflare Email Sending to send from the inbox.')
     }
     if (fileIds.length) attachments = await readAttachments(env, auth, fileIds)
+    if (replyToId) {
+      const thread = await threadingHeaders(env, memberId, replyToId)
+      if (!thread) throw new HttpError(404, 'The message you are replying to is unavailable.')
+      if (thread.headers && supportsEmailCopies('cloudflare')) headers = thread.headers
+    }
     const now = Date.now()
     delivery = await env.DB.prepare(
       `
@@ -267,13 +284,17 @@ export async function sendMail(request: Request, env: Env, auth: AuthContext): P
   if (claimed && delivery) {
     let accepted: Awaited<ReturnType<typeof sendMessage>>
     try {
-      accepted = await sendMessage(providerEnv, 'cloudflare', {
+      const outbound: Parameters<typeof sendMessage>[2] = {
         id: delivery.messageId,
         to,
         subject,
         body,
         attachments,
-      })
+      }
+      if (cc.length) outbound.cc = cc
+      if (bcc.length) outbound.bcc = bcc
+      if (headers) outbound.headers = headers
+      accepted = await sendMessage(providerEnv, 'cloudflare', outbound)
     } catch (error) {
       const knownFailure = error instanceof ProviderError && error.kind !== 'uncertain'
       const status = knownFailure ? 'failed' : 'uncertain'
@@ -317,6 +338,9 @@ export async function sendMail(request: Request, env: Env, auth: AuthContext): P
     memberId,
     from,
     to,
+    ...(cc.length ? { cc } : {}),
+    ...(bcc.length ? { bcc } : {}),
+    ...(replyToId ? { replyToId } : {}),
     subject,
     body,
     read: true,

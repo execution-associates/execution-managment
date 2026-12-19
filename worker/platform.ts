@@ -3,6 +3,7 @@ import { adminId, canAccess, scopeWorkspace, sections, validateWorkspace } from 
 import { type AutomationEnv, type AutomationEvent, prepareAutomationStatements } from './automation'
 import { HttpError } from './http'
 
+import { loadState, recordWrites, totals } from './records'
 export { canAccess } from './access'
 
 export interface Env extends AutomationEnv {
@@ -42,6 +43,9 @@ export interface Env extends AutomationEnv {
 }
 
 export interface WorkspaceState {
+  contactCount?: number
+  dealCount?: number
+  embedded?: boolean
   workspace: Workspace
   revision: number
 }
@@ -53,11 +57,7 @@ export interface AuthContext {
 }
 
 export async function readWorkspace(env: Env): Promise<WorkspaceState | null> {
-  const row = await env.DB.prepare('SELECT document, revision FROM workspace_state WHERE id = 1').first<{
-    document: string
-    revision: number
-  }>()
-  return row ? { workspace: JSON.parse(row.document) as Workspace, revision: row.revision } : null
+  return loadState(env)
 }
 
 export async function requireWorkspace(env: Env) {
@@ -86,8 +86,20 @@ export async function initializeWorkspace(env: Env) {
   return requireWorkspace(env)
 }
 
+export async function fullSnapshot(env: Env, state: WorkspaceState, member: Member): Promise<Snapshot> {
+  const base = snapshot(state, member)
+  if (!state.embedded && canAccess(member, 'Pipeline')) base.dealTotals = await totals(env, member)
+  return base
+}
 export function snapshot(state: WorkspaceState, member: Member): Snapshot {
-  return { workspace: scopeWorkspace(state.workspace, member), revision: state.revision, memberId: member.id }
+  return {
+    ...(canAccess(member, 'Contacts')
+      ? { contactCount: state.contactCount ?? state.workspace.contacts.length }
+      : {}),
+    workspace: scopeWorkspace(state.workspace, member),
+    revision: state.revision,
+    memberId: member.id,
+  }
 }
 
 function triggeredEvents(before: Workspace, after: Workspace, writeId: string): AutomationEvent[] {
@@ -210,13 +222,16 @@ export async function writeWorkspace(
   options: {
     sessionHash?: string
     internalNotificationsOnly?: boolean
+    // Internal deal-review projects must never start customer or team workflows.
+    skipProjectTriggers?: boolean
     retainSessionFor?: string
     // Trusted server-side SQL only. Bind all data through params.
     condition?: { sql: string; params: (string | number)[] }
     writes?: (writeId: string) => D1PreparedStatement[]
   } = {},
 ): Promise<WorkspaceState | null> {
-  const document = JSON.stringify(validateWorkspace(workspace))
+  validateWorkspace(workspace)
+  const document = JSON.stringify({ ...workspace, contacts: [], deals: [] })
   const documentSize = new TextEncoder().encode(document).byteLength
   if (options.internalNotificationsOnly && documentSize > 1_200_000)
     throw new HttpError(
@@ -246,6 +261,7 @@ export async function writeWorkspace(
     ? { ...workspace, rules: workspace.rules.filter((rule) => rule.channel === 'chat') }
     : workspace
   for (const event of triggeredEvents(current.workspace, workspace, writeId)) {
+    if (options.skipProjectTriggers && event.trigger === 'project.created') continue
     automation.push(...(await prepareAutomationStatements(env, automationWorkspace, event, writeId)))
   }
   const retained =
@@ -253,12 +269,26 @@ export async function writeWorkspace(
       ? { memberId: options.retainSessionFor, hash: options.sessionHash }
       : undefined
   const additional = [
+    ...(await recordWrites(env, current, workspace, now, writeId)),
     ...automation,
     ...memberChanges(env, current.workspace.members, workspace.members, writeId, now, retained),
     ...(options.writes?.(writeId) ?? []),
   ]
   const result = additional.length ? (await env.DB.batch([write, ...additional]))[0] : await write.run()
-  return result.meta.changes === 1 ? { workspace, revision: current.revision + 1 } : null
+  return result.meta.changes === 1
+    ? {
+        workspace,
+        revision: current.revision + 1,
+        contactCount:
+          (current.contactCount ?? current.workspace.contacts.length) +
+          workspace.contacts.length -
+          current.workspace.contacts.length,
+        dealCount:
+          (current.dealCount ?? current.workspace.deals.length) +
+          workspace.deals.length -
+          current.workspace.deals.length,
+      }
+    : null
 }
 
 export async function mutateWorkspace(

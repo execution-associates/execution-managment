@@ -1,6 +1,7 @@
 import { checkoutLinkUsable, type Section, type Workspace } from './model'
 
-type Shortcut = 'support' | 'marketplace' | 'website' | 'assistant' | 'voice'
+type Shortcut =
+  'reports' | 'import' | 'contact' | 'deal' | 'support' | 'marketplace' | 'website' | 'assistant' | 'voice'
 type Result = { label: string; detail: string } & ({ section: Section; id?: string } | { overlay: Shortcut })
 
 // Called with the server-scoped workspace. Do not request or cache a separate search index.
@@ -9,6 +10,7 @@ export function workspaceSearch(
   query: string,
   can: (section: Section) => boolean,
   pages: { section: Section; label: string }[],
+  reportsEnabled = false,
 ) {
   const term = query.trim().toLowerCase()
   const matches = (...fields: string[]) => fields.some((value) => value.toLowerCase().includes(term))
@@ -16,7 +18,15 @@ export function workspaceSearch(
   function shortcut(result: Result, aliases: string) {
     if (matches(result.label, result.detail, aliases)) results.push(result)
   }
+  if (term && can('Contacts'))
+    shortcut({ overlay: 'contact', label: 'New contact', detail: 'Create a record' }, 'add person')
+  if (term && can('Pipeline'))
+    shortcut({ overlay: 'deal', label: 'New deal', detail: 'Create a deal' }, 'add opportunity')
   if (can('Settings')) {
+    shortcut(
+      { overlay: 'import', label: 'Import from another CRM', detail: 'Contacts and deals' },
+      'csv migrate api import',
+    )
     shortcut(
       { overlay: 'voice', label: 'Voice setup', detail: 'Phone and speech' },
       'voice agents twilio vonage',
@@ -26,6 +36,11 @@ export function workspaceSearch(
       { overlay: 'marketplace', label: 'Module marketplace', detail: 'Starter kits' },
       'modules industry kits',
     )
+    if (reportsEnabled)
+      shortcut(
+        { overlay: 'reports', label: 'Reporting studio', detail: 'Charts and calculations' },
+        'dashboards reports tableau power bi looker',
+      )
     shortcut({ overlay: 'website', label: 'Website', detail: 'Builder' }, 'website builder')
     shortcut(
       { section: 'Settings', id: 'ai', label: 'Connect AI', detail: 'API keys and CLI' },
@@ -49,7 +64,7 @@ export function workspaceSearch(
     const digits = /^[+\d\s().-]+$/.test(term) ? term.replace(/\D/g, '') : ''
     for (const c of data.contacts) {
       const phone = matches(c.phone) || (digits && c.phone.replace(/\D/g, '').includes(digits))
-      if (phone || matches(c.name, c.company, c.email))
+      if (phone || matches(c.name, c.company, c.email, c.tags || ''))
         results.push({
           section: 'Contacts',
           id: c.id,

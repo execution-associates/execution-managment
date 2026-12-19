@@ -15,6 +15,7 @@ import {
   Redo2,
   Sigma,
   CopyPlus,
+  History,
   Link2,
   LockKeyhole,
   Users,
@@ -22,6 +23,7 @@ import {
 } from 'lucide-react'
 import type { FileEntry } from '../model'
 import { Modal } from '../ui'
+import FileRecovery from './FileRecovery'
 import {
   address,
   calculate,
@@ -319,6 +321,9 @@ export default function Office({ session, onClose, onSave, page }: Props) {
   const [copyName, setCopyName] = useState<string>()
   const [cells, setCells] = useState<Cells>(() => (session.data.kind === 'xlsx' ? session.data.cells : {}))
   const [dirty, mark] = useState(false)
+  const [autosave, setAutosave] = useState(true)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [, setEdit] = useState(0)
   const [shared, share] = useState(false)
   const [busy, working] = useState(false)
   const [confirm, ask] = useState(false)
@@ -389,6 +394,7 @@ export default function Office({ session, onClose, onSave, page }: Props) {
   }
   function changed() {
     changes.current++
+    setEdit(changes.current)
     setLinkStatus('')
     mark(true)
     fail('')
@@ -434,13 +440,32 @@ export default function Office({ session, onClose, onSave, page }: Props) {
         } else onClose()
       }
     } catch (error) {
+      if (!download && !copy && page?.file) setAutosave(false)
       fail(error instanceof Error ? error.message : 'Save failed. Download a copy before closing.')
     } finally {
       working(false)
     }
   }
   useEffect(() => {
-    if (!page) return
+    // Re-arm on every edit, even when the document's word count stays the same.
+    if (
+      !autosave ||
+      !page?.file ||
+      page.demo ||
+      !page.owner ||
+      !dirty ||
+      busy ||
+      error ||
+      confirm ||
+      historyOpen ||
+      copyName !== undefined
+    )
+      return
+    const timer = setTimeout(() => void save(false, false), 3000)
+    return () => clearTimeout(timer)
+  })
+  useEffect(() => {
+    if (!page || historyOpen) return
     function shortcut(e: KeyboardEvent) {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault()
@@ -510,6 +535,17 @@ export default function Office({ session, onClose, onSave, page }: Props) {
         )}
         {page && (
           <div className="office-actions">
+            {page.file && page.owner && !page.demo && (
+              <button
+                className="icon-btn"
+                title="Version history"
+                aria-label="Version history"
+                disabled={busy}
+                onClick={() => setHistoryOpen(true)}
+              >
+                <History />
+              </button>
+            )}
             {page.file && !page.demo && (
               <button
                 className="icon-btn"
@@ -658,6 +694,12 @@ export default function Office({ session, onClose, onSave, page }: Props) {
                     ? 'Saved in Files'
                     : 'New ' + kind.toLowerCase())}
           </strong>
+          {!page.demo && !copyOnly && (
+            <label className="office-autosave">
+              <input type="checkbox" checked={autosave} onChange={(e) => setAutosave(e.target.checked)} />
+              Autosave{page.file ? '' : ' after first save'}
+            </label>
+          )}
           <small>
             {page.demo
               ? 'Sample workspace. Download to keep your work.'
@@ -692,6 +734,9 @@ export default function Office({ session, onClose, onSave, page }: Props) {
   return page ? (
     <main className="office-page" aria-label={kind}>
       {editor}
+      {historyOpen && page.file && (
+        <FileRecovery fileId={page.file.id} onClose={() => setHistoryOpen(false)} />
+      )}
     </main>
   ) : (
     <Modal title={kind} onClose={close} wide>

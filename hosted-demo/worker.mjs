@@ -145,6 +145,9 @@ export default {
         path,
       ) ||
       path === '/api/website/github' ||
+      path.startsWith('/api/import') ||
+      path.startsWith('/api/report-data/') ||
+      path.startsWith('/api/reports/feeds') ||
       path.startsWith('/api/voice') ||
       path.startsWith('/api/social/media') ||
       (path === '/api/assistant' && !get)
@@ -215,7 +218,7 @@ export class DemoRoom extends DurableObject {
         const now = new Date().toISOString()
         sql.exec(
           'INSERT INTO workspace_state VALUES(1,?,1,?,?)',
-          JSON.stringify(workspace),
+          JSON.stringify({ ...workspace, contacts: [], deals: [] }),
           crypto.randomUUID(),
           now,
         )
@@ -227,6 +230,14 @@ export class DemoRoom extends DurableObject {
           now,
           new Date(until).toISOString(),
         )
+        for (const entity of ['contacts', 'deals'])
+          for (const row of workspace[entity])
+            sql.exec(
+              'INSERT INTO crm_' + entity + ' (id,data,updated) VALUES(?,?,?)',
+              row.id,
+              JSON.stringify(row),
+              now,
+            )
         for (const m of inboxRows(workspace))
           sql.exec(
             'INSERT INTO mailbox (id,member_id,sent,is_read,message) VALUES (?,?,?,?,?)',

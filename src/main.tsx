@@ -1,6 +1,7 @@
 import { lazy, Suspense, useState, useEffect, useRef, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
+  ChartColumn,
   ArrowUpRight,
   FileText,
   Sheet,
@@ -25,6 +26,10 @@ import { workspaceSearch } from './workspace-search'
 import { api, Avatar, Modal, sections } from './ui'
 import { sample } from './demo'
 import Overview from './Overview'
+import { hostedDemo } from './AIConnections'
+import { NotificationCenter } from './DashboardTools'
+import { mergeById, type ContactPage, type DealPage } from './crm-data'
+const ImportModule = lazy(() => import('./ImportModule'))
 import { ContactEditor, Contacts, DealEditor, Pipeline } from './CRM'
 import { Login, Setup } from './Setup'
 import Projects from './modules/Projects'
@@ -42,6 +47,7 @@ import Assistant from './AssistantPanel'
 import type { PageChoice } from './WebsiteHome'
 const WebsiteHome = lazy(() => import('./WebsiteHome'))
 const SiteBuilder = lazy(() => import('./SiteBuilder'))
+const Reports = lazy(() => import('./reports/Reports'))
 const Marketplace = lazy(() => import('./Marketplace'))
 const SupportDesk = lazy(() => import('./SupportDesk'))
 const OfficePage = lazy(() => import('./modules/OfficePage'))
@@ -65,9 +71,11 @@ type Overlay =
   | 'contact'
   | 'deal'
   | 'profile'
+  | 'import'
   | 'assistant'
   | 'website'
   | 'editor'
+  | 'reports'
   | 'marketplace'
   | 'support'
   | 'voice'
@@ -107,8 +115,29 @@ function App() {
     selectPage({ slug })
     setOverlay('assistant')
   }
+  const reportKey = 'execution-reports:v1:' + (demo ? 'demo:' : '') + snapshot?.memberId
+  const [enabledKey, enableKey] = useState('')
+  const reportsEnabled = enabledKey === reportKey
+  useEffect(() => {
+    try {
+      enableKey(localStorage.getItem(reportKey) === 'on' ? reportKey : '')
+    } catch {
+      enableKey('')
+    }
+  }, [reportKey])
+  function toggleReports(enabled: boolean) {
+    enableKey(enabled ? reportKey : '')
+    try {
+      localStorage.setItem(reportKey, enabled ? 'on' : 'off')
+    } catch {
+      notify('Storage is unavailable. This preference applies until reload.')
+    }
+  }
   function launch(target: ModuleTarget) {
-    if (target === 'designer') {
+    if (target === 'reports') {
+      toggleReports(true)
+      setOverlay('reports')
+    } else if (target === 'designer') {
       go('Workflows')
       designer(true)
     } else if (target === 'support') setOverlay('support')
@@ -143,6 +172,35 @@ function App() {
       active = false
     }
   }, [snapshot, demo])
+  const [found, setFound] = useState<{ contacts: ContactPage['contacts']; deals: DealPage['deals'] }>()
+  useEffect(() => {
+    setFound(undefined)
+    const q = search.trim()
+    if (demo || !snapshot || overlay !== 'search' || q.length < 2) return
+    const current = snapshot.workspace.members.find((m) => m.id === snapshot.memberId)
+    if (!current) return
+    const controller = new AbortController()
+    const canSearch = (s: Section) => current.role === 'admin' || current.access.includes(s)
+    const suffix = '?limit=30&q=' + encodeURIComponent(q)
+    const timer = setTimeout(
+      () =>
+        void Promise.all([
+          canSearch('Contacts')
+            ? api<ContactPage>('contacts' + suffix, undefined, 'GET', controller.signal).catch(() => null)
+            : null,
+          canSearch('Pipeline')
+            ? api<DealPage>('deals' + suffix, undefined, 'GET', controller.signal).catch(() => null)
+            : null,
+        ]).then(([c, d]) => {
+          if (!controller.signal.aborted) setFound({ contacts: c?.contacts || [], deals: d?.deals || [] })
+        }),
+      220,
+    )
+    return () => {
+      controller.abort()
+      clearTimeout(timer)
+    }
+  }, [demo, snapshot, overlay, search])
   const saving = useRef(false)
   const close = () => {
     configureSiteAI(false)
@@ -376,14 +434,32 @@ function App() {
   const can = (s: Section) =>
     me.role === 'admin' || (s !== 'Team' && s !== 'Settings' && (s === 'Overview' || me.access.includes(s)))
   const active = can(section) ? section : 'Overview'
-  const props: PageProps = { data, me, save, refresh, go, notify, section: active, demo }
+  const props: PageProps = {
+    contactCount: snapshot.contactCount,
+    dealTotals: snapshot.dealTotals,
+    data,
+    me,
+    save,
+    refresh,
+    go,
+    notify,
+    section: active,
+    demo,
+  }
   if ((!data.setupComplete || setup) && me.role === 'admin')
     return (
       <>
         <div className="entry-appearance">
           <ThemeSwitch appearance={appearance} />
         </div>
-        <Setup {...props} onDone={setup ? () => setSetup(false) : undefined} />
+        <Setup
+          {...props}
+          onDone={setup ? () => setSetup(false) : undefined}
+          openImport={() => {
+            go('Contacts')
+            setOverlay('import')
+          }}
+        />
         {status}
       </>
     )
@@ -413,32 +489,42 @@ function App() {
   const matches =
     overlay === 'search'
       ? workspaceSearch(
-          data,
+          found
+            ? {
+                ...data,
+                contacts: mergeById(found.contacts, data.contacts),
+                deals: mergeById(found.deals, data.deals),
+              }
+            : data,
           search,
           can,
           sections.map((section) => ({ section, label: title(section) })),
+          reportsEnabled,
         )
       : []
   const pages: Record<Section, ReactNode> = {
     Overview: (
       <Overview
         {...props}
+        openImport={() => setOverlay('import')}
+        voice={() => setOverlay('voice')}
         theme={appearance.theme}
         create={() => setOverlay('create')}
         website={() => setOverlay('website')}
         setup={() => setSetup(true)}
       />
     ),
-    Contacts: <Contacts {...props} openId={openId} />,
+    Contacts: <Contacts {...props} openId={openId} openImport={() => setOverlay('import')} />,
     Pipeline: <Pipeline {...props} openId={openId} />,
     Projects: <Projects {...props} openId={openId} />,
     Files: <Files {...props} openId={openId} revision={snapshot.revision} />,
     Inbox: <Inbox {...props} openId={openId} />,
-    Social: <Calendar {...props} />,
+    Social: <Calendar {...props} openId={openId} />,
     Calendar: <Calendar {...props} openId={openId} />,
     Workflows: (
       <Workflows
         {...props}
+        openId={openId}
         designerRequested={designerRequested}
         onDesignerOpened={() => designer(false)}
         describe={() => setOverlay('assistant')}
@@ -475,6 +561,7 @@ function App() {
                 <span>AI chat</span>
               </button>
             )}
+            <NotificationCenter {...props} unread={unread} />
             <MenuSwitch appearance={appearance} />
             <ThemeSwitch appearance={appearance} />
             {!demo && (
@@ -507,14 +594,22 @@ function App() {
           </div>
         }
       >
+        {me.role === 'admin' && overlay === 'import' && (
+          <ImportModule onClose={close} refresh={refresh} ask={setVoicePrompt} demo={demo || hostedDemo} />
+        )}
         {me.role === 'admin' && (overlay === 'support' || overlay === 'voice') && (
           <SupportDesk onClose={close} demo={demo} initialVoice={overlay === 'voice'} ask={setVoicePrompt} />
+        )}
+        {me.role === 'admin' && reportsEnabled && overlay === 'reports' && (
+          <Reports {...props} storageKey={reportKey + ':cards'} onClose={close} />
         )}
         {me.role === 'admin' && overlay === 'marketplace' && (
           <Marketplace
             {...props}
             onClose={close}
             launch={launch}
+            reportsEnabled={reportsEnabled}
+            disableReports={() => toggleReports(false)}
             ask={(text, advanced) => ask(text, '', advanced)}
           />
         )}
@@ -535,15 +630,17 @@ function App() {
           />
         )}
       </Suspense>
-      {me.role === 'admin' && (overlay === 'voice' || overlay === 'support') && voicePrompt && (
-        <Assistant
-          {...props}
-          onClose={() => setVoicePrompt('')}
-          appearance={appearance}
-          initialMessage={voicePrompt}
-          website={() => setVoicePrompt('')}
-        />
-      )}
+      {me.role === 'admin' &&
+        (overlay === 'voice' || overlay === 'support' || overlay === 'import') &&
+        voicePrompt && (
+          <Assistant
+            {...props}
+            onClose={() => setVoicePrompt('')}
+            appearance={appearance}
+            initialMessage={voicePrompt}
+            website={() => setVoicePrompt('')}
+          />
+        )}
       {me.role === 'admin' && overlay === 'editor' && siteAI && (
         <Assistant
           {...props}
@@ -576,12 +673,32 @@ function App() {
             aria-label="Search workspace"
             placeholder="Search records, files, pages and shortcuts"
             value={search}
+            onKeyDown={(e) => {
+              const first = e.currentTarget.nextElementSibling?.querySelector('button')
+              if (first && (e.key === 'ArrowDown' || e.key === 'Enter')) {
+                e.preventDefault()
+                if (e.key === 'Enter') first.click()
+                else first.focus()
+              }
+            }}
             onChange={(e) => {
               query(e.target.value)
               setSearchLimit(12)
             }}
           />
-          <div className="result-list">
+          <div
+            className="result-list"
+            onKeyDown={(e) => {
+              if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+              e.preventDefault()
+              const button = (e.target as HTMLElement).closest('button')
+              const next =
+                e.key === 'ArrowDown'
+                  ? button?.nextElementSibling
+                  : button?.previousElementSibling || e.currentTarget.previousElementSibling
+              if (next instanceof HTMLElement) next.focus()
+            }}
+          >
             {matches.slice(0, searchLimit).map((match) => (
               <button
                 key={'overlay' in match ? match.overlay : match.section + ':' + (match.id ?? '')}
@@ -652,6 +769,12 @@ function App() {
             {me.role === 'admin' && (
               <button onClick={() => setOverlay('marketplace')}>
                 <Sparkles /> Module marketplace
+              </button>
+            )}
+            {me.role === 'admin' && reportsEnabled && (
+              <button onClick={() => setOverlay('reports')}>
+                <ChartColumn />
+                Reporting studio
               </button>
             )}
             {can('Contacts') && (
