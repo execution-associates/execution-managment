@@ -18,6 +18,7 @@ export interface Member {
   email: string
   role: Role
   access: Section[]
+  agentAccess?: import('./agent-permissions').AgentRight[]
   quotaGB: number
   active: boolean
 }
@@ -134,6 +135,7 @@ export interface Message {
 export type ContactChannel = 'email' | 'sms'
 export type ChatWorkflowProvider = 'slack' | 'mattermost'
 export interface Rule {
+  draftedBy?: string
   excludeStage?: boolean
   otherwise?: boolean
   replyMode?: 'on-reply' | 'unless-reply'

@@ -9,7 +9,10 @@ import type { AuthContext, Env } from './platform'
 import { vi } from 'vitest'
 
 const w = emptyWorkspace()
-const auth = { member: { role: 'admin' }, state: { workspace: w, embedded: true } } as AuthContext
+const auth = {
+  member: { role: 'admin', active: true },
+  state: { workspace: w, embedded: true },
+} as AuthContext
 const post = (data: unknown, path = 'reports') =>
   new Request('https://crm.example.org/api/' + path, {
     method: 'POST',

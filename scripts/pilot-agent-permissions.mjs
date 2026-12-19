@@ -1,0 +1,117 @@
+import assert from 'node:assert/strict'
+import { navigateTo, startPilot } from './pilot-lib.mjs'
+
+const { url, browser, page, admin, stop } = await startPilot({ MCP_TOKEN: '' })
+const button = (p, name) => p.getByRole('button', { name, exact: true })
+const box = (p, name) => p.getByRole('checkbox', { name, exact: true })
+const errors = []
+const watch = (p) => p.on('pageerror', (e) => errors.push(e.message))
+watch(page)
+try {
+  await admin()
+  await page.getByText('Start blank', { exact: true }).click()
+  await navigateTo(page, 'Team')
+  await button(page, 'Add member').click()
+  const add = page.getByRole('dialog', { name: 'Add team member' })
+  await add.getByLabel('Full name').fill('Demo trainer')
+  await add.getByLabel('Email', { exact: true }).fill('trainer@example.org')
+  assert(await box(add, 'Onboard teammates').isDisabled())
+  await box(add, 'Pair a personal CLI').check()
+  await box(add, 'Onboard teammates').check()
+  await box(add, 'Set up email automations').check()
+  assert(await box(add, 'Enable own email drafts').isDisabled())
+  await box(add, 'Workflows').check()
+  await box(add, 'Enable own email drafts').check()
+  await button(add, 'Add member and create invite').click()
+  const link = await page.getByLabel('Invite link').inputValue()
+  await button(page, 'Done').click()
+  const tab = await browser.newPage({ viewport: { width: 390, height: 844 } })
+  tab.setDefaultTimeout(10000)
+  watch(tab)
+  await tab.goto(link)
+  await tab.getByLabel('Passphrase').fill('synthetic-access-check')
+  await button(tab, 'Accept invitation').click()
+  await tab.locator('.welcome').waitFor()
+  const open = async () => {
+    await button(tab, 'Open AI studio').click()
+    await tab.getByRole('dialog', { name: 'AI studio' }).waitFor()
+  }
+  await open()
+  assert.deepEqual(await tab.locator('.studio select option').allTextContents(), ['Codex CLI', 'Claude Code'])
+  assert.equal(await button(tab, 'Manage connection').count(), 0)
+  assert.equal(await button(tab, 'Website builder').count(), 0)
+  await button(tab, 'Get pairing code').click()
+  await tab.getByText('Reveal for manual copy').click()
+  const key = await tab.locator('.cli-setup details code').innerText()
+  const runner = (token, action, data = {}) =>
+    tab.request.post(url + '/api/studio-runner', {
+      headers: { Authorization: 'Bearer ' + token },
+      data: { action, client: 'codex', ...data },
+    })
+  const { grant } = await (await runner(key, 'connect')).json()
+  async function propose(question, proposal) {
+    const field = tab.getByLabel('Message AI studio')
+    await field.fill(question)
+    const sent = tab.waitForResponse(
+      (r) => r.url().endsWith('/api/assistant/live') && r.request().postDataJSON()?.action === 'ask',
+    )
+    await button(tab, 'Send').click()
+    assert.equal((await sent).status(), 200)
+    const job = await (await runner(grant, 'next')).json()
+    assert.equal(job.question, question)
+    assert(!job.format.includes('offboard'))
+    const response = await runner(grant, 'reply', {
+      turnId: job.turnId,
+      answer: JSON.stringify({ reply: 'Review before saving.', ...proposal }),
+    })
+    assert.equal(response.status(), 200)
+    await tab.getByText('Review proposed changes').waitFor()
+    assert(await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1))
+  }
+  await propose('Invite a new teammate', {
+    team: { type: 'onboard', name: 'Pilot guest', email: 'guest@example.org' },
+  })
+  await button(tab, 'Create member and invite').click()
+  await button(tab, 'Copy private invite').waitFor()
+  await propose('Write a welcome email', {
+    rules: [
+      {
+        name: 'Pilot welcome',
+        provider: 'cloudflare',
+        channel: 'email',
+        trigger: 'contact.created',
+        subject: 'Welcome',
+        body: 'Hello',
+        delayMinutes: 0,
+      },
+    ],
+  })
+  await button(tab, 'Save paused drafts').click()
+  await tab.getByText(/Drafts saved paused/).waitFor()
+  await button(tab, 'Close').click()
+  await navigateTo(tab, 'Workflows')
+  await tab.getByText('Review & enable', { exact: true }).click()
+  await button(tab, 'Enable email automation').click()
+  await tab.getByText('Review & pause', { exact: true }).waitFor()
+  await button(tab, 'Pause email automation').click()
+  await tab.getByText('Review & enable', { exact: true }).waitFor()
+  await page.reload()
+  await navigateTo(page, 'Team')
+  await button(page, 'Edit Demo trainer').click()
+  const edit = page.getByRole('dialog', { name: 'Edit member' })
+  assert(await box(edit, 'Onboard teammates').isChecked())
+  await box(edit, 'Pair a personal CLI').uncheck()
+  assert(!(await box(edit, 'Onboard teammates').isChecked()))
+  await button(edit, 'Save changes').click()
+  await edit.waitFor({ state: 'hidden' })
+  assert.equal((await runner(grant, 'next')).status(), 401)
+  await tab.reload()
+  await tab.locator('.shell').waitFor()
+  assert.equal(await button(tab, 'Open AI studio').count(), 0)
+  assert.deepEqual(errors, [])
+  console.log(
+    'Passed member grant, restricted mobile CLI, new invite, paused email, explicit activation, pause and immediate CLI revocation.',
+  )
+} finally {
+  await stop()
+}

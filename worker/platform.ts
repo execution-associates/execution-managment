@@ -168,19 +168,37 @@ function memberChanges(
   const members = new Map(next.map((member) => [member.id, member]))
   const identityChanged: string[] = []
   const revoke: string[] = []
+  const disconnect: string[] = []
   for (const before of previous) {
     const after = members.get(before.id)
     const changed = !after || after.email.trim().toLowerCase() !== before.email.trim().toLowerCase()
     if (changed) identityChanged.push(before.id)
+    if (
+      before.role !== after?.role ||
+      JSON.stringify(before.agentAccess ?? []) !== JSON.stringify(after?.agentAccess ?? [])
+    )
+      disconnect.push(before.id)
     if (changed || (before.active && !after?.active)) revoke.push(before.id)
   }
-  if (!revoke.length) return []
+  if (!revoke.length && !disconnect.length) return []
   const guarded = 'AND EXISTS (SELECT 1 FROM workspace_state WHERE id = 1 AND last_write = ?)'
+  const resetAI = disconnect.length
+    ? ['studio_turns', 'studio_clients'].map((table) =>
+        env.DB.prepare(
+          'DELETE FROM ' +
+            table +
+            ' WHERE session_hash IN (SELECT token_hash FROM member_sessions WHERE member_id IN (SELECT value FROM json_each(?))) ' +
+            guarded,
+        ).bind(JSON.stringify(disconnect), writeId),
+      )
+    : []
+  if (!revoke.length) return resetAI
   const revoked = JSON.stringify(revoke)
   const retainedMember =
     retained && identityChanged.includes(retained.memberId) ? members.get(retained.memberId) : undefined
   const retainedHash = retained && retainedMember?.active ? retained.hash : ''
   const writes = [
+    ...resetAI,
     env.DB.prepare(
       `UPDATE member_sessions SET revoked_at = ? WHERE revoked_at IS NULL
       AND token_hash != ? AND member_id IN (SELECT value FROM json_each(?)) ${guarded}`,

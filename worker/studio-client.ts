@@ -1,3 +1,4 @@
+import { allowed } from '../src/agent-permissions'
 import { digest, HttpError, json, newToken, readJsonObject } from './http'
 import { requireWorkspace, type AuthContext, type Env } from './platform'
 import { studioTurn } from './paired'
@@ -61,8 +62,7 @@ export async function studioRunner(request: Request, env: Env) {
   if (body.action === 'connect') {
     if (row.last_seen) throw denied()
     const state = await requireWorkspace(env)
-    if (!state.workspace.members.some((m) => m.id === row.member_id && m.active && m.role === 'admin'))
-      throw denied()
+    if (!state.workspace.members.some((m) => m.id === row.member_id && allowed(m, 'cli'))) throw denied()
     const grant = newToken()
     const result = await env.DB.prepare(
       'UPDATE studio_clients SET token_hash=?,last_seen=?,expires_at=? WHERE token_hash=? AND last_seen=0 AND expires_at>? AND ' +

@@ -1,3 +1,4 @@
+import type { TeamAction } from './agent-permissions'
 import { reportGuide } from './module-catalog'
 import { interview, staging } from './cutover'
 import type { Rule, Workspace } from './model'
@@ -16,6 +17,7 @@ export type Gateway = 'openrouter' | 'cheaperinference'
 export type ChatTurn = { role: 'user' | 'assistant'; content: string }
 export type Accent = 'blue' | 'black' | 'teal' | 'violet' | 'default'
 export interface Suggestion {
+  team?: TeamAction
   reply: string
   website?: Pick<
     WebsiteDraft,
@@ -49,12 +51,15 @@ export function workflowSpec(data: Workspace) {
     })),
   }
 }
+export const teamInstructions =
+  'For teammate requests use only reply plus one team object. To onboard use {"type":"onboard","name":"full name","email":"work email"}. To suspend use {"type":"offboard","name":"exact full name"}. Ask for missing details. Never infer a target. A person must review and confirm.'
 export function systemPrompt(
   data: Workspace,
   section: string,
   counts?: { contactCount?: number; dealCount?: number },
 ) {
   return [
+    teamInstructions,
     'You advise the admin of Execution Managment, a self-hosted CRM. The visible page is ' + section + '.',
     'During onboarding or migration only, follow these discovery questions. ' +
       interview +
@@ -156,6 +161,22 @@ export function parseSuggestion(raw: string, data: Workspace): Suggestion {
   }
   check(record(value))
   const result: Suggestion = { reply: label(value.reply, 5000) }
+  if (value.team !== undefined) {
+    const team = value.team
+    check(Object.keys(value).every((k) => k === 'reply' || k === 'team') && record(team))
+    const name = label(team.name, 120)
+    check(!/[\r\n]/.test(name))
+    if (team.type === 'onboard') {
+      check(Object.keys(team).every((k) => ['type', 'name', 'email'].includes(k)))
+      const email = label(team.email, 254).toLowerCase()
+      check(/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email))
+      result.team = { type: 'onboard', name, email }
+    } else {
+      check(team.type === 'offboard' && Object.keys(team).every((k) => ['type', 'name'].includes(k)))
+      result.team = { type: 'offboard', name }
+    }
+    return result
+  }
   if (value.website) {
     const site = value.website
     check(

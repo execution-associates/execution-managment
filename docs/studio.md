@@ -1,5 +1,30 @@
 # AI studio
 
+## Limit AI actions by teammate
+
+In **Team → Add member** or **Team → Edit member**, choose Member or Manager, then open **AI access & actions**. Administrators have full access. Other roles start with all AI switches off. Save changes and have the person refresh their workspace. They can open **AI chat** in the header or their profile.
+
+Choose one or both connections first. With no actions selected, the person can ask questions only.
+
+| Permission | What it allows |
+| --- | --- |
+| Use API chat | Chat with OpenRouter or CheaperInference models configured by an administrator. Usage goes on the company account. Only administrators manage keys. |
+| Pair a personal CLI | Use Codex or Claude Code in this person's own session. Pair in AI Studio using the local connector. No shared MCP token is needed. |
+| Set up email automations | Review and save paused email rules. SMS, team chat and automatic activation are excluded. Add Pipeline access for stage-specific requests. |
+| Enable own email drafts | For Members who also have Workflows access and email setup. Open Workflows and use **Review & enable** or **Review & pause** on their own standalone AI email rules. Normal consent, delivery and provider checks still apply. |
+| Onboard teammates | Create a new ordinary member with Overview, Calendar, no AI access and zero storage quota. The person who confirms gets a private 72-hour invite link to share. Only an administrator can grant more access or reissue invitations. |
+| Offboard teammates | Suspend an ordinary member by exact, unique name. This ends their CRM sessions and revokes unused invitations. Records remain in the CRM. Administrators handle ambiguous names, managers and anyone with delegated AI access. People cannot suspend themselves. |
+
+For example, give a marketing coordinator API chat and email setup, and keep activation with a manager. Give a recruiter CLI pairing and onboarding. Give a separate operations lead offboarding. A chat response is a proposal. Review the exact address, recipient or email content before confirming.
+
+**Other access still matters.** Managers with Workflows already have manual permission to edit and enable email and SMS rules. Use the Member role for draft-only access. These switches control CRM actions and connections. Someone with direct server, repository, deployment or provider credentials can act outside the CRM. The host MCP token is a separate service credential with workspace-wide scopes. Never distribute it to staff. Rotate shared credentials separately when access changes. Suspending a CRM account does not close other services.
+
+The server checks current permissions on each request, including when saving changes. Role or AI permission changes invalidate the person's paired CLI sessions and pending requests. Turning off both connections clears the action choices. Turning off permissions does not pause workflows that someone has already enabled.
+
+The delegated chat sends the question and recent conversation to the selected model. API users can attach screenshots. Email setup can include stage labels and IDs when Pipeline is granted. The CRM does not automatically send a staff directory, private messages, invitation links or API keys to the model. Names and addresses typed into chat are part of the submitted request.
+
+## Administrator setup
+
 Open the sparkle button in the CRM header or **Settings → General → AI studio** as an administrator. This works on both Cloudflare and VM installations. Existing deployments should apply all pending migrations, including `0008_studio.sql`. A personal agent can run on a laptop while the CRM runs on Cloudflare. You can use a development VM instead. The CRM does not need a local model, Lasso or a 16 GB machine to call a hosted model. Check your [Claude Code system requirements](https://code.claude.com/docs/en/setup) and leave room for the build and tests if developing on that VM.
 
 ## Live chat after sign-in
@@ -10,9 +35,9 @@ Choose **Overview → Connect AI** or **Settings → AI agents** as an administr
 2. Download and review `crm-chat.mjs` from the CRM. Run the displayed command in the download directory, for example `node crm-chat.mjs claude https://crm.example.com`.
 3. Verify the hostname in your terminal. Click **Get pairing code** and paste the one-time code into the hidden terminal prompt within five minutes. Never paste it into an AI chat.
 4. Leave the terminal running and ask questions in the CRM. The connector retrieves requests, runs a restricted CLI process and submits proposals. This option needs no MCP token. Each question uses your CLI plan. For example, ask “How many projects are in this workspace?” or “Add a pipeline with Inquiry, Quoted and Booked.” Review and apply changes here. Code edits still require a reviewed development workflow.
-5. A connection lasts up to eight hours and is tied to the signed-in admin session. Use **Disconnect CLI** or sign out to revoke it. Closing chat clears conversation history. Stopping the terminal stops processing. Reconnect if the runner exits. A new pairing replaces the previous one for that session.
+5. A connection lasts up to eight hours and is tied to the signed-in CRM session. Use **Disconnect CLI** or sign out to revoke it. Closing chat clears conversation history. Stopping the terminal stops processing. Reconnect if the runner exits. A new pairing replaces the previous one for that session.
 
-API and CLI requests include the screen name, recent conversation, workspace record counts and pipeline stage labels. CLI chat excludes screenshots. These tools do not read individual email, file or contact contents. Your chosen provider processes the submitted context.
+Administrator API and CLI requests include the screen name, recent conversation, workspace record counts and pipeline stage labels. CLI chat excludes screenshots. These tools do not read individual email, file or contact contents. Your chosen provider processes the submitted context.
 
 ## Start without a model key
 
@@ -53,7 +78,7 @@ Sign in with the official Claude Code client. In a trusted project, merge an [HT
 
 ## Direct in-app chat
 
-Choose [OpenRouter](https://openrouter.ai/docs/api/reference/overview) or [CheaperInference](https://www.cheaperinference.com/docs). Pick an exact model ID from that provider. Use a model that supports images for a PNG or JPEG screenshot up to 1.5 MB. Provider usage is billed to the key owner and shared by workspace admins. Limit spending at the provider.
+Choose [OpenRouter](https://openrouter.ai/docs/api/reference/overview) or [CheaperInference](https://www.cheaperinference.com/docs). Pick an exact model ID from that provider. Use a model that supports images for a PNG or JPEG screenshot up to 1.5 MB. Provider usage is billed to the key owner and shared by workspace admins and users granted API chat. Limit spending at the provider.
 
 Set a protected `CREDENTIALS_KEY` of at least 32 random characters on the host before saving keys in the app. Back it up securely. The encrypted store takes precedence over host settings. As an alternative, set either `OPENROUTER_API_KEY` and `OPENROUTER_MODEL` or `CHEAPERINFERENCE_API_KEY` and `CHEAPERINFERENCE_MODEL` in the host environment. Removing a saved key restores host defaults. Saving a key only stores it. Send a test question to verify access and model support.
 

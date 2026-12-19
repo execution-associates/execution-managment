@@ -1,5 +1,7 @@
 import { aiFields, seal } from './credentials'
-import { parseSuggestion, systemPrompt, type Gateway, type ChatTurn } from '../src/assistant'
+import { allowed, hasStudio } from '../src/agent-permissions'
+import { agentPrompt, agentSuggestion, applyAgentAction } from './agent-permissions'
+import { type Gateway, type ChatTurn } from '../src/assistant'
 import type { AuthContext, Env } from './platform'
 import { HttpError, isObject, json, readBoundedStream, readJsonObject, requiredText } from './http'
 import { sections } from './access'
@@ -19,8 +21,18 @@ export async function assistantRoute(
   env: Env & { CREDENTIALS_KEY?: string },
   auth: AuthContext,
 ) {
-  if (auth.member.role !== 'admin') throw new HttpError(403, 'Administrator access required.')
+  const member = auth.member
+  const admin = member.role === 'admin'
+  const deny = () => {
+    throw new HttpError(403, 'Ask an administrator for this AI permission.')
+  }
+  if (!hasStudio(member)) return deny()
   const path = new URL(request.url).pathname
+  if (path === '/api/assistant/apply') return applyAgentAction(request, env, auth)
+  if (!admin && (path === '/api/assistant/connection' || path === '/api/assistant/pair')) return deny()
+  if ((path === '/api/assistant/client' || path === '/api/assistant/live') && !allowed(member, 'cli'))
+    return deny()
+  if (path === '/api/assistant' && request.method === 'POST' && !allowed(member, 'api')) return deny()
   if (path === '/api/assistant/client') return clientAdmin(request, env, auth)
   if (path === '/api/assistant/live' && request.method === 'POST') {
     const client = await connectedClient(env, auth.sessionHash)
@@ -33,15 +45,15 @@ export async function assistantRoute(
       .bind(...Object.values(aiFields).flat())
       .all<{ name: string }>()
     return json({
-      pair: canPair(env),
-      editable: (env.CREDENTIALS_KEY?.length ?? 0) >= 32,
+      pair: admin && canPair(env),
+      editable: admin && (env.CREDENTIALS_KEY?.length ?? 0) >= 32,
       connections: Object.fromEntries(
         Object.entries(aiFields).map(([provider, [key, model]]) => [
           provider,
           {
-            configured: Boolean(env[key] && env[model]),
-            model: env[model] || '',
-            saved: stored.results.some((s) => s.name === key),
+            configured: allowed(member, 'api') && Boolean(env[key] && env[model]),
+            model: admin ? env[model] || '' : '',
+            saved: admin && stored.results.some((s) => s.name === key),
           },
         ]),
       ),
@@ -85,6 +97,8 @@ export async function assistantRoute(
       !/^data:image\/(?:png;base64,iVBORw0KGgo|jpeg;base64,\/9j\/)[A-Za-z0-9+/]+=*$/.test(image))
   )
     throw new HttpError(400, 'Use a JPEG or PNG screenshot up to 1.5 MB.')
+  if (!admin && (body.siteEdit !== undefined || body.operations || body.briefing || body.report || body.kind))
+    return deny()
   const page = sitePrompt(body.siteEdit)
   const kind =
     body.operations === true
@@ -100,7 +114,7 @@ export async function assistantRoute(
     messages: [
       {
         role: 'system',
-        content: draftFormat(kind) ?? page ?? systemPrompt(auth.state.workspace, section, auth.state),
+        content: draftFormat(kind) ?? page ?? agentPrompt(auth.state.workspace, member, section, auth.state),
       },
       ...(kind ? [] : turns),
       {
@@ -143,8 +157,9 @@ export async function assistantRoute(
   if (typeof answer !== 'string') throw new HttpError(502, 'The model did not return an answer.')
   try {
     if (kind) return json(parseDraft(kind, answer))
-    return json(page ? parsePageAnswer(answer) : parseSuggestion(answer, auth.state.workspace))
-  } catch {
+    return json(page ? parsePageAnswer(answer) : agentSuggestion(answer, auth.state.workspace, member))
+  } catch (error) {
+    if (error instanceof HttpError) throw error
     throw new HttpError(
       422,
       'The model returned an unsupported proposal. Try a more specific request or another model.',

@@ -1,6 +1,7 @@
 import { digest, HttpError, json, readJsonObject, requiredText } from './http'
 import { requireWorkspace, type Env, type AuthContext } from './platform'
-import { parseSuggestion, systemPrompt } from '../src/assistant'
+import { allowed } from '../src/agent-permissions'
+import { agentPrompt, agentSuggestion } from './agent-permissions'
 import { sections } from './access'
 import { parsePageAnswer } from '../src/site-edit'
 import { draftFormat, parseDraft } from './structured'
@@ -44,6 +45,8 @@ export async function pairedChat(
   if (body.action === 'ask') {
     const section = sections.find((s) => s === body.section) ?? 'Overview'
     const question = requiredText(body.message, 'request', 4000)
+    if (auth.member.role !== 'admin' && (body.kind || body.siteEdit !== undefined))
+      throw new HttpError(403, 'This request requires an administrator.')
     const kind = client && draftFormat(body.kind) ? body.kind : undefined
     const page = client && !kind ? sitePrompt(body.siteEdit) : undefined
     const history =
@@ -57,7 +60,13 @@ export async function pairedChat(
     await env.DB.prepare(
       'INSERT INTO studio_turns(session_hash,pair_hash,turn_id,prompt,expires_at) VALUES(?,?,?,?,?) ON CONFLICT(session_hash) DO UPDATE SET pair_hash=excluded.pair_hash,turn_id=excluded.turn_id,prompt=excluded.prompt,expires_at=excluded.expires_at,answer=NULL',
     )
-      .bind(session, hash, id, JSON.stringify({ section, question, history, page, kind }), Date.now() + ttl)
+      .bind(
+        session,
+        hash,
+        id,
+        JSON.stringify({ section, question, history, page, kind, personal: !!client }),
+        Date.now() + ttl,
+      )
       .run()
     return json({ id })
   }
@@ -85,7 +94,7 @@ export async function pairedChat(
     return json({
       answer: JSON.parse(row.prompt).editedPage
         ? parsePageAnswer(row.answer)
-        : parseSuggestion(row.answer, auth.state.workspace),
+        : agentSuggestion(row.answer, auth.state.workspace, auth.member),
     })
   } catch {
     throw new HttpError(409, 'The workspace changed. Ask your agent for an updated proposal.')
@@ -95,9 +104,15 @@ export async function pairedChat(
 const liveSession =
   'EXISTS (SELECT 1 FROM member_sessions s WHERE s.token_hash=studio_turns.session_hash AND s.revoked_at IS NULL AND s.expires_at>?)'
 export async function pairedTool(env: Env, args: Record<string, unknown>, reply: boolean) {
-  return studioTurn(env, await pairHash(args.code), args, reply)
+  return studioTurn(env, await pairHash(args.code), args, reply, false)
 }
-export async function studioTurn(env: Env, hash: string, args: Record<string, unknown>, reply: boolean) {
+export async function studioTurn(
+  env: Env,
+  hash: string,
+  args: Record<string, unknown>,
+  reply: boolean,
+  personal = true,
+) {
   const now = new Date().toISOString()
   const row = await env.DB.prepare(
     'SELECT turn_id,prompt,s.member_id FROM studio_turns JOIN member_sessions s ON s.token_hash=session_hash WHERE pair_hash=? AND answer IS NULL AND studio_turns.expires_at>? AND s.revoked_at IS NULL AND s.expires_at>?',
@@ -106,19 +121,21 @@ export async function studioTurn(env: Env, hash: string, args: Record<string, un
     .first<{ turn_id: string; prompt: string; member_id: string }>()
   if (!row) return { status: 'no_pending_request' }
   const { workspace } = await requireWorkspace(env)
+  const actor = workspace.members.find((member) => member.id === row.member_id)
+  const prompt = JSON.parse(row.prompt)
+  const { section, question, history, page, kind } = prompt
   if (
-    !workspace.members.some(
-      (member) => member.id === row.member_id && member.active && member.role === 'admin',
-    )
+    !actor ||
+    !allowed(actor, 'cli') ||
+    (actor.role !== 'admin' && (!personal || !prompt.personal || page || kind))
   )
     return { status: 'no_pending_request' }
-  const { section, question, history, page, kind } = JSON.parse(row.prompt)
   if (!reply)
     return {
       turnId: row.turn_id,
       question,
       ...(history?.length ? { history } : {}),
-      format: draftFormat(kind) ?? page ?? systemPrompt(workspace, section),
+      format: draftFormat(kind) ?? page ?? agentPrompt(workspace, actor, section),
     }
   if (args.turnId !== row.turn_id) throw new HttpError(409, 'The pending message changed.')
   const answer = requiredText(args.answer, 'JSON answer', 30000)
@@ -127,7 +144,7 @@ export async function studioTurn(env: Env, hash: string, args: Record<string, un
       // CLI failures return a reply object. End that turn so the browser can offer an immediate retry.
       if (typeof JSON.parse(answer).reply !== 'string') parseDraft(kind, answer)
     } else if (page) parsePageAnswer(answer)
-    else parseSuggestion(answer, workspace)
+    else agentSuggestion(answer, workspace, actor)
   } catch {
     throw new HttpError(400, 'Invalid answer. Use the requested JSON format and valid fields.')
   }

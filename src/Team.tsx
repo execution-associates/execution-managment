@@ -10,6 +10,7 @@ import {
   UserRoundPlus,
   Users,
 } from 'lucide-react'
+import { agentKeys, agentRights, hasStudio } from './agent-permissions'
 import { newId, type Member, type PageProps, type Role, type Section } from './model'
 import { api, Avatar, CopyButton, Modal, PageHeader, sections } from './ui'
 import './modules/work.css'
@@ -177,7 +178,18 @@ export default function Team({ data, me, save, notify, demo }: PageProps) {
       draft.role === 'admin'
         ? roleAccess('admin')
         : draft.access.filter((section) => grantableSections.includes(section))
-    const next = { ...draft, name, email, quotaGB, access }
+    const next = {
+      ...draft,
+      name,
+      email,
+      quotaGB,
+      access,
+      agentAccess: draft.agentAccess?.filter(
+        (key) =>
+          key !== 'activate' ||
+          (draft.role === 'member' && draft.agentAccess?.includes('email') && access.includes('Workflows')),
+      ),
+    }
     setError('')
     setBusy(true)
     try {
@@ -331,6 +343,11 @@ export default function Team({ data, me, save, notify, demo }: PageProps) {
                       ? 'All modules'
                       : member.access.filter((section) => grantableSections.includes(section)).length +
                         ' modules'}
+                    {member.role !== 'admin' && hasStudio(member) && (
+                      <span className="work-badge" data-tone="blue">
+                        AI chat
+                      </span>
+                    )}
                   </span>
                 </div>
                 <div className="work-inline work-inline-wrap work-team-actions">
@@ -458,7 +475,7 @@ export default function Team({ data, me, save, notify, demo }: PageProps) {
                   disabled={draft.id === primaryAdminId}
                   onChange={(event) => {
                     const role = event.target.value as Role
-                    setDraft({ ...draft, role, access: roleAccess(role) })
+                    setDraft({ ...draft, role, access: roleAccess(role), agentAccess: [] })
                   }}
                 >
                   {Object.entries(roles).map(([value, label]) => (
@@ -480,7 +497,10 @@ export default function Team({ data, me, save, notify, demo }: PageProps) {
                 />
               </label>
               {draft.role === 'admin' ? (
-                <p className="work-small work-muted span-2">Administrators have access to all modules.</p>
+                <p className="work-small work-muted span-2">
+                  Administrators have all modules, AI connections and actions. Choose Manager or Member to
+                  limit access.
+                </p>
               ) : (
                 <fieldset className="work-team-permissions span-2">
                   <legend>Module access</legend>
@@ -507,10 +527,68 @@ export default function Team({ data, me, save, notify, demo }: PageProps) {
                   <button
                     className="work-text-button"
                     type="button"
-                    onClick={() => setDraft({ ...draft, access: roleAccess(draft.role) })}
+                    onClick={() => setDraft({ ...draft, access: roleAccess(draft.role), agentAccess: [] })}
                   >
                     Use role defaults
                   </button>
+                </fieldset>
+              )}
+              {draft.role !== 'admin' && (
+                <fieldset className="work-team-permissions span-2">
+                  <legend>AI access & actions</legend>
+                  <p className="work-small work-muted">
+                    Choose how this person can chat, then what they can do. Leave both connections off to
+                    block AI chat. Permission changes disconnect paired CLIs.
+                  </p>
+                  {agentKeys.map((key, index) => {
+                    if (key === 'activate' && draft.role !== 'member') return null
+                    const rights = draft.agentAccess ?? []
+                    const toggleAvailable = draft.access.includes('Workflows') && rights.includes('email')
+                    const [title, help] = agentRights[key]
+                    return (
+                      <div key={key}>
+                        {index === 2 && <strong className="work-small">Actions after review</strong>}
+                        <label
+                          className="work-inline work-small"
+                          style={{ alignItems: 'flex-start', paddingBlock: '6px' }}
+                        >
+                          <input
+                            type="checkbox"
+                            aria-label={title}
+                            checked={rights.includes(key) && (key !== 'activate' || toggleAvailable)}
+                            disabled={
+                              (index >= 2 && !rights.includes('api') && !rights.includes('cli')) ||
+                              (key === 'activate' && !toggleAvailable)
+                            }
+                            onChange={(e) => {
+                              const next = e.target.checked
+                                ? [...rights, key]
+                                : rights.filter((k) => k !== key && (key !== 'email' || k !== 'activate'))
+                              setDraft({
+                                ...draft,
+                                agentAccess: next.includes('api') || next.includes('cli') ? next : [],
+                              })
+                            }}
+                          />
+                          <span>
+                            <b>{title}</b>
+                            <br />
+                            <span className="work-muted">{help}</span>
+                          </span>
+                        </label>
+                      </div>
+                    )
+                  })}
+                  <small>
+                    {draft.role === 'manager' && draft.access.includes('Workflows') && (
+                      <b>
+                        Managers with Workflows can already edit and activate email and SMS rules
+                        manually.{' '}
+                      </b>
+                    )}{' '}
+                    These settings apply to AI Studio. Manual module permissions are separate. Keep the host
+                    MCP token private.
+                  </small>
                 </fieldset>
               )}
               {error && (

@@ -27,6 +27,7 @@ import { workspaceSearch } from './workspace-search'
 import { api, Avatar, Modal, sections } from './ui'
 import { sample } from './demo'
 import Overview from './Overview'
+import { hasStudio } from './agent-permissions'
 import { hostedDemo } from './AIConnections'
 import { NotificationCenter } from './DashboardTools'
 import { mergeById, type ContactPage, type DealPage } from './crm-data'
@@ -606,7 +607,7 @@ function App() {
               <span>Search</span>
               <kbd>{navigator.platform.includes('Mac') ? '\u2318' : 'Ctrl'} K</kbd>
             </button>
-            {me.role === 'admin' && (
+            {hasStudio(me) && (
               <button
                 className="icon-btn studio-open"
                 aria-label="Open AI studio"
@@ -720,7 +721,7 @@ function App() {
           website={() => configureSiteAI(false)}
         />
       )}
-      {me.role === 'admin' &&
+      {hasStudio(me) &&
         (overlay === 'assistant' ||
           overlay === 'openrouter' ||
           overlay === 'cheaperinference' ||
@@ -802,6 +803,12 @@ function App() {
             )}
             {!demo && !hostedDemo && me.email && <PasswordSettings email={me.email} />}
             <AppearanceOptions appearance={appearance} />
+            {me.role !== 'admin' && hasStudio(me) && (
+              <button className="btn" onClick={() => setOverlay('assistant')}>
+                <Sparkles />
+                AI chat
+              </button>
+            )}
             {can('Settings') && (
               <button className="btn" onClick={() => go('Settings')}>
                 <Gear />

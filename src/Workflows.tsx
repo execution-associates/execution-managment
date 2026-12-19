@@ -1,3 +1,4 @@
+import { hasStudio, allowed, canToggleDraft } from './agent-permissions'
 import { useDealPicker } from './deal-picker'
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import {
@@ -745,7 +746,7 @@ export default function Workflows(
         description="Send email, SMS, or team chat notifications when a CRM event occurs."
         actions={
           <>
-            {canSettings && (
+            {(canSettings || (hasStudio(me) && allowed(me, 'email'))) && (
               <button className="btn" onClick={props.describe}>
                 <Sparkles size={16} /> Describe a workflow
               </button>
@@ -945,6 +946,24 @@ export default function Workflows(
                           <Trash2 size={16} />
                         </button>
                       </>
+                    ) : canToggleDraft(me, rule) ? (
+                      <details>
+                        <summary className="btn small">
+                          {rule.enabled ? 'Review & pause' : 'Review & enable'}
+                        </summary>
+                        <p>
+                          <strong>{rule.subject}</strong>
+                        </p>
+                        <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{rule.body}</p>
+                        <p>
+                          {rule.enabled
+                            ? 'Pause future deliveries.'
+                            : 'Enabling can send real email to consenting contacts.'}
+                        </p>
+                        <button className="btn small" disabled={saving} onClick={() => void toggleRule(rule)}>
+                          {rule.enabled ? 'Pause email automation' : 'Enable email automation'}
+                        </button>
+                      </details>
                     ) : (
                       <span className={`wf-state${rule.enabled ? ' wf-state-green' : ''}`}>
                         {rule.enabled ? 'Enabled' : 'Paused'}

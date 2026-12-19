@@ -1,3 +1,4 @@
+import { agentKeys, canToggleDraft } from '../src/agent-permissions'
 import { flowGroupOf, workflowConditionProblem } from '../src/workflow-conditions'
 import type { Member, Section, Workspace } from '../src/model'
 import {
@@ -60,6 +61,7 @@ const collections = {
     email: text,
     role: option('admin', 'manager', 'member'),
     access: list(option(...sections)),
+    agentAccess: optional(list(option(...agentKeys))),
     quotaGB: number,
     active: bool,
   }),
@@ -167,6 +169,7 @@ const collections = {
     direction: optional(option('sent')),
   }),
   rules: shape({
+    draftedBy: optional(identifier),
     excludeStage: optional(bool),
     otherwise: optional(bool),
     replyMode: optional(option('on-reply', 'unless-reply')),
@@ -269,7 +272,19 @@ export function scopeWorkspace(workspace: Workspace, member: Member): Workspace 
       ? workspace.members
       : workspace.members
           .filter((row) => row.active)
-          .map((row) => (row.id === member.id ? row : { ...row, email: '', access: [], quotaGB: 0 })),
+          .map((row) =>
+            row.id === member.id
+              ? row
+              : {
+                  id: row.id,
+                  name: row.name,
+                  active: row.active,
+                  role: row.role,
+                  email: '',
+                  access: [],
+                  quotaGB: 0,
+                },
+          ),
     contacts: can('Contacts') ? workspace.contacts : [],
     pipelines: can('Pipeline') || can('Settings') ? workspace.pipelines : [],
     stages: can('Pipeline') || can('Settings') ? workspace.stages : [],
@@ -362,7 +377,14 @@ function canChange(key: Collection, before: Row | undefined, after: Row | undefi
         nextRule?.channel === 'chat'
       )
         return admin
-      return elevated && canAccess(member, 'Workflows')
+      if (!elevated)
+        return Boolean(
+          previousRule &&
+          nextRule &&
+          canToggleDraft(member, previousRule) &&
+          equal({ ...previousRule, enabled: nextRule.enabled }, nextRule),
+        )
+      return canAccess(member, 'Workflows')
     }
     case 'posts':
       return (

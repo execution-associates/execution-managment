@@ -1,3 +1,4 @@
+import { allowed, agentRights, agentKeys, delegatedExamples } from './agent-permissions'
 import { useEffect, useState } from 'react'
 import { ArrowUp, Check, Code2, Globe, ImagePlus, KeyRound, RotateCcw, Sparkles, X } from 'lucide-react'
 import {
@@ -69,6 +70,7 @@ export default function Assistant({
   me,
   section,
   save,
+  refresh,
   demo,
   go,
   onClose,
@@ -85,9 +87,19 @@ export default function Assistant({
   appearance: ReturnType<typeof useAppearance>
   website: (copy?: Suggestion['website']) => void
 }) {
+  const admin = me.role === 'admin'
+  const validMode = (choice: string) =>
+    admin ||
+    (choice === 'codex' || choice === 'claude'
+      ? allowed(me, 'cli')
+      : (choice === 'openrouter' || choice === 'cheaperinference') && allowed(me, 'api'))
+  const [invitation, setInvitation] = useState('')
+  const [target, setTarget] = useState('')
   const preference = 'crm.chat.' + me.id
   const [mode, setMode] = useState<Mode>(() => {
     const saved = sessionStorage.getItem(preference)
+    if (!admin)
+      return saved && validMode(saved) ? (saved as Mode) : allowed(me, 'api') ? 'openrouter' : 'codex'
     return advanced
       ? 'code'
       : (initialConnection ??
@@ -123,6 +135,8 @@ export default function Assistant({
   const showConnection = provider && (settings || !connection?.configured)
   const reset = () => {
     fail('')
+    setInvitation('')
+    setTarget('')
     setPairKey('')
     report('')
     setPrompt('')
@@ -139,6 +153,14 @@ export default function Assistant({
   const load = async () => {
     const value = await api<Status>('assistant')
     setStatus(value)
+    if (
+      !admin &&
+      allowed(me, 'api') &&
+      !sessionStorage.getItem(preference) &&
+      value.connections.cheaperinference.configured &&
+      !value.connections.openrouter.configured
+    )
+      setMode((prev) => (prev === 'openrouter' ? 'cheaperinference' : prev))
     return value
   }
   useEffect(() => {
@@ -225,7 +247,20 @@ export default function Assistant({
         { role: 'assistant' as const, content: action.reply },
       ].slice(-8),
     )
-    propose(action.appearance || action.rules || action.pipeline || action.website ? action : undefined)
+    const matches =
+      action.team?.type === 'offboard'
+        ? data.members.filter(
+            (m) => m.active && m.name.trim().toLowerCase() === action.team?.name.toLowerCase(),
+          )
+        : []
+    setTarget(
+      matches.length === 1 && matches[0].role === 'member' && matches[0].id !== me.id ? matches[0].id : '',
+    )
+    propose(
+      action.appearance || action.rules || action.pipeline || action.website || action.team
+        ? action
+        : undefined,
+    )
     write('')
     attach(undefined)
     setPrompt('')
@@ -234,6 +269,8 @@ export default function Assistant({
   async function send() {
     const request = message.trim()
     if (!request) return
+    setInvitation('')
+    propose(undefined)
     if (mode === 'code') {
       downloadRequest(section, request, image)
       report(
@@ -241,7 +278,7 @@ export default function Assistant({
       )
       return
     }
-    const quick = image ? undefined : localAppearance(request)
+    const quick = image || !admin ? undefined : localAppearance(request)
     if (quick) return display(request, quick)
     if (mode === 'paired' || client) {
       const response = await api<{ id: string }>(route, {
@@ -270,6 +307,31 @@ export default function Assistant({
   }
   async function apply() {
     if (!review) return
+    if (review.team || !admin) {
+      if (demo || hostedDemo) throw Error('Save team actions on your own installation.')
+      const result = await api<{ invitation?: { token: string } }>('assistant/apply', {
+        via: client || mode === 'paired' ? 'cli' : 'api',
+        confirm: true,
+        proposal: review,
+        memberId: target,
+      })
+      if (result.invitation)
+        setInvitation(
+          new URL('/#invite=' + encodeURIComponent(result.invitation.token), location.origin).toString(),
+        )
+      report(
+        review.team?.type === 'onboard'
+          ? 'Member created. Share the private link directly with ' + review.team.email + '.'
+          : review.team
+            ? 'Member suspended. Sessions and pending invitations revoked.'
+            : me.access.includes('Workflows')
+              ? 'Drafts saved paused. Review in Workflows.'
+              : 'Email drafts saved paused for review.',
+      )
+      propose(undefined)
+      await refresh()
+      return
+    }
     if (review.website) return website(review.website)
     const { pipeline, rules, appearance: look } = review
     const id = crypto.randomUUID()
@@ -327,14 +389,16 @@ export default function Assistant({
                 setMode(e.target.value as Mode)
               }}
             >
-              {Object.entries(modes).map(([v, l]) => (
-                <option key={v} value={v}>
-                  {l}
-                </option>
-              ))}
+              {Object.entries(modes)
+                .filter(([key]) => validMode(key))
+                .map(([v, l]) => (
+                  <option key={v} value={v}>
+                    {l}
+                  </option>
+                ))}
             </select>
           </label>
-          {provider && connection?.configured && (
+          {admin && provider && connection?.configured && (
             <button
               className="btn small"
               title="Manage connection"
@@ -347,10 +411,12 @@ export default function Assistant({
               <KeyRound /> Manage API key
             </button>
           )}
-          <button type="button" className="btn small" onClick={() => website()}>
-            <Globe />
-            Website builder
-          </button>
+          {admin && (
+            <button type="button" className="btn small" onClick={() => website()}>
+              <Globe />
+              Website builder
+            </button>
+          )}
           <button
             className="icon-btn"
             title="New chat"
@@ -364,6 +430,15 @@ export default function Assistant({
             <RotateCcw />
           </button>
         </div>
+        {!admin && (
+          <p className="studio-note">
+            {agentKeys
+              .filter((k) => k !== 'api' && k !== 'cli' && allowed(me, k))
+              .map((k) => agentRights[k][0])
+              .join(' · ') || 'Questions only'}{' '}
+            · You review changes before saving.
+          </p>
+        )}
         {mode === 'guided' && !history.length && !prompt && (
           <AIConnections
             demo={demo}
@@ -385,6 +460,12 @@ export default function Assistant({
               })
             }
           />
+        ) : provider && showConnection && !admin ? (
+          <p className="studio-box">
+            {status
+              ? 'Ask an administrator to connect ' + gateways[provider] + ' or choose another assistant.'
+              : 'Checking connection…'}
+          </p>
         ) : provider && showConnection ? (
           <form
             className="studio-box"
@@ -496,7 +577,9 @@ export default function Assistant({
                         : 'What would you like to change?'}
                     </h3>
                     <p>
-                      {section === 'Workflows' ? (
+                      {!admin ? (
+                        'Ask a question or choose a starting point.'
+                      ) : section === 'Workflows' ? (
                         'Describe the event, who to contact, the channel and timing. Each step starts paused.'
                       ) : (
                         <>
@@ -505,7 +588,12 @@ export default function Assistant({
                       )}
                     </p>
                     <div className="studio-samples">
-                      {(section === 'Workflows' ? workflowSamples : samples).map((s) => (
+                      {(!admin
+                        ? delegatedExamples(me)
+                        : section === 'Workflows'
+                          ? workflowSamples
+                          : samples
+                      ).map((s) => (
                         <button
                           key={s}
                           disabled={pending || !!turn}
@@ -548,8 +636,8 @@ export default function Assistant({
                       </button>
                     </div>
                     <p>
-                      Keep your terminal running. Your agent sees this request, recent messages, page, record
-                      counts and stage labels.
+                      Keep your connector running. Your agent sees this request, recent messages and permitted
+                      context.
                     </p>
                   </div>
                 ) : mode === 'paired' ? (
@@ -601,8 +689,8 @@ export default function Assistant({
                   </p>
                 ) : (
                   <p className="studio-note">
-                    {connection?.model} · Sends your messages, current screen name, record counts, pipeline
-                    labels and optional screenshot to {provider && gateways[provider]}. Usage fees may apply.
+                    {admin && connection?.model} Sends messages, permitted context and any screenshot to{' '}
+                    {provider && gateways[provider]}. Usage fees may apply.
                   </p>
                 )}
                 {!!history.length && (
@@ -619,6 +707,23 @@ export default function Assistant({
             {review && (
               <div className="studio-box">
                 <h3>Review proposed changes</h3>
+                {review.team && (
+                  <div className="studio-step">
+                    <b>{review.team.name}</b>
+                    {review.team.type === 'onboard' ? (
+                      <p>
+                        {review.team.email} · New member with Overview and Calendar only. You will receive a
+                        private link to share. No email will be sent.
+                      </p>
+                    ) : (
+                      <p>
+                        {target
+                          ? 'Suspend this member and revoke their sessions and invitations. Their records will be kept.'
+                          : 'No unique eligible member matched. Check the full name or ask an administrator.'}
+                      </p>
+                    )}
+                  </div>
+                )}
                 {review.website && (
                   <p>
                     <b>{review.website.headline}</b>
@@ -660,13 +765,21 @@ export default function Assistant({
                   </div>
                 ))}
                 <div className="actions">
-                  <button disabled={pending} className="btn primary" onClick={() => void act(apply)}>
+                  <button
+                    disabled={pending || !!turn || (review.team?.type === 'offboard' && !target)}
+                    className="btn primary"
+                    onClick={() => void act(apply)}
+                  >
                     <Check />
-                    {review.website
-                      ? 'Preview website'
-                      : review.rules
-                        ? 'Save paused drafts'
-                        : 'Apply changes'}
+                    {review.team
+                      ? review.team.type === 'onboard'
+                        ? 'Create member and invite'
+                        : 'Confirm suspension'
+                      : review.website
+                        ? 'Preview website'
+                        : review.rules
+                          ? 'Save paused drafts'
+                          : 'Apply changes'}
                   </button>
                   <button className="btn" onClick={() => propose(undefined)} disabled={pending}>
                     Discard
@@ -792,7 +905,7 @@ export default function Assistant({
                       reset()
                       setMode('code')
                     }}
-                    hidden={mode === 'code'}
+                    hidden={!admin || mode === 'code'}
                   >
                     <Code2 />
                     Advanced
@@ -827,6 +940,18 @@ export default function Assistant({
               </div>
             )}
           </>
+        )}
+        {invitation && (
+          <div className="studio-box">
+            <p>Private invitation · valid for 72 hours. Keep it out of chat.</p>
+            <input
+              aria-label="Private invite link"
+              readOnly
+              value={invitation}
+              onFocus={(e) => e.target.select()}
+            />
+            <CopyButton label="Copy private invite" value={invitation} />
+          </div>
         )}
         {error && (
           <p className="studio-error" role="alert">
