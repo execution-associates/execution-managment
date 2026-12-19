@@ -5,7 +5,7 @@
   "workers_dev": false,
   "preview_urls": false,
   "build": {
-    "command": "node -e \"const fs=require('node:fs');if(fs.existsSync('worker.mjs'))process.chdir('..');fs.copyFileSync('scripts/demo-codex.mjs','dist/demo-codex.mjs')\"",
+    "command": "node -e \"import(require('node:fs').existsSync('worker.mjs')?'./build.mjs':'./hosted-demo/build.mjs')\"",
   },
   "assets": { "directory": "../dist", "binding": "ASSETS", "run_worker_first": true },
   "routes": [{ "pattern": "crm-demo.execution.associates", "custom_domain": true }],

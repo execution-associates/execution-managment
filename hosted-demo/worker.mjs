@@ -2,7 +2,7 @@ import { DurableObject } from 'cloudflare:workers'
 import app from '../worker/index.ts'
 import { digest, newToken, matchesSecret, readBody, json } from '../worker/http.ts'
 import { sections } from '../worker/access.ts'
-import { gate } from './gate.mjs'
+import { gate, demoSection } from './gate.mjs'
 import { demoDB, demoFiles } from './storage.mjs'
 import { fictionalWorkspace, inboxRows, ownerEmail } from './fixtures.mjs'
 import schema from './schema.mjs'
@@ -46,7 +46,7 @@ function html(body, status = 200) {
       'X-Robots-Tag': 'noindex, nofollow',
       'Referrer-Policy': 'same-origin',
       'Content-Security-Policy':
-        "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+        "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
     },
   })
 }
@@ -73,7 +73,17 @@ export default {
       return new Response('HTTPS required.', { status: 400 })
     if (!env.DEMO_PASSWORD || !(env.SESSION_KEY?.length >= 32))
       return new Response('Demo offline.', { status: 503 })
-    if (['/coast.webp', '/lockup.png', '/mark.png', '/morning.webp'].includes(path))
+    if (
+      [
+        '/coast.webp',
+        '/lockup.png',
+        '/mark.png',
+        '/morning.webp',
+        '/geist-latin-wght-normal.woff2',
+        '/newsreader-latin-wght-normal.woff2',
+        '/newsreader-latin-wght-italic.woff2',
+      ].includes(path)
+    )
       return env.ASSETS.fetch(request)
     const get = ['GET', 'HEAD'].includes(request.method)
     const mcp = path === '/mcp'
@@ -83,20 +93,21 @@ export default {
         return html(gate('Too many tries. Wait a minute.'), 429)
       if (!request.headers.get('Content-Type')?.startsWith('application/x-www-form-urlencoded'))
         return noAccess()
-      let password
+      let password, section
       try {
-        password =
-          new URLSearchParams(new TextDecoder().decode(await readBody(request, 1024))).get('password') || ''
+        const fields = new URLSearchParams(new TextDecoder().decode(await readBody(request, 1024)))
+        password = fields.get('password') || ''
+        section = demoSection(fields.get('section'))
       } catch {
         return noAccess()
       }
       if (!(await matchesSecret(password, env.DEMO_PASSWORD)))
-        return html(gate('Check the demo password and try again.'), 401)
+        return html(gate('Check the demo password and try again.', section), 401)
       const id = newToken() + '.' + (Date.now() + lifetime * 1000)
       return new Response(null, {
         status: 303,
         headers: {
-          Location: '/',
+          Location: section === 'Overview' ? '/' : '/#' + section,
           'Cache-Control': 'no-store',
           'Set-Cookie': cookieHeader(await sign(env, 'browser', id)),
         },

@@ -50,10 +50,10 @@ const get = (path, cookie = '', body, extra = {}) =>
     body: body ? JSON.stringify(body) : undefined,
     redirect: 'manual',
   })
-const login = async (password = 'synthetic-test-only') =>
+const login = async (password = 'synthetic-test-only', section = '') =>
   mf.dispatchFetch(origin + '/demo/login', {
     method: 'POST',
-    body: new URLSearchParams({ password }).toString(),
+    body: new URLSearchParams({ password, section }).toString(),
     headers: { origin, 'content-type': 'application/x-www-form-urlencoded' },
     redirect: 'manual',
   })
@@ -62,6 +62,27 @@ async function visitor() {
   expect(r.status).toBe(303)
   return r.headers.get('set-cookie').split(';')[0]
 }
+it('only opens the chosen demo screen and preserves that choice on a password error', async () => {
+  const page = await (await get('/')).text()
+  expect(page).toContain('Harborlight')
+  expect(page).toContain('value="Overview" checked')
+  const failed = await login('secret-that-must-not-be-echoed', 'Pipeline')
+  expect(failed.status).toBe(401)
+  const retry = await failed.text()
+  expect(retry).toContain('value="Pipeline" checked')
+  expect(retry).not.toContain('secret-that-must-not-be-echoed')
+  for (const [choice, target] of [
+    ['Inbox', '/#Inbox'],
+    ['Pipeline', '/#Pipeline'],
+    ['Overview', '/'],
+    ['//example.org', '/'],
+    ['constructor', '/'],
+  ]) {
+    const response = await login(undefined, choice)
+    expect(response.status).toBe(303)
+    expect(response.headers.get('location')).toBe(target)
+  }
+})
 it('gates the actual workspace, scopes MCP per session and revokes it at logout', async () => {
   const gate = await get('/')
   expect(gate.status).toBe(200)
@@ -79,6 +100,8 @@ it('gates the actual workspace, scopes MCP per session and revokes it at logout'
   expect(res.status).toBe(200)
   const first = await res.json()
   expect(first.workspace.contacts.length).toBe(24)
+  expect(first.workspace.deals.length).toBe(18)
+  expect(first.workspace.projects.length).toBe(4)
   expect((await (await get('/api/mail/count', a)).json()).unread).toBeGreaterThan(0)
   expect((await get('/api/providers/configure', a, {})).status).toBe(403)
   expect((await get('/api/mail/send', a, {})).status).toBe(403)

@@ -1,5 +1,7 @@
 # Execution Associates demo
 
+The demo entrance introduces Harborlight Events Co. Choose **Overview**, **Inbox** or **Pipeline** before signing in. This changes only the initial screen. The sample company has 24 contacts, 18 deals and four projects. To try the optional books, open **Create → Module marketplace → Finance → Enable Finance**. The books start empty and scheduled jobs do not run in the hosted demo.
+
 The **Demo** link at the bottom of the [CRM guide](https://execution.associates/crm/) opens a password-protected copy of the current CRM. Each visit after signing in uses a separate sample workspace for up to eight hours. Signing out revokes its temporary agent key. Use fictional information only. Provider configuration and outbound mail are disabled.
 
 For Codex, open **Settings → AI agents → Connect Codex to this demo**. Download the launcher, inspect it, then follow the instructions on that page. Sign in to Codex locally. The launcher uses a temporary environment variable for one CLI session and does not change your Codex configuration. Only enter the demo key at the hidden terminal prompt.
