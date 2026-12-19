@@ -8,6 +8,23 @@ Enabling [website chat](support.md) adds a link on published pages. Test `/suppo
 
 **Save draft** stores your edits privately. **Publish website** updates the public version. The **Domains** tab shows the public address and offers **Unpublish website**. Unpublishing takes the public page and form offline while preserving the draft, inquiries and calendar records.
 
+## Edit a page with your connected AI
+
+1. Under **Your pages**, select **Edit with AI** beside the homepage or campaign. Use **Connect AI** to configure [a paired Codex or Claude CLI or a model API](ai-setup.md). Close the connection dialog to return to your draft.
+2. Choose the area you mean, such as **Hero** or **Buttons**. Try “Change this from red to blue. Keep the wording.” The model gets the current page’s editable copy and style, its page file path, your selected area and recent turns in this tab. Keep sensitive information out of the copy and chat. The model has no GitHub credentials, booking settings, customer records or publishing tools.
+3. Select **Update preview**. Check the result at desktop and mobile sizes. **Undo edit** reverses the last proposal while the tab is open. **Save draft** preserves it privately. **Publish changes** updates the live page directly, independently of GitHub. Refresh the public page after the publication confirmation.
+
+## Keep page history on GitHub
+
+This optional admin connection syncs structured public page text and design in a private repository. The CRM continues to host the renderer, forms and bookings. For custom HTML, scripts and layout code use the [separate coding-agent workflow](site-migration.md).
+
+1. Set the server's `CREDENTIALS_KEY` and open **Website builder → Connect GitHub**. Choose an existing private repository or create one in your personal account. Creation uses a temporary token with [repository creation permission](https://docs.github.com/en/rest/repos/repos#create-a-repository-for-the-authenticated-user). Revoke it after use. You can also create the repository directly on GitHub.
+2. Select **Connect a private repository**, enter `owner/repo` and use a [fine-grained token](https://github.com/settings/personal-access-tokens/new) limited to that repository with **Contents → Read and write**. The CRM encrypts this token. Administrators share the connection. Disconnecting removes the saved token from the CRM. Revoke it in GitHub to invalidate it.
+3. Open the page's **GitHub** tab and **Compare with GitHub**. A first commit creates `pages/home.json` or `pages/landing/<slug>.json`. Use **Save & commit** for a private checkpoint or **Commit & publish** after review. Commits target the default branch and can start repository workflows. Use a dedicated repository. The CRM respects branch protection.
+4. If a collaborator changed the file, use **Preview GitHub version** to load that copy in the editor, then edit with AI or manually. Save any local changes you want to keep first. Uploads check the file SHA and local draft revision. Recompare on conflicts. If publication fails after a successful commit, the commit still exists. Verify the live page separately.
+
+To restore a prior version, revert the file on GitHub, compare, preview and publish. An external Git push alone leaves the public site unchanged.
+
 ## Configure inquiry and booking capture
 
 1. In **Lead routing**, review the privacy statement visitors will see. A submission creates a contact or adds an inquiry to a contact with the same email address. Each new contact starts with email and SMS consent off. Existing contact details and consent are preserved.

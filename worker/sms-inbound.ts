@@ -36,7 +36,7 @@ export function receivesSms(env: Env, member: Member) {
 
 // Twilio signs the exact public URL followed by every decoded, case-sorted form field.
 // Web Crypto keeps verification identical on Workers and Node.
-async function verify(request: Request, token: string) {
+export async function verifyTwilioWebhook(request: Request, token: string) {
   const signature = request.headers.get('X-Twilio-Signature') ?? ''
   const invalid = () => new HttpError(403, 'Invalid Twilio signature.')
   if (!/^[A-Za-z0-9+/]{27}=$/.test(signature)) throw invalid()
@@ -70,7 +70,7 @@ export async function twilioInbound(request: Request, env: Env) {
     'application/x-www-form-urlencoded'
   )
     throw new HttpError(415, 'Expected a form submission.')
-  const params = await verify(request, config.token)
+  const params = await verifyTwilioWebhook(request, config.token)
   if (params.get('AccountSid') !== config.account || params.get('To') !== config.to)
     throw new HttpError(403, 'Unexpected Twilio destination.')
   const sid = params.get('MessageSid') ?? ''

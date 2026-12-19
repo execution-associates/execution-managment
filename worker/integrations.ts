@@ -17,6 +17,7 @@ import {
   recordAutomationOptOut,
 } from './automation'
 import type { AutomationEnv } from './automation'
+import { hostedSocialMediaError } from './social-media'
 import { workflowChatStatus } from './workflow-chat'
 import { HttpError, digest, isObject, json, readJsonObject, requireSameOrigin, requiredText } from './http'
 import {
@@ -166,13 +167,21 @@ async function recordStripeWebhook(request: Request, env: AutomationEnv, deps: I
       ) {
         throw new HttpError(409, 'Stripe Checkout payment does not match its CRM record.')
       }
-      if (existing.status === 'paid') return {}
+      // A paid record is final; a late or replayed expiry/failure event must never downgrade it.
+      if (existing.status === 'paid' || (payment.status === 'failed' && existing.status === 'failed'))
+        return {}
       return {
         payments: workspace.payments.map((item) =>
-          item.id === payment.sessionId ? { ...item, contactId: payment.contactId, status: 'paid' } : item,
+          item.id === payment.sessionId
+            ? payment.status === 'paid'
+              ? { ...item, contactId: payment.contactId, status: 'paid' }
+              : { ...item, status: 'failed' }
+            : item,
         ),
       }
     }
+    // An expired or failed session with no CRM record has nothing to update.
+    if (payment.status === 'failed') return {}
     return {
       payments: [
         ...workspace.payments,
@@ -553,7 +562,8 @@ export async function dispatchSocialPosts(
     let preparationError: string | undefined
     try {
       const blockedOrigins = [env.PUBLIC_URL, env.AUTOMATION_PUBLIC_URL]
-      const validationError = socialPostError(post, blockedOrigins)
+      const validationError =
+        socialPostError(post, blockedOrigins) ?? (await hostedSocialMediaError(env, post))
       if (validationError) throw new ProviderError(validationError, 400)
       if (post.provider === 'zernio' && isSocialPlatform(post.platform))
         prepared = await prepareZernioPost(env, { ...post, platform: post.platform }, blockedOrigins)

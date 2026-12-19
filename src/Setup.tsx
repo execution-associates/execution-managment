@@ -169,10 +169,10 @@ export function Setup({
   const [company, setCompany] = useState(data.proposal?.company || data.company)
   const [name, setName] = useState(me.name === 'Administrator' ? '' : me.name)
   const [email, setEmail] = useState(me.email)
-  const [pipeline, setPipeline] = useState(data.proposal?.pipeline || 'New business')
-  const [stages, setStages] = useState(
-    data.proposal?.stages.join(', ') || 'Inquiry, Qualified, Proposal, Won, Lost',
-  )
+  const defaultPipeline = 'New business'
+  const defaultStages = 'Inquiry, Qualified, Proposal, Won, Lost'
+  const [pipeline, setPipeline] = useState(data.proposal?.pipeline || defaultPipeline)
+  const [stages, setStages] = useState(data.proposal?.stages.join(', ') || defaultStages)
   const [busy, setBusy] = useState(false)
   const options = [
     {
@@ -200,6 +200,17 @@ export function Setup({
     setPipeline(data.proposal.pipeline)
     setStages(data.proposal.stages.join(', '))
     setMode('review')
+  }
+  async function discardProposal() {
+    if (busy || !data.proposal) return
+    setBusy(true)
+    const ok = await save({ proposal: undefined }, 'Proposal discarded. Your agent can submit another.')
+    setBusy(false)
+    if (!ok) return
+    setCompany(data.company)
+    setPipeline(defaultPipeline)
+    setStages(defaultStages)
+    setMode('agent')
   }
   async function complete(blank = false) {
     const names = stages
@@ -323,6 +334,11 @@ export function Setup({
         </>
       )}
       <div className="entry-links">
+        {mode === 'review' && data.proposal && (
+          <button disabled={busy} onClick={() => void discardProposal()}>
+            Discard proposal
+          </button>
+        )}
         {mode !== 'choose' && (
           <button onClick={() => setMode('choose')}>
             <ArrowLeft size={15} /> All setup options

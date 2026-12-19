@@ -4,7 +4,7 @@ A self-hosted CRM and team workspace by Execution Associates. Each installation 
 
 ## Already installed?
 
-[Copy the upgrade prompt](https://execution.associates/crm/#update) for Claude Code or Codex, or read the [upgrade guide](docs/updates.md). Version 0.2.0 adds **Overview → Connect AI** for API keys and live CLI chat. **Create** and **Files** both offer [documents and spreadsheets](docs/office.md) with Word and Excel export.
+[Copy the upgrade prompt](https://execution.associates/crm/#update) for Claude Code or Codex, or read the [upgrade guide](docs/updates.md). Version 0.3.0 adds [full-page document and spreadsheet editors](docs/office.md), [personal folders](docs/files.md) and [voice support](docs/voice-agents.md). Connect an API key or a local CLI in **Overview → Connect AI**.
 
 ## Start here
 
@@ -43,15 +43,17 @@ Use the menu layout button beside the sun or moon to switch between top navigati
 Admins can reopen setup from Overview while the workspace has no pipeline. Settings → General keeps the setup shortcut available after that.
 
 - **Inbox → Connect accounts** opens Cloudflare Email, Twilio or TextLink setup. **All messages** combines your incoming and sent messages. Choose Email or Texts to narrow the list, then filter or search within that channel. Admins also see workflow sends accepted by providers, including historical sends. Acceptance does not confirm delivery. Other members' private messages stay in their own inboxes.
-- **Compose** and **Reply** send email. Text sending runs through Workflows. Twilio can route incoming texts to a designated member after [webhook setup](DEPLOYMENT.md#receive-text-messages-in-inbox). TextLink supports outgoing workflow texts only.
+- **[Inbox](docs/inbox.md)** supports formatted reading, downloads, composing, replying and forwarding. Attach private uploads or files you can access. Text sending runs through Workflows. Twilio can route incoming texts to a designated member after [webhook setup](DEPLOYMENT.md#receive-text-messages-in-inbox). TextLink supports outgoing workflow texts only.
 - **Social calendar → Connect accounts** offers AdaptlyPost, RobinReach and Zernio for Instagram, Facebook Pages and LinkedIn. Use Zernio for TikTok. The calendar also supports text posts through an existing Composio LinkedIn connection. **Payments → Connect Stripe** opens Checkout setup. See the [social publishing guide](docs/social.md).
 
 ## Add an employee
 
 1. Configure mail delivery for a dedicated domain or subdomain using [the installation guide](DEPLOYMENT.md). This is a one-time operation when using a catch-all route. Leave existing production MX records alone during a trial.
 2. In **Team → Add member**, enter their name and address, select a role, review module access and set the storage allowance. The defaults give members Inbox, Calendar, Files, Contacts and Projects.
-3. Save and share the one-time invitation through a secure channel the employee can already access. It expires after 72 hours. On acceptance the employee chooses a passphrase. A replacement invitation invalidates the previous pending link.
+3. Save and share the one-time invitation through a secure channel the employee can already access. It expires after 72 hours. A replacement invitation invalidates the previous pending link. Accepting an invitation sets a new passphrase and signs that member out of previous sessions.
 4. Verify the employee can see only the intended records. Members see assigned deals and tasks. Managers can work across those records for the enabled modules. Contacts are shared with everyone granted Contacts access. Team and Settings require an administrator. Personal mail, private files and private calendar events stay scoped to the member in the app. Infrastructure owners still control the underlying storage.
+
+When an invited administrator changes their own sign-in address, their passphrase still works with the new email. Other sessions end. When an administrator changes another member’s email, sign-in resets and any outstanding invitation expires. Issue a fresh invitation. The mailbox and files remain attached to that member, so create a separate account for a new employee.
 
 Mail routes to the exact address of an active member with Inbox access. The workspace supplies an application inbox and calendar. R2 stores bytes. No Google account, IMAP server or Google Calendar sync is created. Turning off a member revokes sessions and pending invitations. Existing records remain stored.
 
@@ -61,11 +63,13 @@ Administrators can open **AI studio** in the header or **Settings → General**.
 
 Open **Settings → General → [Module marketplace](docs/marketplace.md)** for industry starter kits, agent handoffs and module setup. The [visual workflow designer](docs/workflows.md) lets you branch, preview and save paused sequences.
 
-**[Customer support](docs/support.md)** brings website chat, Facebook Messenger, Twilio SMS and Cloudflare Email into one admin desk. Choose manual replies, a connected model or a Codex or Claude CLI runner. Email always requires review. Other channels support optional automatic replies and human takeover.
+**[Customer support](docs/support.md)** brings website chat, Facebook Messenger, Twilio SMS and Cloudflare Email into one admin desk. Set goals, add approved answers and practice with your API model or CLI before granting access per channel. Email always requires review. Other channels support optional automatic replies and human takeover.
 
-Write proposals and build budgets in **Files → New document** or **New spreadsheet**. Save versions privately or share them with your team. [Editor features and limitations](docs/office.md).
+Use **Files → New document** or **New spreadsheet** to open a [full-page editor](docs/office.md) in a new tab. Save in place, bookmark a file, or share it with the team. [Personal folders, stars and search](docs/files.md) organize R2 or VM storage.
 
-[Bring an existing site](docs/site-migration.md) by pasting its public URL. Generate campaign pages at `/landing/<slug>`, or ask your coding agent for a custom design and separate website repository.
+In **Settings → Integrations → Voice setup**, [enable website voice controls or connect an inbound number](docs/voice-agents.md) with Twilio or Vonage. Choose **Guide me with AI** for a walkthrough. Phone calls require an API model and provider service.
+
+[Bring an existing site](docs/site-migration.md) by pasting its public URL. Generate campaign pages at `/landing/<slug>`. Open **Edit with AI** beside a page to change its copy and colors using your CLI or API model. Optionally [connect a private GitHub repository](docs/website.md#keep-page-history-on-github) to compare, import and commit page files.
 
 For an exported site, [preview and verify CRM link changes](docs/site-links.md) before switching hosts.
 

@@ -152,10 +152,10 @@ export default function Overview({
       >
         <Check size={13} />
       </button>
-      <div className="overview-copy">
+      <button className="overview-copy" style={{ textAlign: 'left' }} onClick={() => go('Projects', 'task:' + task.id)}>
         <b>{task.title}</b>
         <small>{data.projects.find((p) => p.id === task.projectId)?.name}</small>
-      </div>
+      </button>
       {dark && <span className="queue-kind">Task</span>}
       <time>{task.due === dayKey(today) ? 'Today' : task.due || 'No due date'}</time>
     </div>

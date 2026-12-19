@@ -35,7 +35,7 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
-.sd-channels label,
+.sd-channel,
 .sd-hint,
 .sd-start {
   border: 1px solid var(--line);
@@ -45,9 +45,35 @@
   font-size: 13px;
   cursor: pointer;
 }
-.sd-channels label:has(:checked) {
+.sd-channel:has(:checked) {
   background: var(--accent-bg);
   border-color: var(--accent-line);
+}
+.sd-channel {
+  cursor: default;
+  align-self: start;
+}
+.sd-channel label {
+  cursor: pointer;
+}
+.sd-channel select {
+  width: 100%;
+  margin-top: 10px;
+}
+.sd-section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.sd-section h3 {
+  margin: 4px 0 0;
+  font: 500 1.45rem/1.15 var(--serif);
+}
+.sd-test-reply {
+  padding: 12px;
+  border-left: 3px solid var(--gold);
+  background: var(--paper);
+  white-space: pre-wrap;
 }
 .sd-channels small,
 .sd-thread > .sd-row button {
@@ -168,7 +194,7 @@
   .sd-inbox {
     grid-template-columns: minmax(0, 1fr);
   }
-  .sd-channels label {
+  .sd-channel {
     padding: 10px;
   }
   .sd-list {
@@ -186,4 +212,36 @@
   .sd-message {
     padding: 8px;
   }
+}
+.voice-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
+  gap: 10px;
+}
+.voice-options button {
+  display: grid;
+  gap: 6px;
+  text-align: left;
+  color: var(--ink);
+  background: var(--paper);
+  cursor: pointer;
+}
+.voice-options button[aria-pressed='true'] {
+  background: var(--accent-bg);
+  border-color: var(--accent-line);
+}
+.voice-setup code {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.voice-setup .sd-hint {
+  cursor: auto;
+}
+.voice-setup p {
+  margin: 0;
+  line-height: 1.5;
+}
+.voice-setup .sd-row .btn {
+  white-space: normal;
 }

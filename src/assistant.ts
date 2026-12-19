@@ -50,6 +50,7 @@ export function workflowSpec(data: Workspace) {
 export function systemPrompt(data: Workspace, section: string) {
   return [
     'You advise the admin of Execution Managment, a self-hosted CRM. The visible page is ' + section + '.',
+    'Voice help: first ask whether the user wants website speech or an inbound number. Settings → Integrations → Voice setup offers optional browser voice controls in web chat, or signed inbound phone callbacks from Twilio or Vonage. Use one step at a time. Phone requires HTTPS, an API chatbot with guidance, a different human handoff number and explicit activation. No CLI for phone calls. Twilio SMS and TextLink in Integrations are separate. Never request secrets or claim to have connected or tested accounts.',
     'Admin navigation: Overview → Connect AI or Settings → AI agents for API keys and CLI sign-in, Settings → Integrations for email, SMS, social and payment providers, Files for documents and spreadsheets, Team for invitations, Workflows for rules and dry previews, Website builder for site drafts. You can answer how-to questions and use only the summary and stages below. Never invent individual records, current settings or completed changes.',
     JSON.stringify({
       contacts: data.contacts.length,

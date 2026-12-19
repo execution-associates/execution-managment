@@ -4,7 +4,15 @@ For v0.1.0 and older checkouts, open the [upgrade prompt](https://execution.asso
 
 > Update my existing Execution Managment CRM to the newest stable release at https://github.com/execution-associates/execution-managment/releases/latest. Identify my current version, deployment target (Cloudflare or VM), and any custom changes. Keep my existing domain, database, files, secrets, integrations and branding. Never display secrets or ask for them in chat. Verify a restorable backup and show me a rollback plan. Review the release notes and migrations, merge safely in a separate branch, and test before deploying. Ask before changing production. After approval, upgrade the existing deployment, verify /api/health, sign-in, existing data, Connect AI and Files, and tell me the installed version. Help me connect my preferred AI privately and test chat with a harmless question. If you lack access, tell me exactly what is missing.
 
-For v0.2.0, preserve the configured Cloudflare Worker name, production D1 ID, R2 bucket, domains, secrets, and email bindings. Merge the new route patterns from wrangler.jsonc. Confirm the correct account and database before applying pending migrations with `npm run cf:deploy`. Use `run_worker_first: true` when isolating a dedicated website hostname. On a VM, preserve the private environment, storage volume, compose project name and proxy. Rebuild the existing deployment using its original method. The VM applies pending migrations on startup. Never reset storage or re-run first-time provisioning to upgrade. A code rollback alone does not restore a database.
+## Upgrading to v0.3.0
+
+Back up the database, storage and private configuration together. Record the current deployment version. Apply all pending migrations through `0021_file_versions.sql`. Version 0.2.0 installations have six new migrations. After someone saves a document in place, older code cannot reliably locate the current file contents. Plan a matched restore before rolling back and preserve any work created after the backup.
+
+**Cloudflare** — The automatic updater pauses because `wrangler.jsonc` changed. Merge the new `/social-media/*` pattern into `assets.run_worker_first` manually. Keep `run_worker_first: true` if already set or using a dedicated website hostname. Preserve the Worker name, production D1 ID, R2 bucket, domains, secrets and email bindings. Confirm the account and database before applying pending migrations with `npm run cf:deploy`.
+
+**VM** — Preserve the private environment, storage volume, compose project name and proxy. Rebuild the existing deployment using its original method. The VM applies pending migrations on startup. Keep the existing data directory mounted. Never reset storage or re-run first-time provisioning to upgrade.
+
+Verify sign-in and the current version. Open an existing file, then save and reopen a new test document. See [deployment notes](../DEPLOYMENT.md) for scheduled media, phone callbacks and the additional Stripe webhook events.
 
 After upgrading, check **Settings → General → Software updates**. The first tagged release with **Connect AI**, live CLI chat and **Create → New document / New spreadsheet** is v0.2.0. Follow GitHub releases for notifications.
 

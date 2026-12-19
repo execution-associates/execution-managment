@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   Bold,
   Italic,
@@ -14,7 +14,13 @@ import {
   Undo2,
   Redo2,
   Sigma,
+  CopyPlus,
+  Link2,
+  LockKeyhole,
+  Users,
+  ChevronLeft,
 } from 'lucide-react'
+import type { FileEntry } from '../model'
 import { Modal } from '../ui'
 import {
   address,
@@ -29,8 +35,13 @@ import {
 } from './office-sheet'
 import { officeFile, type Paragraph, type OfficeData, type Run } from './office-format'
 
-type Session = { name: string; data: OfficeData; existing: boolean }
-type Props = { session: Session; onClose: () => void; onSave: (file: File, shared: boolean) => Promise<void> }
+export type Session = { name: string; data: OfficeData; existing: boolean }
+type Props = {
+  session: Session
+  onClose: () => void
+  onSave: (file: File, shared: boolean, copy?: boolean) => Promise<string | void>
+  page?: { file?: FileEntry; owner: boolean; demo: boolean }
+}
 
 function extract(body: HTMLElement) {
   const paragraphs: Paragraph[] = []
@@ -134,7 +145,13 @@ function Spreadsheet({
 }) {
   const [active, select] = useState('A1')
   const [editing, edit] = useState('')
-  const [size, resize] = useState(() => dimensions(cells))
+  const [size, resize] = useState(() => {
+    const bounds = dimensions(cells)
+    return {
+      rows: Math.max(bounds.rows, Math.min(maxRows, Math.ceil(window.innerHeight / 32))),
+      cols: Math.max(bounds.cols, Math.min(maxColumns, Math.ceil(window.innerWidth / 120))),
+    }
+  })
   const grid = useRef<HTMLDivElement>(null)
   const computed = useMemo(() => calculate(cells), [cells])
   const current = computed[active]
@@ -182,7 +199,7 @@ function Spreadsheet({
             <tr>
               <th></th>
               {Array.from({ length: size.cols }, (_, c) => (
-                <th scope="col" key={c}>
+                <th scope="col" key={c} data-selected={active[0] === String.fromCharCode(65 + c)}>
                   {String.fromCharCode(65 + c)}
                 </th>
               ))}
@@ -191,7 +208,9 @@ function Spreadsheet({
           <tbody>
             {Array.from({ length: size.rows }, (_, r) => (
               <tr key={r}>
-                <th scope="row">{r + 1}</th>
+                <th scope="row" data-selected={Number(active.slice(1)) === r + 1}>
+                  {r + 1}
+                </th>
                 {Array.from({ length: size.cols }, (_, c) => {
                   const key = address(r, c),
                     result = computed[key]
@@ -243,7 +262,14 @@ function Spreadsheet({
                           }
                         }}
                         onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+                          if (
+                            (e.key === 'ArrowLeft' || e.key === 'ArrowRight') &&
+                            e.currentTarget.selectionStart === 0 &&
+                            e.currentTarget.selectionEnd === e.currentTarget.value.length
+                          ) {
+                            e.preventDefault()
+                            focus(r, c + (e.key === 'ArrowLeft' ? -1 : 1))
+                          } else if (e.key === 'Enter' || e.key === 'ArrowUp' || e.key === 'ArrowDown') {
                             e.preventDefault()
                             focus(r + (e.key === 'ArrowUp' || (e.key === 'Enter' && e.shiftKey) ? -1 : 1), c)
                           }
@@ -286,10 +312,11 @@ function Spreadsheet({
   )
 }
 
-export default function Office({ session, onClose, onSave }: Props) {
+export default function Office({ session, onClose, onSave, page }: Props) {
   const doc = session.data.kind === 'docx'
   const body = useRef<HTMLDivElement>(null)
   const [name, rename] = useState(session.name)
+  const [copyName, setCopyName] = useState<string>()
   const [cells, setCells] = useState<Cells>(() => (session.data.kind === 'xlsx' ? session.data.cells : {}))
   const [dirty, mark] = useState(false)
   const [shared, share] = useState(false)
@@ -297,25 +324,72 @@ export default function Office({ session, onClose, onSave }: Props) {
   const [confirm, ask] = useState(false)
   const [error, fail] = useState('')
   const [words, count] = useState(0)
+  const [linkStatus, setLinkStatus] = useState('')
+  const changes = useRef(0)
+  const copyOnly = !!page?.file && !page.owner
+  const kind = doc ? 'Document' : 'Spreadsheet'
   function updateCount() {
     count(body.current?.innerText.match(/\S+/g)?.length || 0)
   }
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (body.current && session.data.kind === 'docx') {
       fill(body.current, session.data.paragraphs)
       updateCount()
     }
   }, [session])
-  useEffect(() => {
-    if (!dirty) return
+  useLayoutEffect(() => {
+    if (!dirty && !busy) return
     const warn = (e: BeforeUnloadEvent) => {
       e.preventDefault()
       e.returnValue = true
     }
     window.addEventListener('beforeunload', warn)
-    return () => window.removeEventListener('beforeunload', warn)
-  }, [dirty])
+    const here = location.href
+    let leaving = false
+    function guard(event: Event) {
+      // A canceled popstate can still be followed by the original hashchange.
+      // Letting the shell see it would remount a freshly saved editor.
+      if (location.href === here) {
+        event.preventDefault()
+        return
+      }
+      if (leaving || (!busy && window.confirm('Discard unsaved changes?'))) {
+        leaving = true
+        return
+      }
+      history.replaceState(null, '', here)
+      event.preventDefault()
+    }
+    if (page) window.addEventListener('office-before-navigate', guard)
+    return () => {
+      window.removeEventListener('beforeunload', warn)
+      window.removeEventListener('office-before-navigate', guard)
+    }
+  }, [dirty, busy, page])
+  useEffect(() => {
+    if (!page) return
+    const title = document.title
+    document.title = (dirty ? '• ' : '') + (name || kind) + ' · Execution Managment'
+    return () => {
+      document.title = title
+    }
+  }, [name, kind, dirty, page])
+  useEffect(() => {
+    if (!linkStatus) return
+    const timer = setTimeout(() => setLinkStatus(''), 3000)
+    return () => clearTimeout(timer)
+  }, [linkStatus])
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText(location.origin + location.pathname + location.hash)
+      setLinkStatus('Link copied. Access stays the same.')
+    } catch {
+      setLinkStatus('Copy the link from your address bar.')
+    }
+  }
   function changed() {
+    changes.current++
+    setLinkStatus('')
     mark(true)
     fail('')
     ask(false)
@@ -326,17 +400,19 @@ export default function Office({ session, onClose, onSave }: Props) {
       else onClose()
     }
   }
-  const base = name
-    .trim()
-    .replace(/\.(docx|xlsx)$/i, '')
-    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_')
-    .trim()
-  async function save(download = false) {
+  const defaultCopyName = name.slice(0, 143) + ' (copy)'
+  async function save(download = false, copy = !download && (copyOnly || copyName !== undefined)) {
     if (busy) return
+    const base = (copy ? (copyName ?? defaultCopyName) : name)
+      .trim()
+      .replace(/\.(docx|xlsx)$/i, '')
+      .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_')
+      .trim()
     if (!base) return fail('Enter a file name.')
     try {
       working(true)
       fail('')
+      const version = changes.current
       const file = officeFile(
         base,
         doc ? { kind: 'docx', paragraphs: extract(body.current!) } : { kind: 'xlsx', cells },
@@ -348,8 +424,14 @@ export default function Office({ session, onClose, onSave }: Props) {
         link.click()
         setTimeout(() => URL.revokeObjectURL(link.href), 1000)
       } else {
-        await onSave(file, shared)
-        onClose()
+        const savedName = await onSave(file, copy ? false : shared, copy)
+        if (page) {
+          if (savedName) rename(savedName.slice(0, -5))
+          if (changes.current === version) mark(false)
+          setCopyName(undefined)
+          ask(false)
+          setLinkStatus('')
+        } else onClose()
       }
     } catch (error) {
       fail(error instanceof Error ? error.message : 'Save failed. Download a copy before closing.')
@@ -357,130 +439,263 @@ export default function Office({ session, onClose, onSave }: Props) {
       working(false)
     }
   }
-  return (
-    <Modal title={doc ? 'Document' : 'Spreadsheet'} onClose={close} wide>
-      <div
-        className="office-app"
-        onKeyDown={(e) => {
-          if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-            e.preventDefault()
-            void save()
-          }
-        }}
-      >
-        <div className="office-heading">
-          {doc ? <FileText size={21} /> : <Sheet size={21} />}
-          <input
-            aria-label="File name"
-            maxLength={150}
-            placeholder="File name"
-            disabled={busy}
-            value={name}
-            onChange={(e) => {
-              rename(e.target.value)
-              changed()
-            }}
-          />
-          <select
-            aria-label="Save visibility"
-            value={shared ? 'shared' : 'private'}
-            disabled={busy}
-            onChange={(e) => {
-              share(e.target.value === 'shared')
-              changed()
-            }}
-          >
-            <option value="private">Private</option>
-            <option value="shared">Team shared</option>
-          </select>
-        </div>
-        <fieldset disabled={busy} className="office-work">
-          {doc ? (
-            <>
-              <div className="office-tools" role="toolbar" aria-label="Document formatting">
-                {tools.map(([label, Icon, cmd, value]) => (
-                  <button
-                    key={label}
-                    className="icon-btn"
-                    aria-label={label}
-                    title={label}
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => {
-                      body.current?.focus()
-                      document.execCommand(cmd, false, value)
-                      changed()
-                      updateCount()
-                    }}
-                  >
-                    <Icon size={17} />
-                  </button>
-                ))}
-                <small>
-                  {words.toLocaleString()} {words === 1 ? 'word' : 'words'}
-                </small>
-              </div>
-              <div className="office-viewport">
-                <div
-                  className="office-body"
-                  role="textbox"
-                  aria-label="Document body"
-                  aria-multiline="true"
-                  ref={body}
-                  contentEditable={!busy}
-                  onInput={() => {
-                    changed()
-                    updateCount()
-                  }}
-                  onPaste={(e) => {
-                    e.preventDefault()
-                    document.execCommand('insertText', false, e.clipboardData.getData('text/plain'))
-                  }}
-                  onDrop={(e) => e.preventDefault()}
-                />
-              </div>
-            </>
-          ) : (
-            <Spreadsheet
-              cells={cells}
-              change={(next) => {
-                setCells(next)
+  useEffect(() => {
+    if (!page) return
+    function shortcut(e: KeyboardEvent) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault()
+        if (!page?.demo) void save()
+        else void save(true)
+      }
+    }
+    window.addEventListener('keydown', shortcut)
+    return () => window.removeEventListener('keydown', shortcut)
+  })
+  const editor = (
+    <div
+      className="office-app"
+      onKeyDown={
+        page
+          ? undefined
+          : (e) => {
+              if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+                e.preventDefault()
+                void save()
+              }
+            }
+      }
+    >
+      <div className="office-heading">
+        {page && (
+          <button className="office-home" onClick={close} disabled={busy} title="Return to Files">
+            <ChevronLeft size={16} />
+            <img width="31" src="/mark.png" alt="" />
+            Files
+          </button>
+        )}
+        {doc ? <FileText size={21} /> : <Sheet size={21} />}
+        <input
+          aria-label="File name"
+          maxLength={150}
+          placeholder="File name"
+          disabled={busy}
+          readOnly={!!page?.file}
+          title={page?.file ? 'Use Save a copy to choose a different name.' : undefined}
+          value={name}
+          onChange={(e) => {
+            rename(e.target.value)
+            changed()
+          }}
+        />
+        {page?.file ? (
+          <span className="office-access">
+            {page.file.shared ? <Users size={15} /> : <LockKeyhole size={15} />}
+            {page.file.shared ? 'Team shared' : 'Private'}
+          </span>
+        ) : (
+          !page?.demo && (
+            <select
+              aria-label="Save visibility"
+              value={shared ? 'shared' : 'private'}
+              disabled={busy}
+              onChange={(e) => {
+                share(e.target.value === 'shared')
                 changed()
               }}
-              fail={fail}
-            />
-          )}
-        </fieldset>
-        {error && <p role="alert">{error}</p>}
-        {confirm ? (
-          <div className="office-footer">
-            <small>Discard unsaved changes?</small>
-            <button className="btn" onClick={() => ask(false)}>
-              Keep editing
-            </button>
-            <button className="btn" onClick={onClose}>
-              Discard
-            </button>
-          </div>
-        ) : (
-          <div className="office-footer">
-            <small>
-              {session.existing
-                ? 'Saves a new copy. The original stays in Files.'
-                : shared
-                  ? 'Everyone with Files access can open this copy.'
-                  : 'Only you can open this file.'}
-            </small>
-            <button className="btn" disabled={busy} onClick={() => void save(true)}>
+            >
+              <option value="private">Private</option>
+              <option value="shared">Team shared</option>
+            </select>
+          )
+        )}
+        {page && (
+          <div className="office-actions">
+            {page.file && !page.demo && (
+              <button
+                className="icon-btn"
+                title="Copy link to saved file"
+                aria-label="Copy link"
+                onClick={copyLink}
+              >
+                <Link2 />
+              </button>
+            )}
+            <button
+              className="icon-btn"
+              disabled={busy}
+              title={'Download .' + session.data.kind}
+              aria-label={'Download .' + session.data.kind}
+              onClick={() => void save(true)}
+            >
               <Download />
-              Download .{session.data.kind}
             </button>
-            <button className="btn primary" disabled={busy} onClick={() => void save()}>
-              <Save />
-              {busy ? 'Saving…' : 'Save to Files'}
-            </button>
+            {page.file && page.owner && !page.demo && (
+              <button
+                className="btn small"
+                title="Save as a private copy"
+                aria-label="Save a copy"
+                disabled={busy}
+                onClick={() => setCopyName(defaultCopyName)}
+              >
+                <CopyPlus />
+                <span>Save a copy</span>
+              </button>
+            )}
+            {!page.demo && (
+              <button
+                className="btn primary small"
+                onClick={() => (copyOnly ? setCopyName(defaultCopyName) : void save())}
+                disabled={busy || copyName !== undefined}
+              >
+                <Save />
+                {busy ? 'Saving…' : copyOnly ? 'Save a copy' : page.file ? 'Save' : 'Save to Files'}
+              </button>
+            )}
           </div>
         )}
       </div>
+      <fieldset disabled={!page && busy} className="office-work">
+        {doc ? (
+          <>
+            <div className="office-tools" role="toolbar" aria-label="Document formatting">
+              {tools.map(([label, Icon, cmd, value]) => (
+                <button
+                  key={label}
+                  className="icon-btn"
+                  aria-label={label}
+                  title={label}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    body.current?.focus()
+                    document.execCommand(cmd, false, value)
+                    changed()
+                    updateCount()
+                  }}
+                >
+                  <Icon size={17} />
+                </button>
+              ))}
+              <small>
+                {words.toLocaleString()} {words === 1 ? 'word' : 'words'}
+              </small>
+            </div>
+            <div className="office-viewport">
+              <div
+                className="office-body"
+                role="textbox"
+                aria-label="Document body"
+                aria-multiline="true"
+                ref={body}
+                contentEditable={!!page || !busy}
+                onInput={() => {
+                  changed()
+                  updateCount()
+                }}
+                onPaste={(e) => {
+                  e.preventDefault()
+                  document.execCommand('insertText', false, e.clipboardData.getData('text/plain'))
+                }}
+                onDrop={(e) => e.preventDefault()}
+              />
+            </div>
+          </>
+        ) : (
+          <Spreadsheet
+            cells={cells}
+            change={(next) => {
+              setCells(next)
+              changed()
+            }}
+            fail={fail}
+          />
+        )}
+      </fieldset>
+      {error && <p role="alert">{error}</p>}
+      {confirm ? (
+        <div className="office-footer">
+          <small>Discard unsaved changes?</small>
+          <button className="btn" onClick={() => ask(false)}>
+            Keep editing
+          </button>
+          <button className="btn" onClick={onClose}>
+            Discard
+          </button>
+        </div>
+      ) : copyName !== undefined ? (
+        <form
+          className="office-footer office-copy"
+          onSubmit={(event) => {
+            event.preventDefault()
+            void save(false, true)
+          }}
+        >
+          <input
+            autoFocus
+            required
+            aria-label="Copy name"
+            maxLength={150}
+            value={copyName}
+            disabled={busy}
+            onFocus={(event) => event.currentTarget.select()}
+            onChange={(event) => setCopyName(event.target.value)}
+          />
+          <button type="button" disabled={busy} className="btn small" onClick={() => setCopyName(undefined)}>
+            Cancel
+          </button>
+          <button disabled={busy} className="btn primary small">
+            Create private copy
+          </button>
+        </form>
+      ) : page ? (
+        <div className="office-footer">
+          <strong role="status">
+            {linkStatus ||
+              (busy
+                ? 'Saving…'
+                : dirty
+                  ? 'Unsaved changes'
+                  : page.file
+                    ? 'Saved in Files'
+                    : 'New ' + kind.toLowerCase())}
+          </strong>
+          <small>
+            {page.demo
+              ? 'Sample workspace. Download to keep your work.'
+              : copyOnly
+                ? 'Your edits save as a private copy.'
+                : page.file?.shared || (!page.file && shared)
+                  ? 'Everyone with Files access can see saved changes.'
+                  : 'Only you can open this file.'}
+          </small>
+        </div>
+      ) : (
+        <div className="office-footer">
+          <small>
+            {session.existing
+              ? 'Saves a new copy. The original stays in Files.'
+              : shared
+                ? 'Everyone with Files access can open this copy.'
+                : 'Only you can open this file.'}
+          </small>
+          <button className="btn" disabled={busy} onClick={() => void save(true)}>
+            <Download />
+            Download .{session.data.kind}
+          </button>
+          <button className="btn primary" disabled={busy} onClick={() => void save()}>
+            <Save />
+            {busy ? 'Saving…' : 'Save to Files'}
+          </button>
+        </div>
+      )}
+    </div>
+  )
+  return page ? (
+    <main className="office-page" aria-label={kind}>
+      {editor}
+    </main>
+  ) : (
+    <Modal title={kind} onClose={close} wide>
+      {editor}
     </Modal>
   )
 }

@@ -131,6 +131,18 @@ it('shares nothing until an administrator opts in, then one rounded completed da
   ).toBe(0)
 })
 
+it('prunes each workspace when multiple databases use the same scheduler', async () => {
+  const other = { DB: openDatabase(join(directory, 'other')) }
+  try {
+    await seed(day(-60), 'view', 'Inbox', 1)
+    await pruneDiagnostics(other)
+    await pruneDiagnostics(env)
+    expect((await env.DB.prepare('SELECT COUNT(*) AS n FROM diagnostics_counts').first()).n).toBe(0)
+  } finally {
+    other.DB.close()
+  }
+})
+
 it('receiver stores only validated totals and requires a token to read them', async () => {
   const store = { DB: openDatabase(join(directory, 'receiver')), READ_TOKEN: 'r'.repeat(40) }
   try {
@@ -152,6 +164,7 @@ it('receiver stores only validated totals and requires a token to read them', as
       { ...good, id: 'installation-7' },
       { ...good, day: day(-30) },
       { ...good, day: day(2) },
+      { ...good, day: '2026-99-99' },
       { ...good, counts: { view: { Inbox: 26 }, error: {} } },
       { ...good, counts: { view: { Inbox: 'many' }, error: {} } },
       { ...good, counts: { view: {}, error: {}, note: {} } },

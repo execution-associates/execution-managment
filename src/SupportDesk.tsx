@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { Bot, Globe, Inbox, Mail, MessageCircle, MessageSquare, Send } from 'lucide-react'
-import { CopyButton, Field, Modal, Toggle, api } from './ui'
+import { CopyButton, Field, Modal, api } from './ui'
 import { gateways } from './assistant'
+import { teamAccess, type SupportSettings as Settings, type SupportAccess } from './support-policy'
+import SupportTraining from './SupportTraining'
+import VoiceSetup from './VoiceSetup'
 import './support-desk.css'
 
 const channels = {
@@ -19,13 +22,6 @@ const roles = {
   error: 'Delivery notice',
 }
 type Channel = keyof typeof channels
-type Settings = Record<Channel, boolean> & {
-  name: string
-  instructions: string
-  engine: keyof typeof engines
-  model: string
-  automatic: boolean
-}
 type Conversation = {
   id: string
   channel: Channel
@@ -50,7 +46,12 @@ function sample(): Desk {
   return {
     settings: {
       name: 'Support',
-      instructions: 'Help visitors book a consultation. Ask before sharing their information.',
+      goal: 'Help visitors arrange a consultation.',
+      instructions: 'Our team runs weekday consultations. Ask for a preferred day and time zone.',
+      handoff: 'Pass requests for a confirmed date to the team.',
+      faqs: [{ question: 'Do you take weekend calls?', answer: 'We offer weekday consultations.' }],
+      context: 'latest',
+      access: { ...teamAccess, web: 'draft' },
       engine: 'cli',
       model: '',
       web: true,
@@ -96,7 +97,18 @@ function preview(data: Desk, change: Change): Desk {
   }
 }
 
-export default function SupportDesk({ onClose, demo }: { onClose: () => void; demo: boolean }) {
+export default function SupportDesk({
+  onClose,
+  demo,
+  initialVoice = false,
+  ask,
+}: {
+  onClose: () => void
+  demo: boolean
+  initialVoice?: boolean
+  ask: (prompt: string) => void
+}) {
+  const [voice, showVoice] = useState(initialVoice)
   const [desk, setDesk] = useState<Desk | undefined>(() => (demo ? sample() : undefined))
   const [configure, setConfigure] = useState(false)
   const [edits, setEdits] = useState<Settings>()
@@ -174,7 +186,10 @@ export default function SupportDesk({ onClose, demo }: { onClose: () => void; de
   }
   const settings = edits ?? desk?.settings
   function edit(patch: Partial<Settings>) {
-    if (settings) setEdits({ ...settings, ...patch })
+    if (settings) {
+      const next = { ...settings, ...patch }
+      setEdits({ ...next, automatic: Object.values(next.access).includes('automatic') })
+    }
     report('')
   }
   const chat = location.origin + '/support'
@@ -183,6 +198,8 @@ export default function SupportDesk({ onClose, demo }: { onClose: () => void; de
   const gateway =
     settings?.engine === 'openrouter' || settings?.engine === 'cheaperinference' ? settings.engine : undefined
   const ids = Object.keys(channels) as Channel[]
+  const automatic = ids.filter((id) => settings?.access[id] === 'automatic')
+  const roomAI = room && desk?.settings.access[room.channel] !== 'team'
   const enabled = ids.filter((c) => desk?.settings[c])
   const waiting = desk?.conversations.filter((c) => c.messages.at(-1)?.role === 'draft').length
   return (
@@ -206,7 +223,14 @@ export default function SupportDesk({ onClose, demo }: { onClose: () => void; de
             {desk && settings && (
               <>
                 <div className="sd-row">
-                  <button className="btn small" aria-pressed={!configure} onClick={() => setConfigure(false)}>
+                  <button
+                    className="btn small"
+                    aria-pressed={!configure && !voice}
+                    onClick={() => {
+                      showVoice(false)
+                      setConfigure(false)
+                    }}
+                  >
                     <Inbox />
                     Conversations{' '}
                     {waiting ? (
@@ -215,12 +239,33 @@ export default function SupportDesk({ onClose, demo }: { onClose: () => void; de
                       </span>
                     ) : null}
                   </button>
-                  <button className="btn small" aria-pressed={configure} onClick={() => setConfigure(true)}>
+                  <button
+                    className="btn small"
+                    aria-pressed={configure && !voice}
+                    onClick={() => {
+                      showVoice(false)
+                      setConfigure(true)
+                    }}
+                  >
                     <Bot />
                     Chatbot setup{edits ? ' •' : ''}
                   </button>
+                  <button className="btn small" aria-pressed={voice} onClick={() => showVoice(true)}>
+                    Voice setup
+                  </button>
                 </div>
-                {configure ? (
+                {voice ? (
+                  <VoiceSetup
+                    demo={demo}
+                    ask={ask}
+                    webEnabled={!!desk.settings.webSpeech && desk.settings.web}
+                    chatbot={(speech) => {
+                      if (speech) edit({ web: true, webSpeech: true })
+                      showVoice(false)
+                      setConfigure(true)
+                    }}
+                  />
+                ) : configure ? (
                   <form
                     onSubmit={(e) => {
                       e.preventDefault()
@@ -243,7 +288,7 @@ export default function SupportDesk({ onClose, demo }: { onClose: () => void; de
                             onChange={(e) =>
                               edit({
                                 engine: e.target.value as Settings['engine'],
-                                automatic: false,
+                                access: teamAccess,
                                 model: '',
                               })
                             }
@@ -285,44 +330,78 @@ export default function SupportDesk({ onClose, demo }: { onClose: () => void; de
                         </div>
                       )}
                       {settings.engine !== 'manual' && (
-                        <>
-                          <Field label="Instructions and business information">
-                            <textarea
-                              rows={5}
-                              required={settings.automatic}
-                              value={settings.instructions}
-                              maxLength={4000}
-                              placeholder="Share opening hours, booking links and when to hand off to a person. Leave out secrets."
-                              onChange={(e) => edit({ instructions: e.target.value })}
-                            />
-                          </Field>
-                          <small>
-                            The selected engine receives customer messages and your instructions. Its usage
-                            fees may apply.
-                          </small>
-                        </>
+                        <SupportTraining
+                          settings={settings}
+                          edit={edit}
+                          demo={demo}
+                          ready={
+                            gateway ? desk.ready[gateway] : desk.ready.cli && desk.settings.engine === 'cli'
+                          }
+                        />
                       )}
+                      <div className="sd-section">
+                        <h3>Channels &amp; access</h3>
+                        <small>
+                          Enable a channel to bring messages into this desk. Team only keeps them out of AI.
+                          {settings.engine !== 'manual' &&
+                            ' Choose draft for approval or automatic for immediate replies. Changing engines resets access to team only.'}
+                        </small>
+                      </div>
                       <div className="sd-channels">
                         {ids.map((id) => {
                           const [name, Icon] = channels[id]
                           return (
-                            <label className="sd-row" key={id}>
-                              <Icon size={16} />
-                              {name}
-                              <small>
-                                {id === 'web' ? 'Built in' : desk.ready[id] ? 'Connected' : 'Setup needed'}
-                              </small>
-                              <input
-                                type="checkbox"
-                                checked={settings[id]}
-                                onChange={(e) => edit({ [id]: e.target.checked })}
-                              />
-                            </label>
+                            <div key={id} className="sd-channel">
+                              <label className="sd-row">
+                                <Icon size={16} />
+                                {name}
+                                <small>
+                                  {id === 'web' ? 'Built in' : desk.ready[id] ? 'Configured' : 'Setup needed'}
+                                </small>
+                                <input
+                                  type="checkbox"
+                                  checked={settings[id]}
+                                  onChange={(e) =>
+                                    edit({
+                                      [id]: e.target.checked,
+                                      access: { ...settings.access, [id]: 'team' },
+                                    })
+                                  }
+                                />
+                              </label>
+                              {settings[id] && settings.engine !== 'manual' && (
+                                <select
+                                  aria-label={name + ' AI access'}
+                                  value={settings.access[id]}
+                                  onChange={(e) =>
+                                    edit({
+                                      access: { ...settings.access, [id]: e.target.value as SupportAccess },
+                                    })
+                                  }
+                                >
+                                  <option value="team">Team only</option>
+                                  <option value="draft">AI drafts for review</option>
+                                  {id !== 'email' && <option value="automatic">Send automatically</option>}
+                                </select>
+                              )}
+                            </div>
                           )
                         })}
                       </div>
                       {settings.web && (
                         <div className="sd-hint">
+                          <label className="sd-row">
+                            <input
+                              type="checkbox"
+                              checked={!!settings.webSpeech}
+                              onChange={(e) => edit({ webSpeech: e.target.checked })}
+                            />
+                            Voice controls in chat
+                          </label>
+                          <p>
+                            Visitors can dictate and review text or hear replies in supported browsers. Their
+                            browser may use an external speech service.
+                          </p>
                           The built-in site adds chat automatically. Link to this page from another website.
                           <div className="sd-row">
                             <code>{chat}</code>
@@ -357,17 +436,14 @@ export default function SupportDesk({ onClose, demo }: { onClose: () => void; de
                           Always verify the sender and review email drafts before sending.
                         </div>
                       )}
-                      {settings.engine !== 'manual' && (
-                        <div className="sd-hint">
-                          <Toggle
-                            checked={settings.automatic}
-                            onChange={(automatic) => edit({ automatic })}
-                            label="Send AI replies automatically on web, Messenger and SMS"
-                          />
+                      {automatic.length > 0 && (
+                        <div className="sd-hint" role="status">
+                          <strong>
+                            Automatic replies on {automatic.map((id) => channels[id][0]).join(', ')}
+                          </strong>
                           <p>
-                            {settings.automatic
-                              ? 'Add business instructions above. Customers on enabled channels can receive replies without review. Email stays in draft.'
-                              : 'Review each draft before sending. Pause AI in any conversation to take over.'}
+                            Customers on these channels can receive AI replies without your review. Try a
+                            practice question before saving.
                           </p>
                         </div>
                       )}
@@ -420,7 +496,7 @@ export default function SupportDesk({ onClose, demo }: { onClose: () => void; de
                       <div className="sd-row">
                         <strong>{room.sender}</strong>
                         <small>{channels[room.channel][0]}</small>
-                        {desk.settings.engine !== 'manual' && (
+                        {roomAI && (
                           <button
                             className="btn small"
                             disabled={busy}
@@ -476,7 +552,7 @@ export default function SupportDesk({ onClose, demo }: { onClose: () => void; de
                       {!desk.settings[room.channel] ? (
                         <small>Enable this channel in Chatbot setup to reply.</small>
                       ) : (
-                        desk.settings.engine !== 'manual' &&
+                        roomAI &&
                         !room.paused && <small>Sending a reply pauses AI for this conversation.</small>
                       )}
                       <div className="sd-row">

@@ -1,0 +1,158 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import worker from './runtime'
+import { openDatabase } from '../vm/storage.mjs'
+import { pageCopy, parsePageAnswer } from '../src/site-edit'
+import { defaultWebsite } from '../src/website-template'
+
+const origin = 'https://crm.example.org'
+let directory, env, session
+const api = (path, body, extra = {}) =>
+  worker.fetch(
+    new Request(origin + '/api/' + path, {
+      method: body ? 'POST' : 'GET',
+      headers: { 'Content-Type': 'application/json', Cookie: session || '', ...extra },
+      body: body ? JSON.stringify(body) : undefined,
+    }),
+    env,
+    {},
+  )
+const draft = {
+  ...defaultWebsite('Café Luna', 'administrator'),
+  headline: 'Summer',
+  heroColor: '#dd0000',
+  privacy: 'Private routing note',
+  bookings: true,
+}
+const siteEdit = { slug: 'summer', target: 'Hero', copy: pageCopy(draft) }
+const changes = { reply: 'Blue hero', changes: { heroColor: '#2255ff' } }
+const connection = { repo: 'alice/private', branch: 'main' }
+const target = { private: true, full_name: connection.repo, id: 805, default_branch: 'main' }
+const token = crypto.randomUUID()
+const github = (body) => api('website/github?page=summer', body)
+const answer = (content) => Response.json({ choices: [{ message: { content: JSON.stringify(content) } }] })
+beforeEach(async () => {
+  directory = mkdtempSync(join(tmpdir(), 'em-site-edit-'))
+  env = {
+    DB: openDatabase(directory),
+    ADMIN_TOKEN: crypto.randomUUID(),
+    CREDENTIALS_KEY: crypto.randomUUID(),
+    OPENROUTER_MODEL: 'example/model',
+    OPENROUTER_API_KEY: 'example',
+  }
+  session = (await api('login', { token: env.ADMIN_TOKEN })).headers.get('Set-Cookie').split(';')[0]
+  vi.stubGlobal('fetch', vi.fn())
+})
+afterEach(() => {
+  vi.unstubAllGlobals()
+  env.DB.close()
+  rmSync(directory, { recursive: true, force: true })
+})
+
+it('sends only public page content to the API and accepts a narrow edit', async () => {
+  const req = { siteEdit, provider: 'openrouter', message: 'Make this blue' }
+  fetch.mockResolvedValueOnce(answer(changes))
+  expect(await (await api('assistant', req)).json()).toEqual(changes)
+  const ctx = JSON.parse(fetch.mock.calls[0][1].body).messages[0].content
+  expect(ctx).toContain('/landing/summer')
+  expect(ctx).toContain('Café Luna')
+  expect(ctx).toContain('"target":"Hero"')
+  expect(ctx).not.toMatch(/Private routing note|administrator|stages":/)
+  expect((await api('assistant', { ...req, siteEdit: { ...siteEdit, copy: draft } })).status).toBe(400)
+  expect(fetch).toHaveBeenCalledTimes(1)
+  fetch.mockResolvedValueOnce(answer({ reply: 'done', changes: { ownerId: 'other' } }))
+  expect((await api('assistant', req)).status).toBe(422)
+  expect((await (await api('website?page=summer')).json()).draft).toBeNull()
+})
+it('rejects scriptable colors, arbitrary changes and embedded routing fields', () => {
+  for (const patch of [
+    { buttonColor: 'red;}' },
+    { dealStageId: 'x' },
+    { sections: [{ heading: 'ok', body: 'ok', extra: 1 }] },
+    { template: 'unknown' },
+    { headline: 'x'.repeat(126) },
+  ])
+    expect(() => parsePageAnswer(JSON.stringify({ reply: 'ok', changes: patch }))).toThrow()
+})
+for (const client of ['codex', 'claude'])
+  it('routes a page edit through the connected ' + client + ' runner', async () => {
+    const { key } = await (await api('assistant/client', { action: 'begin', client })).json()
+    const runner = (token, action, data = {}) =>
+      api('studio-runner', { action, client, ...data }, { Authorization: 'Bearer ' + token, Cookie: '' })
+    const { grant } = await (await runner(key, 'connect')).json()
+    const { id } = await (
+      await api('assistant/live', { action: 'ask', client, siteEdit, message: 'Change this to blue' })
+    ).json()
+    const turn = await (await runner(grant, 'next')).json()
+    expect(turn.format).toContain('pages/landing/summer.json')
+    expect(turn.format).not.toContain(draft.privacy)
+    expect(
+      (
+        await runner(grant, 'reply', {
+          turnId: id,
+          answer: JSON.stringify({ reply: 'No', changes: { privacy: 'x' } }),
+        })
+      ).status,
+    ).toBe(400)
+    expect((await runner(grant, 'reply', { turnId: id, answer: JSON.stringify(changes) })).status).toBe(200)
+    expect((await (await api('assistant/live', { action: 'poll', client, id })).json()).answer).toEqual(
+      changes,
+    )
+  })
+it('creates only private repos, discards the creation credential and rejects public destinations', async () => {
+  const create = { action: 'create', token, repo: 'private' }
+  expect((await api('website/github', create, { Cookie: '' })).status).toBe(401)
+  expect((await api('website/github', create, { Origin: 'https://other.example.org' })).status).toBe(403)
+  expect((await github({ ...create, repo: '../other' })).status).toBe(400)
+  expect(fetch).not.toHaveBeenCalled()
+  fetch.mockResolvedValueOnce(Response.json(target))
+  expect((await github(create)).status).toBe(200)
+  const [url, init] = fetch.mock.calls[0]
+  expect(url).toBe('https://api.github.com/user/repos')
+  expect(init.redirect).toBe('error')
+  expect(JSON.parse(init.body)).toEqual({ name: 'private', private: true, auto_init: true })
+  expect((await (await github()).json()).repo).toBeUndefined()
+  fetch.mockResolvedValueOnce(Response.json({ ...target, private: false }))
+  expect((await github({ ...connection, token, action: 'connect' })).status).toBe(409)
+})
+it('syncs the selected draft, rejects concurrent changes, preserves CRM settings and disconnects', async () => {
+  let file = null,
+    writes = 0
+  fetch.mockImplementation(async (url, init) => {
+    expect(init.headers.Authorization).toBe('Bearer ' + token)
+    if (url.endsWith('/repos/alice/private')) return Response.json(target)
+    const path = 'pages/landing/summer.json'
+    expect(url).toContain('/contents/' + path)
+    if (init.method === 'GET') return file ? Response.json(file) : new Response('', { status: 404 })
+    const { content, branch } = JSON.parse(init.body)
+    expect(branch).toBe('main')
+    writes++
+    file = { type: 'file', path, sha: 'a'.repeat(40), encoding: 'base64', content }
+    return Response.json({ content: file })
+  })
+  expect((await github({ ...connection, token, action: 'connect' })).status).toBe(200)
+  expect(await (await github()).json()).toEqual({ ...connection, editable: true })
+  expect(JSON.stringify(await env.DB.prepare('SELECT * FROM provider_credentials').all())).not.toContain(
+    token,
+  )
+  const read = { ...connection, action: 'read' }
+  const commit = { ...connection, action: 'commit', revision: 1, sha: null }
+  expect((await (await github(read)).json()).sha).toBeNull()
+  expect((await github(commit)).status).toBe(409)
+  const body = { action: 'save', revision: 0, draft }
+  expect((await api('website?page=summer', body)).status).toBe(200)
+  expect((await github(commit)).status).toBe(200)
+  expect(JSON.parse(Buffer.from(file.content, 'base64').toString())).toEqual(siteEdit.copy)
+  expect((await (await github(read)).json()).copy).toEqual(siteEdit.copy)
+  expect((await github(commit)).status).toBe(409)
+  expect((await github({ ...commit, sha: file.sha, revision: 0 })).status).toBe(409)
+  expect((await github({ ...commit, sha: file.sha, branch: 'other' })).status).toBe(409)
+  expect((await (await github({ ...commit, sha: file.sha })).json()).unchanged).toBe(true)
+  expect(writes).toBe(1)
+  file.content = Buffer.from(JSON.stringify(draft)).toString('base64')
+  expect((await github(read)).status).toBe(409)
+  expect((await github({ action: 'disconnect' })).status).toBe(200)
+  expect((await github(read)).status).toBe(409)
+})

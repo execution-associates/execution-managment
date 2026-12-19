@@ -47,7 +47,7 @@ function draft(): { to: string; subject: string; body: string; requestId: string
   }
 }
 
-function post(data: ReturnType<typeof draft>) {
+function post(data: ReturnType<typeof draft> & { fileIds?: unknown }) {
   return new Request(`${origin}/api/mail/send`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Origin: origin },
@@ -73,7 +73,12 @@ describe('inbox sending', () => {
     vi.setSystemTime(new Date('2026-12-15T17:00:00Z'))
     provider.mockReset().mockResolvedValue({ messageId: '<email-1@example.com>' })
     sqlite = new DatabaseSync(':memory:')
-    for (const migration of ['0001_core.sql', '0004_mail.sql', '0005_mailbox.sql']) {
+    for (const migration of [
+      '0001_core.sql',
+      '0004_mail.sql',
+      '0005_mailbox.sql',
+      '0021_file_versions.sql',
+    ]) {
       sqlite.exec(readFileSync(new URL(`../migrations/${migration}`, import.meta.url), 'utf8'))
     }
     const now = new Date().toISOString()
@@ -130,6 +135,106 @@ describe('inbox sending', () => {
     await expect(sendMail(post({ ...data, body: 'Different payload' }), env, auth)).rejects.toMatchObject({
       status: 409,
     })
+  })
+
+  function withFile(content = Buffer.from('invoice'), shared = false) {
+    const file = {
+      id: crypto.randomUUID(),
+      name: 'invoice.pdf',
+      ownerId: shared ? admin.id : member.id,
+      type: 'application/pdf',
+      size: content.length,
+      createdAt: new Date().toISOString(),
+      shared,
+    }
+    auth.member = { ...member, access: ['Inbox', 'Files'] }
+    auth.state.workspace.members = [admin, auth.member]
+    auth.state.workspace.files = [file]
+    sqlite.prepare('UPDATE workspace_state SET document=?').run(JSON.stringify(auth.state.workspace))
+    sqlite
+      .prepare(
+        'INSERT INTO workspace_files(id, owner_id, name, media_type, size, created_at) VALUES(?,?,?,?,?,?)',
+      )
+      .run(file.id, file.ownerId, file.name, file.type, file.size, file.createdAt)
+    const get = vi.fn(async (key: string) =>
+      key === 'workspace/' + file.id ? { size: content.length, body: new Response(content).body } : null,
+    )
+    env.FILES = { get } as unknown as R2Bucket
+    return { file, get, data: { ...draft(), fileIds: [file.id] } }
+  }
+
+  it('sends a member file exactly once and keeps its immutable ID in Sent', async () => {
+    const bytes = Buffer.alloc(70_001, 0xf6)
+    const { file, get, data } = withFile(bytes)
+    await sendMail(post(data), env, auth)
+    await sendMail(post(data), env, auth)
+    expect(get).toHaveBeenCalledTimes(1)
+    expect(provider).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        attachments: [
+          {
+            filename: file.name,
+            type: file.type,
+            disposition: 'attachment',
+            content: bytes.toString('base64'),
+          },
+        ],
+      }),
+    )
+    expect(savedMessages()[0].fileIds).toEqual([file.id])
+    await expect(sendMail(post({ ...data, fileIds: [] }), env, auth)).rejects.toMatchObject({ status: 409 })
+  })
+
+  it('accepts visible shared files over the REST transport', async () => {
+    const { file, data } = withFile(Buffer.from('abc'), true)
+    const send = vi.fn(async (_url: string, _init: RequestInit) =>
+      Response.json({ success: true, result: { message_id: 'id' } }),
+    )
+    vi.stubGlobal('fetch', send)
+    try {
+      await sendMail(
+        post(data),
+        { ...env, EMAIL: undefined, CLOUDFLARE_ACCOUNT_ID: 'test', CLOUDFLARE_EMAIL_API_TOKEN: 'fixture' },
+        auth,
+      )
+      expect(JSON.parse(String(send.mock.calls[0][1].body)).attachments).toEqual([
+        { filename: file.name, type: file.type, disposition: 'attachment', content: 'YWJj' },
+      ])
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('rejects private, duplicate, invalid, unscoped and oversized attachments before touching storage', async () => {
+    const { file, get, data } = withFile()
+    await expect(sendMail(post(data), env, { ...auth, member })).rejects.toMatchObject({ status: 403 })
+    for (const ids of [
+      [file.id, file.id],
+      ['/etc'],
+      [1],
+      'file',
+      Array.from({ length: 9 }, () => crypto.randomUUID()),
+    ]) {
+      const invalid = { ...data, fileIds: ids }
+      await expect(sendMail(post(invalid), env, auth)).rejects.toMatchObject({ status: 400 })
+    }
+    file.ownerId = admin.id
+    await expect(sendMail(post(data), env, auth)).rejects.toMatchObject({ status: 404 })
+    file.ownerId = member.id
+    file.size = 10 * 1024 ** 2 + 1
+    await expect(sendMail(post(data), env, auth)).rejects.toMatchObject({ status: 413 })
+    expect(get).not.toHaveBeenCalled()
+    expect(provider).not.toHaveBeenCalled()
+  })
+
+  it('refuses missing blobs and workspace changes during the upload without claiming a send', async () => {
+    const { data, get } = withFile()
+    get.mockResolvedValueOnce(null)
+    await expect(sendMail(post(data), env, auth)).rejects.toMatchObject({ status: 404 })
+    sqlite.exec('UPDATE workspace_state SET revision=revision+1')
+    await expect(sendMail(post(data), env, auth)).rejects.toMatchObject({ status: 409 })
+    expect(sqlite.prepare('SELECT * FROM inbox_mail_deliveries').all()).toEqual([])
+    expect(provider).not.toHaveBeenCalled()
   })
 
   it('enforces the exact sender domain, Inbox permission, and the live session before sending', async () => {

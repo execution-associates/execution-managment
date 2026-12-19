@@ -7,6 +7,7 @@ interface OutboundEmail {
   subject: string
   text: string
   headers?: Record<string, string>
+  attachments?: { filename: string; type: string; content: string; disposition: 'attachment' }[]
 }
 
 export interface ProviderEnv {
@@ -59,6 +60,7 @@ interface OutboundMessage {
   subject: string
   body: string
   unsubscribeUrl?: string
+  attachments?: OutboundEmail['attachments']
 }
 
 function gmailConfigured(env: ProviderEnv): boolean {
@@ -253,6 +255,7 @@ export async function sendMessage(
       subject: message.subject,
       text: message.body,
       ...(headers ? { headers } : {}),
+      ...(message.attachments?.length ? { attachments: message.attachments } : {}),
     }
     if (!env.EMAIL) return sendCloudflareRest(env, email)
     try {
@@ -416,6 +419,8 @@ async function stripeSignature(secret: string, timestamp: string, body: ArrayBuf
 }
 
 export interface StripePayment {
+  /** `failed` covers an expired session or a failed delayed payment; it never describes a paid session. */
+  status: 'paid' | 'failed'
   eventId: string
   sessionId: string
   dealId: string
@@ -454,15 +459,18 @@ export async function verifyStripePayment(
   } catch {
     throw new ProviderError('Stripe webhook payload is invalid.', 400)
   }
-  if (
-    event.type !== 'checkout.session.completed' &&
-    event.type !== 'checkout.session.async_payment_succeeded'
-  )
-    return null
+  const status =
+    event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded'
+      ? 'paid'
+      : event.type === 'checkout.session.expired' || event.type === 'checkout.session.async_payment_failed'
+        ? 'failed'
+        : null
+  if (!status) return null
   const session = asObject(asObject(event.data).object)
   const metadata = asObject(session.metadata)
   if (
-    session.payment_status !== 'paid' ||
+    // A failure event for a session that Stripe reports as paid is never trusted to change the record.
+    (status === 'paid') !== (session.payment_status === 'paid') ||
     session.mode !== 'payment' ||
     metadata.source !== 'execution-management-crm'
   ) {
@@ -487,6 +495,7 @@ export async function verifyStripePayment(
   const configuredMode = /^(?:sk|rk)_(live|test)_/.exec(env.STRIPE_SECRET_KEY ?? '')?.[1]
   if (configuredMode && event.livemode !== (configuredMode === 'live')) return null
   return {
+    status,
     eventId: event.id,
     sessionId: session.id,
     dealId: metadata.deal_id,

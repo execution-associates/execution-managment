@@ -31,6 +31,7 @@ export interface WebsiteService {
 export interface WebsiteDraft {
   sections?: { heading: string; body: string }[]
   heroColor?: string
+  buttonColor?: string
   template: (typeof websiteTemplates)[number]['id']
   company: string
   headline: string
@@ -158,7 +159,8 @@ export function renderWebsite(
   ${options.canonical ? `<link rel="canonical" href="${escape(options.canonical)}">` : ''}
   <title>${company}</title>
   <style>${websiteStyles}
-  ${/^#[a-f0-9]{6}$/i.test(draft.heroColor || '') ? `html[data-template] {--hero:${draft.heroColor};--hero-ink:${readableInk(draft.heroColor!)}}` : ''}
+  ${/^#[a-f0-9]{6}$/i.test(draft.heroColor || '') ? `:root[data-template] {--hero:${draft.heroColor};--hero-ink:${readableInk(draft.heroColor!)}}` : ''}
+  ${/^#[a-f0-9]{6}$/i.test(draft.buttonColor || '') ? `html[data-template] .button {background:${draft.buttonColor};color:${readableInk(draft.buttonColor!)}}` : ''}
   .custom-section {border-top:1px solid var(--line);display:grid;gap:1.1rem;}
   .custom-section p {white-space:pre-wrap;max-width:64ch;line-height:1.65;}
   </style>

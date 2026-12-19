@@ -153,6 +153,18 @@ export interface Payment {
   url: string
   createdAt: string
 }
+// Stripe Checkout Sessions expire 24 hours after creation unless a shorter expiry is requested,
+// and the CRM requests the default. The expired webhook is the authority; this only hides stale links.
+export const CHECKOUT_LINK_HOURS = 24
+export function checkoutLinkUsable(payment: Payment, now = Date.now()): boolean {
+  const created = Date.parse(payment.createdAt)
+  return (
+    payment.status === 'pending' &&
+    Boolean(payment.url) &&
+    Number.isFinite(created) &&
+    now - created < CHECKOUT_LINK_HOURS * 3_600_000
+  )
+}
 export interface SetupProposal {
   company: string
   pipeline: string

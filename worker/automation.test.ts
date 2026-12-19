@@ -393,12 +393,147 @@ describe('workflow queue', () => {
         `,
       )
       applyMigration(legacy, '0006_workflow_chat.sql')
+      applyMigration(legacy, '0018_workflow_deal_recheck.sql')
       expect(await listAutomationOutbox({ ...env, DB: d1ForTest(legacy) })).toMatchObject([
         { id: 'legacy', channel: 'sms', status: 'accepted', attempts: 2, providerId: 'previous-provider-id' },
       ])
     } finally {
       legacy.close()
     }
+  })
+
+  describe('delayed deal workflows', () => {
+    const day = 24 * 60 * 60_000
+    const stage = (id: string, name: string) => ({
+      id,
+      name,
+      pipelineId: 'sales',
+      color: 'blue',
+      outcome: 'open' as const,
+    })
+    const deal = (stageId: string) => ({
+      id: 'deal-1',
+      title: 'Roof repair',
+      contactId: 'contact-1',
+      stageId,
+      value: 900,
+      ownerId: 'administrator',
+      updatedAt: '',
+      notes: '',
+    })
+    let state: () => Promise<Workspace>
+    let move: (stageId: string | null) => Promise<Workspace>
+
+    beforeEach(() => {
+      workspace.pipelines = [{ id: 'sales', name: 'Sales' }]
+      workspace.stages = [stage('lead', 'Lead'), stage('proposal', 'Proposal'), stage('won', 'Won')]
+      workspace.rules = [
+        {
+          ...workspace.rules[0],
+          id: 'follow-up',
+          name: 'Still thinking it over?',
+          trigger: 'deal.stage_changed',
+          stageId: 'proposal',
+          subject: 'Still thinking it over?',
+          body: 'Any questions about {{deal.title}}?',
+          delayMinutes: 3 * 24 * 60,
+        },
+      ]
+      workspace.deals = [deal('lead')]
+      sqlite
+        .prepare('INSERT INTO workspace_state VALUES (1, ?, 1, ?, ?)')
+        .run(JSON.stringify(workspace), 'seed', '')
+      state = async () => (await requireWorkspace(env as Env)).workspace
+      move = async (stageId) =>
+        (await mutateWorkspace(env as Env, () => ({ deals: stageId ? [deal(stageId)] : [] }))).workspace
+    })
+
+    it('sends the follow-up while the deal is still in the stage', async () => {
+      await move('proposal')
+      vi.setSystemTime(Date.now() + 3 * day)
+      expect(await dispatchAutomation(env, workspace, { readWorkspace: state })).toMatchObject({
+        accepted: 1,
+      })
+      expect(send).toHaveBeenCalledOnce()
+    })
+
+    it('skips the follow-up once the deal has left the stage', async () => {
+      await move('proposal')
+      vi.setSystemTime(Date.now() + day)
+      await move('won')
+      vi.setSystemTime(Date.now() + 2 * day)
+      expect(await dispatchAutomation(env, workspace, { readWorkspace: state })).toMatchObject({ skipped: 1 })
+      expect(send).not.toHaveBeenCalled()
+      expect(await listAutomationOutbox(env)).toMatchObject([
+        { status: 'skipped', error: 'The deal left the workflow stage or changed before delivery.' },
+      ])
+    })
+
+    it('skips the follow-up when the deal was deleted', async () => {
+      await move('proposal')
+      vi.setSystemTime(Date.now() + day)
+      await move(null)
+      vi.setSystemTime(Date.now() + 2 * day)
+      expect(await dispatchAutomation(env, workspace, { readWorkspace: state })).toMatchObject({ skipped: 1 })
+      expect(send).not.toHaveBeenCalled()
+      expect(await listAutomationOutbox(env)).toMatchObject([
+        { status: 'skipped', error: 'The deal was deleted before delivery.' },
+      ])
+    })
+
+    it('skips the follow-up when the rule now targets another stage', async () => {
+      await move('proposal')
+      await mutateWorkspace(env as Env, (current) => ({
+        rules: current.rules.map((rule) => ({ ...rule, stageId: 'won' })),
+      }))
+      vi.setSystemTime(Date.now() + 3 * day)
+      expect(await dispatchAutomation(env, workspace, { readWorkspace: state })).toMatchObject({ skipped: 1 })
+      expect(send).not.toHaveBeenCalled()
+    })
+
+    it('sends one follow-up when the deal leaves the stage and comes back', async () => {
+      await move('proposal')
+      vi.setSystemTime(Date.now() + day)
+      await move('won')
+      await move('proposal')
+      vi.setSystemTime(Date.now() + 2 * day)
+      expect(await dispatchAutomation(env, workspace, { readWorkspace: state })).toMatchObject({
+        accepted: 0,
+        skipped: 1,
+      })
+      vi.setSystemTime(Date.now() + day)
+      expect(await dispatchAutomation(env, workspace, { readWorkspace: state })).toMatchObject({
+        accepted: 1,
+      })
+      expect(send).toHaveBeenCalledOnce()
+    })
+
+    it('rechecks rows queued before the deal columns existed', async () => {
+      const queued = (id: string, eventId: string) =>
+        sqlite
+          .prepare(
+            `INSERT INTO automation_outbox (
+              id, event_id, rule_id, rule_name, contact_id, channel, provider, recipient, subject, body,
+              status, due_at, created_at, updated_at
+            ) VALUES (?, ?, 'follow-up', 'Still thinking it over?', 'contact-1', 'email', 'cloudflare',
+              'ada@example.com', 'Still thinking it over?', 'Any questions?', 'queued', ?, ?, ?)`,
+          )
+          .run(id, eventId, Date.now(), Date.now() - day, Date.now() - day)
+      queued('legacy-moved', 'stage:deal-1:old-write')
+      queued('legacy-unknown', 'unreadable-event')
+      expect(sqlite.prepare("SELECT deal_id FROM automation_outbox WHERE id = 'legacy-moved'").get()).toEqual(
+        {
+          deal_id: null,
+        },
+      )
+      expect(await dispatchAutomation(env, workspace, { readWorkspace: state })).toMatchObject({ skipped: 2 })
+      await move('proposal')
+      sqlite.exec("DELETE FROM automation_outbox WHERE id != 'legacy-moved'")
+      sqlite.exec("UPDATE automation_outbox SET status = 'queued'")
+      expect(await dispatchAutomation(env, workspace, { readWorkspace: state })).toMatchObject({
+        accepted: 1,
+      })
+    })
   })
 
   it('rechecks consent using the latest workspace before sending', async () => {
@@ -499,6 +634,93 @@ describe('workflow queue', () => {
       { recipient: 'ada@example.com', eventId: 'stripe:cs_test_123' },
     ])
     expect((await load()).payments).toMatchObject([{ status: 'paid', contactId: original.id }])
+  })
+
+  it('marks pending Stripe payments failed on expiry without downgrading a paid record', async () => {
+    const [contact] = workspace.contacts
+    workspace.deals.push({
+      id: 'deal-1',
+      title: 'Design workshop',
+      contactId: contact.id,
+      stageId: 'stage-1',
+      value: 200,
+      ownerId: 'administrator',
+      updatedAt: '',
+      notes: '',
+    })
+    for (const id of ['cs_test_expired', 'cs_test_paid'])
+      workspace.payments.push({
+        id,
+        dealId: 'deal-1',
+        contactId: contact.id,
+        amount: 200,
+        status: 'pending',
+        url: 'https://checkout.stripe.com/test',
+        createdAt: new Date().toISOString(),
+      })
+    sqlite
+      .prepare('INSERT INTO workspace_state VALUES (1, ?, 1, ?, ?)')
+      .run(JSON.stringify(workspace), 'seed', '')
+    const platformEnv = { ...env, STRIPE_WEBHOOK_SECRET: 'test-stripe-webhook-secret' } as Env
+    const load = async () => (await requireWorkspace(platformEnv)).workspace
+    const deps = {
+      readWorkspace: load,
+      readScopedWorkspace: load,
+      updateWorkspace: (update: Parameters<typeof mutateWorkspace>[1]) =>
+        mutateWorkspace(platformEnv, update),
+      canAccess: () => false,
+      isAdmin: false,
+    }
+    const send = async (type: string, session: string, paymentStatus: string, amountTotal = 20000) => {
+      const payload = JSON.stringify({
+        id: `evt_${type}_${session}`,
+        type,
+        livemode: false,
+        data: {
+          object: {
+            id: session,
+            mode: 'payment',
+            payment_status: paymentStatus,
+            amount_total: amountTotal,
+            currency: 'usd',
+            metadata: { source: 'execution-management-crm', deal_id: 'deal-1', contact_id: contact.id },
+          },
+        },
+      })
+      const timestamp = Math.floor(Date.now() / 1000)
+      const mac = createHmac('sha256', platformEnv.STRIPE_WEBHOOK_SECRET!)
+        .update(`${timestamp}.${payload}`)
+        .digest('hex')
+      return handleIntegrations(
+        new Request('https://crm.example.com/api/stripe/webhook', {
+          method: 'POST',
+          body: payload,
+          headers: { 'Stripe-Signature': `t=${timestamp},v1=${mac}` },
+        }),
+        platformEnv,
+        deps,
+      )
+    }
+    const status = async (id: string) => (await load()).payments.find((item) => item.id === id)?.status
+    expect((await send('checkout.session.expired', 'cs_test_expired', 'unpaid'))?.ok).toBe(true)
+    expect(await status('cs_test_expired')).toBe('failed')
+    expect((await send('checkout.session.async_payment_failed', 'cs_test_expired', 'unpaid'))?.ok).toBe(true)
+    expect(await status('cs_test_expired')).toBe('failed')
+    // Unknown sessions are ignored, and an amount mismatch is rejected rather than recorded.
+    expect((await send('checkout.session.expired', 'cs_test_unknown', 'unpaid'))?.ok).toBe(true)
+    expect((await load()).payments).toHaveLength(2)
+    await expect(send('checkout.session.expired', 'cs_test_paid', 'unpaid', 1)).rejects.toMatchObject({
+      status: 409,
+    })
+    expect(await status('cs_test_paid')).toBe('pending')
+    // A delayed payment that failed and then succeeds is paid, and a late failure cannot undo it.
+    expect((await send('checkout.session.async_payment_failed', 'cs_test_paid', 'unpaid'))?.ok).toBe(true)
+    expect(await status('cs_test_paid')).toBe('failed')
+    expect((await send('checkout.session.async_payment_succeeded', 'cs_test_paid', 'paid'))?.ok).toBe(true)
+    expect(await status('cs_test_paid')).toBe('paid')
+    expect((await send('checkout.session.expired', 'cs_test_paid', 'unpaid'))?.ok).toBe(true)
+    expect((await send('checkout.session.async_payment_failed', 'cs_test_paid', 'unpaid'))?.ok).toBe(true)
+    expect(await status('cs_test_paid')).toBe('paid')
   })
 
   it('publishes a corrected LinkedIn schedule once after a confirmed configuration failure', async () => {

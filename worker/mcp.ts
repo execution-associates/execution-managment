@@ -8,6 +8,7 @@ import { readSlackChannel } from './slack'
 import { pairedTool } from './paired'
 import { draftLandingPage } from './site'
 import { agentBrief, catalog } from '../src/module-catalog'
+import { voiceGuide, voiceOptions } from '../src/voice'
 
 const versions = ['2025-11-25', '2025-06-18', '2025-03-26']
 const string = { type: 'string' }
@@ -167,7 +168,12 @@ const tools = [
   tool(
     'integration_setup',
     'Get setup instructions and callback URLs. Never send API keys or tokens to this tool.',
-    { provider: { type: 'string', enum: Object.keys(providerFields) } },
+    {
+      provider: {
+        type: 'string',
+        enum: [...Object.keys(providerFields), ...voiceOptions.map((p) => 'voice-' + p)],
+      },
+    },
     ['provider'],
   ),
   tool('list_contacts', 'Find CRM contacts by name or company.', { query: string }, [], 'contacts:read'),
@@ -255,6 +261,8 @@ async function runTool(env: Env, name: string, args: Record<string, unknown>, or
     return callResult({ status: 'draft', id: post.id })
   }
   if (name === 'integration_setup') {
+    const voice = voiceOptions.find((p) => args.provider === 'voice-' + p)
+    if (voice) return callResult(voiceGuide(voice, origin))
     if (typeof args.provider !== 'string' || !Object.hasOwn(providerFields, args.provider))
       throw new HttpError(400, 'Choose an available provider.')
     return callResult(providerGuide(args.provider as Provider, origin))

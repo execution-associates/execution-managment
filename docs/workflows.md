@@ -2,7 +2,16 @@
 
 Workflows can react to new contacts, new deals, deal stage changes, new projects, and confirmed Stripe payments. Each rule schedules one email, SMS, or team chat message. For a follow-up sequence, add rules that share the same trigger and filters. Give each rule its own provider and delay. For example, alert the team in Slack as soon as a deal enters Qualified, then queue an email to the opted-in contact 30 minutes later.
 
-For deal, project, and payment events, you can restrict a rule to a pipeline stage and set an inclusive minimum in USD. The payment trigger uses the amount received. The other triggers use the deal value. Both filters use the stage and value at the time of the event. At delivery time, the worker skips paused or deleted rules and rechecks the address, channel consent, and opt-outs for email and SMS.
+For deal, project, and payment events, you can restrict a rule to a pipeline stage and set an inclusive minimum in USD. The payment trigger uses the amount received. The other triggers use the deal value. The minimum uses the value at the time of the event. At delivery time, the worker skips paused or deleted rules and rechecks the address, channel consent, and opt-outs for email and SMS.
+
+A delayed message about a deal is also rechecked against the deal when it is due. The worker skips it in these cases:
+
+- The deal was deleted.
+- The rule has a stage and the deal is no longer in that stage, or the rule now names a different stage.
+- For a stage change, the deal has left the stage that triggered it. A deal that leaves a stage and comes back gets only the follow-up from its latest move.
+- For a new deal or stage change by email or SMS, the deal now belongs to a different contact.
+
+For example, a "still thinking it over?" email set for 3 days after a deal enters Proposal is not sent if the deal moved to Won in the meantime. The **Delivery log** shows the reason. The subject and body are written when the message is queued, so later edits to the rule text or to the contact's or deal's name do not change a queued message. Apply `0018_workflow_deal_recheck.sql` for this check. Messages queued before that migration are rechecked from their trigger. If the worker cannot tell which deal or stage an older message was for, it sends a message without a stage filter and skips one with a stage filter or a stage-change trigger.
 
 ## Visual builder
 

@@ -118,7 +118,7 @@ export default function Team({ data, me, save, notify, demo }: PageProps) {
   async function issue(member: Member) {
     const now = new Date()
     const response = demo
-      ? { id: newId(), token: '', expiresAt: new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString() }
+      ? { id: newId(), token: '', expiresAt: new Date(now.getTime() + 72 * 60 * 60 * 1000).toISOString() }
       : await api<InvitationResult>('invites', { memberId: member.id })
     const created: Invitation = {
       id: response.id,
@@ -443,6 +443,13 @@ export default function Team({ data, me, save, notify, demo }: PageProps) {
                   required={draft.id !== primaryAdminId}
                 />
               </label>
+              {editing && draft.id !== primaryAdminId && (
+                <p className="work-small work-muted span-2">
+                  {draft.id === me.id
+                    ? 'Changing your email signs you out on other devices. Use the new address with your current passphrase.'
+                    : 'Changing this email signs the member out and resets their login. Send a fresh invitation after saving. Their files and inbox stay with this account.'}
+                </p>
+              )}
               <label className="field">
                 Role
                 <select
@@ -482,7 +489,8 @@ export default function Team({ data, me, save, notify, demo }: PageProps) {
                       <label key={section} className="work-inline work-small">
                         <input
                           type="checkbox"
-                          checked={draft.access.includes(section)}
+                          checked={section === 'Overview' || draft.access.includes(section)}
+                          disabled={section === 'Overview'}
                           onChange={(event) =>
                             setDraft({
                               ...draft,
@@ -544,7 +552,8 @@ export default function Team({ data, me, save, notify, demo }: PageProps) {
               </label>
             )}
             <p className="work-small work-muted">
-              Expires {dateFormat.format(new Date(newInvite.expiresAt))}.
+              Expires {dateFormat.format(new Date(newInvite.expiresAt))}. Accepting this invitation sets a new
+              passphrase and signs this member out of any previous sessions.
             </p>
           </div>
           <div className="modal-actions">

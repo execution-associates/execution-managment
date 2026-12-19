@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   Clock3,
   Download,
+  Forward,
   Inbox as InboxIcon,
   Mail,
   MailOpen,
@@ -20,6 +21,8 @@ import { api, Modal, PageHeader } from '../ui'
 import { names, type Provider } from '../providers'
 import { ProviderDialog } from '../ProviderDialog'
 import { downloadDemoFile } from './Files'
+import { MailReader, type OpenEmail } from './MailReader'
+import { MailAttachments, attachmentError, storeMailFiles, type MailFile } from './MailAttachments'
 import './work.css'
 
 const fullDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
@@ -40,7 +43,12 @@ const connections = [
   ['twilio', 'Send workflow texts. Route incoming texts to one member with a signed webhook.'],
   ['textlink', 'Send workflow texts from a connected device.'],
 ] as const
-type ComposeDraft = { to: string; subject: string; reply: boolean }
+type ComposeDraft = {
+  to: string
+  subject: string
+  reply: boolean
+  forward?: { text: string; files: File[]; shortened: boolean; unopened: boolean }
+}
 type SendingStatus = 'checking' | 'ready' | 'disabled' | 'unavailable'
 
 async function getSendingStatus(): Promise<{ email: SendingStatus; receiving: boolean }> {
@@ -76,6 +84,7 @@ export default function Inbox({
   me,
   save,
   refresh,
+  go,
   notify,
   demo,
   openId,
@@ -88,6 +97,10 @@ export default function Inbox({
   const [saving, setSaving] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [compose, setCompose] = useState<ComposeDraft | null>(null)
+  const [opened, setOpened] = useState<OpenEmail>()
+  const [chosen, setChosen] = useState<MailFile[]>([])
+  const uploaded = useRef(new WeakMap<File, string>())
+  const canAttach = me.role === 'admin' || me.access.includes('Files')
   const [sending, setSending] = useState(false)
   const [{ email: sendingStatus, receiving }, setSendingStatus] = useState<
     Awaited<ReturnType<typeof getSendingStatus>>
@@ -173,6 +186,13 @@ export default function Inbox({
   const message = matches.find((item) => item.id === selected) ?? matches[0]
   const sent = message?.direction === 'sent'
   const sms = message?.channel === 'sms'
+  const original = !demo && !sent && !sms && message?.fileIds.includes(message.id)
+  const full = original && opened?.id === message.id ? opened : undefined
+  const address = sent ? message?.to : message?.from
+  const contact =
+    !sms &&
+    address &&
+    data.contacts.find((item) => item.email && item.email.toLowerCase() === address.toLowerCase())
   const provider = message?.provider && names[message.provider as Provider]
   const canSend = demo || sendingStatus === 'ready'
   const sendingNotice = demo
@@ -221,11 +241,37 @@ export default function Inbox({
     setSelected('')
   }
 
-  function openComposer(replyTo?: Message) {
+  function openComposer(replyTo?: Message, forward = false) {
     setSendError('')
+    setChosen([])
     attempts.current.clear()
     const address = (replyTo?.replyTo ?? replyTo?.from)?.trim() ?? ''
     const subject = replyTo?.subject.trim() || '(No subject)'
+    if (forward && replyTo) {
+      const quote = [
+        '',
+        '',
+        '---------- Forwarded message ----------',
+        'From: ' + replyTo.from,
+        'Date: ' + dateLabel(replyTo.createdAt, true),
+        'Subject: ' + subject,
+        'To: ' + replyTo.to,
+        '',
+        full?.text || replyTo.body,
+      ].join('\n')
+      setCompose({
+        to: '',
+        reply: false,
+        subject: (/^fwd?:/i.test(subject) ? subject : 'Fwd: ' + subject).slice(0, maxSubjectLength),
+        forward: {
+          text: quote.slice(0, maxBodyLength - 500),
+          shortened: quote.length > maxBodyLength - 500,
+          files: full?.files || [],
+          unopened: Boolean(original && !full),
+        },
+      })
+      return
+    }
     setCompose({
       to: address.match(/<([^<>]+)>\s*$/)?.[1]?.trim() ?? address,
       subject: replyTo ? (/^re:/i.test(subject) ? subject : 'Re: ' + subject).slice(0, maxSubjectLength) : '',
@@ -237,11 +283,12 @@ export default function Inbox({
     if (sendPending.current) return
     attempts.current.clear()
     setCompose(null)
+    setChosen([])
   }
 
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (sendPending.current || !canSend) return
+    if (sendPending.current || !canSend || attachmentError(chosen)) return
     const fields = new FormData(event.currentTarget)
     const to = String(fields.get('to') ?? '').trim()
     const subject = String(fields.get('subject') ?? '').trim()
@@ -252,12 +299,13 @@ export default function Inbox({
       return
     }
 
-    const fingerprint = JSON.stringify([to, subject, body])
-    const requestId = attempts.current.get(fingerprint) ?? newId()
-    attempts.current.set(fingerprint, requestId)
     sendPending.current = true
     setSending(true)
     try {
+      const fileIds = await storeMailFiles(chosen, uploaded.current)
+      const fingerprint = JSON.stringify([to, subject, body, ...fileIds])
+      const requestId = attempts.current.get(fingerprint) ?? newId()
+      attempts.current.set(fingerprint, requestId)
       if (demo) {
         const delivery: Message = {
           id: requestId,
@@ -268,7 +316,7 @@ export default function Inbox({
           body,
           createdAt: new Date().toISOString(),
           read: true,
-          fileIds: [],
+          fileIds,
           direction: 'sent',
         }
         if (!(await save({ messages: [...data.messages, delivery] }))) {
@@ -276,12 +324,13 @@ export default function Inbox({
           return
         }
       } else {
-        const result = await api<{ ok: boolean }>('mail/send', { to, subject, body, requestId })
+        const result = await api<{ ok: boolean }>('mail/send', { to, subject, body, requestId, fileIds })
         if (!result.ok)
           throw new Error('The send could not be confirmed. Retry this message to check its status.')
       }
     } catch (error) {
       setSendError(error instanceof Error ? error.message : 'Unable to send the message. Try again.')
+      if (!demo && chosen.length) await refresh()
       return
     } finally {
       sendPending.current = false
@@ -518,24 +567,31 @@ export default function Inbox({
                   {sent ? 'Sent' : message.read ? 'Read' : 'Unread'}
                 </span>
               </div>
-              {!sent && (
+              {(!sent || !sms) && (
                 <div className="work-inline work-inline-wrap">
-                  {!sms && (
+                  {!sms && !sent && (
                     <button className="work-button" onClick={() => openComposer(message)}>
                       <Reply size={14} /> Reply
                     </button>
                   )}
-                  <button
-                    className="work-button"
-                    disabled={saving}
-                    onClick={() => {
-                      setSelected(message.id)
-                      void mark(message, !message.read)
-                    }}
-                  >
-                    {message.read ? <Mail size={14} /> : <MailOpen size={14} />}
-                    {message.read ? 'Mark unread' : 'Mark read'}
-                  </button>
+                  {!sms && (
+                    <button className="work-button" onClick={() => openComposer(message, true)}>
+                      <Forward size={14} /> Forward
+                    </button>
+                  )}
+                  {!sent && (
+                    <button
+                      className="work-button"
+                      disabled={saving}
+                      onClick={() => {
+                        setSelected(message.id)
+                        void mark(message, !message.read)
+                      }}
+                    >
+                      {message.read ? <Mail size={14} /> : <MailOpen size={14} />}
+                      {message.read ? 'Mark unread' : 'Mark read'}
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -548,16 +604,31 @@ export default function Inbox({
                 <strong>{message.workflow ? 'Workflow · ' + message.workflow : message.from}</strong>
                 {message.replyTo && <p className="work-muted">Reply to {message.replyTo}</p>}
                 <p className="work-muted">To {message.to}</p>
+                {contact && (
+                  <button className="work-text-button" onClick={() => go('Contacts', contact.id)}>
+                    View {contact.name} in Contacts
+                  </button>
+                )}
               </div>
             </div>
-            <p className="work-inbox-message-body work-prewrap">
-              {message.body || 'This message has no plain-text preview.'}
-            </p>
+            {original ? (
+              <MailReader key={message.id} message={message} opened={full} onOpen={setOpened} />
+            ) : (
+              <p className="work-inbox-message-body work-prewrap">
+                {message.body || 'This message has no plain-text preview.'}
+              </p>
+            )}
             {message.fileIds.length > 0 && (
               <div className="work-inline work-inline-wrap">
                 <Paperclip size={15} aria-label="Attachments" />
                 {message.fileIds.map((id, index) => {
                   const file = data.files.find((item) => item.id === id)
+                  if (sent && !file)
+                    return (
+                      <span className="work-small work-muted" key={id}>
+                        Attachment unavailable in Files
+                      </span>
+                    )
                   const label =
                     file?.name ||
                     (message.fileIds.length === 1 ? 'Original email' : 'Attachment ' + (index + 1))
@@ -634,7 +705,10 @@ export default function Inbox({
         />
       )}
       {compose && (
-        <Modal title={compose.reply ? 'Reply to message' : 'Compose email'} onClose={closeComposer}>
+        <Modal
+          title={compose.forward ? 'Forward email' : compose.reply ? 'Reply to message' : 'Compose email'}
+          onClose={closeComposer}
+        >
           <form className="work-inbox-compose" onSubmit={(event) => void send(event)} aria-busy={sending}>
             {me.email && (
               <p className="work-small">
@@ -651,6 +725,7 @@ export default function Inbox({
               <input
                 type="email"
                 name="to"
+                list="mail-contacts"
                 defaultValue={compose.to}
                 maxLength={254}
                 required
@@ -658,6 +733,16 @@ export default function Inbox({
                 readOnly={sending}
               />
             </label>
+            <datalist id="mail-contacts">
+              {data.contacts.map(
+                (item) =>
+                  item.email && (
+                    <option value={item.email} key={item.id}>
+                      {item.name}
+                    </option>
+                  ),
+              )}
+            </datalist>
             <label className="field">
               <span>Subject</span>
               <input
@@ -668,10 +753,20 @@ export default function Inbox({
                 readOnly={sending}
               />
             </label>
+            {compose.forward && (
+              <p className="work-small work-muted">
+                {compose.forward.unopened
+                  ? 'Forwarding the text preview. Open the full email first to include attachments.'
+                  : 'Review the quoted text. Add any attachments you want to share.'}
+                {compose.forward.shortened &&
+                  ' The quoted message was shortened to leave room for your note.'}
+              </p>
+            )}
             <label className="field">
               <span>Message</span>
               <textarea
                 name="body"
+                defaultValue={compose.forward?.text}
                 rows={7}
                 maxLength={maxBodyLength}
                 required
@@ -679,6 +774,22 @@ export default function Inbox({
                 readOnly={sending}
               />
             </label>
+            {canAttach ? (
+              <MailAttachments
+                files={data.files}
+                originals={compose.forward?.files ?? []}
+                chosen={chosen}
+                disabled={sending}
+                demo={demo}
+                onChange={(next) => {
+                  const error = attachmentError(next)
+                  setSendError(error)
+                  setChosen(next)
+                }}
+              />
+            ) : (
+              <p className="work-small work-muted">Ask an admin for Files access to send attachments.</p>
+            )}
             {sendError && (
               <p className="work-error" role="alert">
                 {sendError}
@@ -688,7 +799,11 @@ export default function Inbox({
               <button className="btn" type="button" disabled={sending} onClick={closeComposer}>
                 Cancel
               </button>
-              <button className="btn primary" type="submit" disabled={sending || !canSend}>
+              <button
+                className="btn primary"
+                type="submit"
+                disabled={sending || !canSend || !!attachmentError(chosen)}
+              >
                 <Send size={15} /> {sending ? 'Sending…' : demo ? 'Save sample message' : 'Send email'}
               </button>
             </div>

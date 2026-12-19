@@ -1,5 +1,14 @@
 import type { Message } from '../src/model'
-import { digest, HttpError, json, readJsonObject, requireSameOrigin, requiredText } from './http'
+import { attachmentLimit, attachmentName, maxMailBytes, maxMailFiles } from '../src/mail-attachments'
+import {
+  digest,
+  HttpError,
+  json,
+  readBoundedStream,
+  readJsonObject,
+  requireSameOrigin,
+  requiredText,
+} from './http'
 import { canAccess, requireWorkspace, type AuthContext, type Env } from './platform'
 import { getProviderStatus, ProviderError, sendMessage } from './providers'
 
@@ -57,6 +66,60 @@ function mailbox(value: string): string | null {
   )
     return null
   return `${local}@${domain.toLowerCase()}`
+}
+
+function attachmentIds(value: unknown): string[] {
+  if (value === undefined) return []
+  if (
+    !Array.isArray(value) ||
+    value.length > maxMailFiles ||
+    value.some((id) => typeof id !== 'string' || !uuid.test(id)) ||
+    new Set(value).size !== value.length
+  )
+    throw new HttpError(400, 'Choose distinct files from Files. ' + attachmentLimit)
+  return value
+}
+
+function base64(bytes: Uint8Array) {
+  // Each chunk except the last ends on a 3-byte boundary. Works on both Workers and Node.
+  const size = 3 * 8192
+  const parts: string[] = []
+  for (let i = 0; i < bytes.length; i += size)
+    parts.push(btoa(String.fromCharCode(...bytes.subarray(i, i + size))))
+  return parts.join('')
+}
+
+async function readAttachments(env: Env, auth: AuthContext, ids: string[]) {
+  if (!canAccess(auth.member, 'Files')) throw new HttpError(403, 'Files access is required to attach files.')
+  const unavailable = () =>
+    new HttpError(404, 'An attachment is unavailable. Remove it or choose another file.')
+  const files = ids.map((id) => {
+    const file = auth.state.workspace.files.find((item) => item.id === id)
+    if (!file || (!file.shared && file.ownerId !== auth.member.id)) throw unavailable()
+    return file
+  })
+  if (files.reduce((sum, file) => sum + file.size, 0) > maxMailBytes)
+    throw new HttpError(413, attachmentLimit)
+  const attachments = []
+  for (const file of files) {
+    const stored = await env.DB.prepare(
+      'SELECT coalesce(blob_id,id) AS key FROM workspace_files WHERE id=? AND owner_id=? AND size=?',
+    )
+      .bind(file.id, file.ownerId, file.size)
+      .first<{ key: string }>()
+    if (!stored) throw unavailable()
+    const blob = await env.FILES.get('workspace/' + stored.key)
+    if (!blob || blob.size !== file.size) throw unavailable()
+    const bytes = await readBoundedStream(blob.body, file.size)
+    if (bytes.byteLength !== file.size) throw unavailable()
+    attachments.push({
+      filename: attachmentName(file.name),
+      type: /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(file.type) ? file.type : 'application/octet-stream',
+      content: base64(new Uint8Array(bytes)),
+      disposition: 'attachment' as const,
+    })
+  }
+  return attachments
 }
 
 function authorizationArgs(
@@ -158,20 +221,26 @@ export async function sendMail(request: Request, env: Env, auth: AuthContext): P
   }
 
   const memberId = auth.member.id
-  const payloadHash = await digest(JSON.stringify([from, to, subject, body]))
+  const fileIds = attachmentIds(input.fileIds)
+  // The claim pins attached IDs to the version read at this revision.
+  // Preserve hashes of older, attachment-free retries.
+  const payloadHash = await digest(JSON.stringify([from, to, subject, body, ...fileIds]))
   const providerEnv = { ...env, EMAIL_FROM: from }
   let delivery = await findDelivery(env, memberId, requestId)
   let claimed = false
+  let attachments: Awaited<ReturnType<typeof readAttachments>> | undefined
   if (!delivery) {
     if (!getProviderStatus(providerEnv).cloudflare) {
       throw new HttpError(503, 'Configure Cloudflare Email Sending to send from the inbox.')
     }
+    if (fileIds.length) attachments = await readAttachments(env, auth, fileIds)
     const now = Date.now()
     delivery = await env.DB.prepare(
       `
-      INSERT INTO inbox_mail_deliveries (member_id, request_id, message_id, payload_hash, status, created_at)
-      SELECT ?, ?, ?, ?, 'sending', ?
+      INSERT INTO inbox_mail_deliveries (member_id, request_id, message_id, payload_hash, status, created_at, file_ids)
+      SELECT ?, ?, ?, ?, 'sending', ?, ?
       WHERE ${senderAuthorized}
+        AND (? IS NULL OR (SELECT revision FROM workspace_state WHERE id=1) = ?)
         AND (SELECT count(*) FROM inbox_mail_deliveries WHERE member_id = ? AND created_at > ?) < ?
       ON CONFLICT (member_id, request_id) DO NOTHING RETURNING ${deliveryColumns}
     `,
@@ -182,7 +251,10 @@ export async function sendMail(request: Request, env: Env, auth: AuthContext): P
         crypto.randomUUID(),
         payloadHash,
         now,
+        fileIds.length ? JSON.stringify(fileIds) : null,
         ...authorizationArgs(auth, from, now),
+        attachments ? auth.state.revision : null,
+        auth.state.revision,
         memberId,
         now - hourMs,
         sendsPerHour,
@@ -195,7 +267,13 @@ export async function sendMail(request: Request, env: Env, auth: AuthContext): P
   if (claimed && delivery) {
     let accepted: Awaited<ReturnType<typeof sendMessage>>
     try {
-      accepted = await sendMessage(providerEnv, 'cloudflare', { id: delivery.messageId, to, subject, body })
+      accepted = await sendMessage(providerEnv, 'cloudflare', {
+        id: delivery.messageId,
+        to,
+        subject,
+        body,
+        attachments,
+      })
     } catch (error) {
       const knownFailure = error instanceof ProviderError && error.kind !== 'uncertain'
       const status = knownFailure ? 'failed' : 'uncertain'
@@ -226,6 +304,8 @@ export async function sendMail(request: Request, env: Env, auth: AuthContext): P
     await requireCurrentSender(env, auth, from)
     delivery ??= await findDelivery(env, memberId, requestId)
     if (!delivery) {
+      if (fileIds.length && (await requireWorkspace(env)).revision !== auth.state.revision)
+        throw new HttpError(409, 'The workspace changed. Check your attachments and retry.')
       throw new HttpError(429, 'You can send up to 20 emails per hour. Try again later.')
     }
     checkDelivery(delivery, payloadHash)
@@ -240,7 +320,7 @@ export async function sendMail(request: Request, env: Env, auth: AuthContext): P
     subject,
     body,
     read: true,
-    fileIds: [],
+    fileIds,
     direction: 'sent',
     createdAt: new Date(confirmedAt ?? delivery.createdAt).toISOString(),
   })

@@ -21,6 +21,7 @@ import '@fontsource-variable/newsreader/index.css'
 import '@fontsource-variable/newsreader/wght-italic.css'
 import './app.css'
 import { type PageProps, type Section, type Snapshot } from './model'
+import { workspaceSearch } from './workspace-search'
 import { api, Avatar, Modal, sections } from './ui'
 import { sample } from './demo'
 import Overview from './Overview'
@@ -43,6 +44,15 @@ const WebsiteHome = lazy(() => import('./WebsiteHome'))
 const SiteBuilder = lazy(() => import('./SiteBuilder'))
 const Marketplace = lazy(() => import('./Marketplace'))
 const SupportDesk = lazy(() => import('./SupportDesk'))
+const OfficePage = lazy(() => import('./modules/OfficePage'))
+function officeRoute() {
+  const [path, query] = location.hash.split('?')
+  const folderId = new URLSearchParams(query).get('folder') || undefined
+  const match = /^#office\/(docx|xlsx)(?:\/([\w.-]{1,100}))?$/.exec(path)
+  return match
+    ? { kind: match[1] as 'docx' | 'xlsx', fileId: match[2], folderId: match[2] ? undefined : folderId }
+    : undefined
+}
 import { useDiagnostics } from './Diagnostics'
 import { catalog, type ModuleTarget } from './module-catalog'
 import './studio.css'
@@ -60,6 +70,7 @@ type Overlay =
   | 'editor'
   | 'marketplace'
   | 'support'
+  | 'voice'
 const demoKey = 'execution-managment.sample.v2'
 function getDemo() {
   const saved = localStorage.getItem(demoKey)
@@ -74,12 +85,15 @@ function App() {
   const [snapshot, setSnapshot] = useState<Snapshot>()
   const [loading, setLoading] = useState(true)
   const [demo, setDemo] = useState(false)
+  const [office, openOffice] = useState(officeRoute)
   const [section, setSection] = useState<Section>(
     () => sections.find((s) => s === location.hash.slice(1)) ?? 'Overview',
   )
   const appearance = useAppearance(snapshot?.memberId, demo)
   const [overlay, setOverlay] = useState<Overlay>()
   const [choice, selectPage] = useState<PageChoice>({ slug: '' })
+  const [siteAI, configureSiteAI] = useState(false)
+  const [voicePrompt, setVoicePrompt] = useState('')
   const [siteMode, siteStart] = useState<'site' | 'migration' | 'landing'>('site')
   const [brief, prepare] = useState({ text: '', advanced: false })
   const [designerRequested, designer] = useState(false)
@@ -107,6 +121,7 @@ function App() {
     }
   }
   const [search, query] = useState('')
+  const [searchLimit, setSearchLimit] = useState(12)
   const [target, focus] = useState<{ id: string; visit: number }>()
   const openId = target?.id
   const [setup, setSetup] = useState(false)
@@ -130,16 +145,22 @@ function App() {
   }, [snapshot, demo])
   const saving = useRef(false)
   const close = () => {
+    configureSiteAI(false)
+    setVoicePrompt('')
     selectPage({ slug: '' })
     prepare({ text: '', advanced: false })
     siteStart('site')
     designer(false)
     setOverlay(undefined)
     query('')
+    setSearchLimit(12)
   }
   function go(s: Section, id?: string) {
     close()
-
+    if (office) {
+      openOffice(undefined)
+      void refresh()
+    }
     setSection(s)
     focus((previous) => (id ? { id, visit: (previous?.visit ?? 0) + 1 } : undefined))
     if (location.hash !== '#' + s) history.pushState(null, '', '#' + s)
@@ -187,6 +208,8 @@ function App() {
   }, [toast])
   useEffect(() => {
     const onPop = () => {
+      if (!window.dispatchEvent(new Event('office-before-navigate', { cancelable: true }))) return
+      openOffice(officeRoute())
       setSection(sections.find((s) => s === location.hash.slice(1)) || 'Overview')
       focus(undefined)
       close()
@@ -195,6 +218,7 @@ function App() {
       if (
         (e.metaKey || e.ctrlKey) &&
         e.key.toLowerCase() === 'k' &&
+        !officeRoute() &&
         snapshot &&
         !document.querySelector('dialog[open]')
       ) {
@@ -204,11 +228,29 @@ function App() {
     }
     window.addEventListener('keydown', onKey)
     window.addEventListener('popstate', onPop)
+    window.addEventListener('hashchange', onPop)
     return () => {
       window.removeEventListener('keydown', onKey)
       window.removeEventListener('popstate', onPop)
+      window.removeEventListener('hashchange', onPop)
     }
   }, [snapshot])
+  useEffect(() => {
+    if (office || section !== 'Files' || !snapshot || demo) return
+    const current = snapshot
+    const sync = () => {
+      if (saving.current || document.querySelector('dialog[open]')) return
+      void api<Snapshot>('workspace')
+        .then((latest) =>
+          setSnapshot((before) =>
+            before === current && latest.revision > before.revision ? latest : before,
+          ),
+        )
+        .catch(() => {})
+    }
+    window.addEventListener('focus', sync)
+    return () => window.removeEventListener('focus', sync)
+  }, [section, snapshot, office, demo])
   const status = toast && (
     <div className="toast" role="status">
       {toast}
@@ -257,7 +299,7 @@ function App() {
             sessionStorage.removeItem('execution-sample')
             setDemo(false)
             setSnapshot(s)
-            go('Overview')
+            if (!office) go('Overview')
           }}
           tryDemo={() => {
             explore()
@@ -345,19 +387,38 @@ function App() {
         {status}
       </>
     )
+  if (office)
+    return (
+      <Suspense fallback={<div className="loading">Opening file…</div>}>
+        {can('Files') ? (
+          <OfficePage
+            key={office.kind + ':' + (office.fileId ?? office.folderId ?? '')}
+            {...props}
+            {...office}
+            section="Files"
+            revision={snapshot.revision}
+          />
+        ) : (
+          <div className="loading">
+            <p>You need Files access to open this editor.</p>
+            <button className="btn" onClick={() => go('Overview')}>
+              Back to workspace
+            </button>
+          </div>
+        )}
+        {status}
+      </Suspense>
+    )
   const unread = demo ? data.messages.filter((m) => !m.read).length : mailCount
-  const matches = [
-    ...data.contacts.map((c) => ({
-      id: c.id,
-      label: c.name,
-      detail: c.company,
-      section: 'Contacts' as Section,
-    })),
-    ...data.deals.map((d) => ({ id: d.id, label: d.title, detail: 'Deal', section: 'Pipeline' as Section })),
-    ...sections.filter(can).map((s) => ({ id: '', label: title(s), detail: 'Page', section: s })),
-  ]
-    .filter((x) => can(x.section) && (x.label + ' ' + x.detail).toLowerCase().includes(search.toLowerCase()))
-    .slice(0, 12)
+  const matches =
+    overlay === 'search'
+      ? workspaceSearch(
+          data,
+          search,
+          can,
+          sections.map((section) => ({ section, label: title(section) })),
+        )
+      : []
   const pages: Record<Section, ReactNode> = {
     Overview: (
       <Overview
@@ -370,8 +431,8 @@ function App() {
     ),
     Contacts: <Contacts {...props} openId={openId} />,
     Pipeline: <Pipeline {...props} openId={openId} />,
-    Projects: <Projects {...props} />,
-    Files: <Files {...props} openId={openId} />,
+    Projects: <Projects {...props} openId={openId} />,
+    Files: <Files {...props} openId={openId} revision={snapshot.revision} />,
     Inbox: <Inbox {...props} openId={openId} />,
     Social: <Calendar {...props} />,
     Calendar: <Calendar {...props} openId={openId} />,
@@ -383,7 +444,7 @@ function App() {
         describe={() => setOverlay('assistant')}
       />
     ),
-    Payments: <Payments {...props} />,
+    Payments: <Payments {...props} openId={openId} />,
     Team: <Team {...props} />,
     Settings: <Settings {...props} openId={openId} setup={() => setSetup(true)} openStudio={setOverlay} />,
   }
@@ -446,7 +507,9 @@ function App() {
           </div>
         }
       >
-        {me.role === 'admin' && overlay === 'support' && <SupportDesk onClose={close} demo={demo} />}
+        {me.role === 'admin' && (overlay === 'support' || overlay === 'voice') && (
+          <SupportDesk onClose={close} demo={demo} initialVoice={overlay === 'voice'} ask={setVoicePrompt} />
+        )}
         {me.role === 'admin' && overlay === 'marketplace' && (
           <Marketplace
             {...props}
@@ -466,10 +529,29 @@ function App() {
             page={choice.slug}
             startTab={choice.tab}
             suggestedCopy={choice.copy}
+            connecting={siteAI}
+            connectAI={() => configureSiteAI(true)}
             back={() => setOverlay('website')}
           />
         )}
       </Suspense>
+      {me.role === 'admin' && (overlay === 'voice' || overlay === 'support') && voicePrompt && (
+        <Assistant
+          {...props}
+          onClose={() => setVoicePrompt('')}
+          appearance={appearance}
+          initialMessage={voicePrompt}
+          website={() => setVoicePrompt('')}
+        />
+      )}
+      {me.role === 'admin' && overlay === 'editor' && siteAI && (
+        <Assistant
+          {...props}
+          onClose={() => configureSiteAI(false)}
+          appearance={appearance}
+          website={() => configureSiteAI(false)}
+        />
+      )}
       {me.role === 'admin' &&
         (overlay === 'assistant' ||
           overlay === 'openrouter' ||
@@ -491,67 +573,30 @@ function App() {
           <input
             autoFocus
             type="search"
-            placeholder="Contacts, companies, deals or pages"
+            aria-label="Search workspace"
+            placeholder="Search records, files, pages and shortcuts"
             value={search}
-            onChange={(e) => query(e.target.value)}
+            onChange={(e) => {
+              query(e.target.value)
+              setSearchLimit(12)
+            }}
           />
           <div className="result-list">
-            {me.role === 'admin' && 'customer support chat chatbot'.includes(search.toLowerCase()) && (
-              <button onClick={() => setOverlay('support')}>
-                Customer support<small>Chatbot</small>
-              </button>
-            )}
-            {me.role === 'admin' && 'modules marketplace industry kits'.includes(search.toLowerCase()) && (
-              <button onClick={() => setOverlay('marketplace')}>
-                Module marketplace<small>Starter kits</small>
-              </button>
-            )}
-            {me.role === 'admin' && 'website'.includes(search.toLowerCase()) && (
-              <button onClick={() => setOverlay('website')}>
-                Website<small>Builder</small>
-              </button>
-            )}
-            {me.role === 'admin' &&
-              'connect ai api key openrouter cheaperinference cli claude code codex sign in chatgpt'.includes(
-                search.toLowerCase(),
-              ) && (
-                <button onClick={() => go('Settings', 'ai')}>
-                  Connect AI<small>API keys and CLI</small>
-                </button>
-              )}
-            {me.role === 'admin' && 'ai studio'.includes(search.toLowerCase()) && (
-              <button onClick={() => setOverlay('assistant')}>
-                AI studio<small>Assistant</small>
-              </button>
-            )}
-            {can('Files') && search.trim() && 'word document docx'.includes(search.trim().toLowerCase()) && (
-              <button onClick={() => go('Files', 'docx')}>
-                New document<small>Word · .docx</small>
-              </button>
-            )}
-            {can('Files') &&
-              search.trim() &&
-              'excel spreadsheet xlsx'.includes(search.trim().toLowerCase()) && (
-                <button onClick={() => go('Files', 'xlsx')}>
-                  New spreadsheet<small>Excel · .xlsx</small>
-                </button>
-              )}
-            {matches.map((x) => (
-              <button key={x.section + x.id} onClick={() => go(x.section, x.id || undefined)}>
-                {x.label}
-                <small>{x.detail}</small>
+            {matches.slice(0, searchLimit).map((match) => (
+              <button
+                key={'overlay' in match ? match.overlay : match.section + ':' + (match.id ?? '')}
+                onClick={() => ('overlay' in match ? setOverlay(match.overlay) : go(match.section, match.id))}
+              >
+                {match.label}
+                <small>{match.detail}</small>
               </button>
             ))}
-            {!matches.length &&
-              !(
-                me.role === 'admin' &&
-                [
-                  'modules marketplace industry kits',
-                  'website',
-                  'ai studio',
-                  'customer support chat chatbot',
-                ].some((x) => x.includes(search.toLowerCase()))
-              ) && <div className="empty">No results found.</div>}
+            {matches.length > searchLimit && (
+              <button className="link" onClick={() => setSearchLimit(searchLimit + 12)}>
+                Show more results ({matches.length - searchLimit} remaining)
+              </button>
+            )}
+            {!matches.length && <div className="empty">No results found.</div>}
           </div>
         </Modal>
       )}

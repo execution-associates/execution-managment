@@ -38,6 +38,20 @@ export async function seal(env: Secrets, name: string, value: string) {
     'INSERT OR REPLACE INTO provider_credentials (name,iv,ciphertext) VALUES(?,?,?)',
   ).bind(name, encoded(iv), encoded(new Uint8Array(data)))
 }
+async function decrypt(aes: CryptoKey, row: Row) {
+  const value = await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: bytes(row.iv), additionalData: text.encode(row.name) },
+    aes,
+    bytes(row.ciphertext),
+  )
+  return new TextDecoder().decode(value)
+}
+
+export async function readSecret(env: Secrets, name: string) {
+  const row = await env.DB.prepare('SELECT * FROM provider_credentials WHERE name=?').bind(name).first<Row>()
+  return row ? decrypt(await key(env), row) : null
+}
+
 export async function withCredentials(env: Secrets): Promise<Secrets> {
   if (!env.CREDENTIALS_KEY) return env
   const records = await env.DB.prepare('SELECT * FROM provider_credentials').all<Row>()
@@ -46,12 +60,7 @@ export async function withCredentials(env: Secrets): Promise<Secrets> {
   const result = { ...env }
   for (const row of records.results) {
     if (!fields.has(row.name)) continue
-    const value = await crypto.subtle.decrypt(
-      { name: 'AES-GCM', iv: bytes(row.iv), additionalData: text.encode(row.name) },
-      aes,
-      bytes(row.ciphertext),
-    )
-    Object.assign(result, { [row.name]: new TextDecoder().decode(value) })
+    Object.assign(result, { [row.name]: await decrypt(aes, row) })
   }
   return result
 }

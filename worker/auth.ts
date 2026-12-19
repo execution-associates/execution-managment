@@ -157,33 +157,32 @@ export async function login(request: Request, env: Env) {
       (row) => row.id === invitation?.member_id && row.active && memberEmail(row) === invitation.member_email,
     )
     if (!member || !invitation) throw invalid()
-    if (passphrase && passphrase.length < 16)
-      throw new HttpError(400, 'Use a passphrase of at least 16 characters.')
+    if (passphrase.length < 16) throw new HttpError(400, 'Use a passphrase of at least 16 characters.')
+    const salt = newToken()
+    const hash = await passphraseHash(passphrase, salt)
     const statements = [
       env.DB.prepare(
         `UPDATE member_invites SET used_at = ?, used_session_hash = ? WHERE id = ?
       AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?
       AND EXISTS (SELECT 1 FROM workspace_state WHERE id = 1 AND revision = ?)`,
       ).bind(now, sessionHash, invitation.id, now, state.revision),
-    ]
-    if (passphrase) {
-      const salt = newToken()
-      const hash = await passphraseHash(passphrase, salt)
-      statements.push(
-        env.DB.prepare(
-          `INSERT INTO member_credentials (member_id, member_email, salt, passphrase_hash)
+      env.DB.prepare(
+        `INSERT INTO member_credentials (member_id, member_email, salt, passphrase_hash)
         SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM member_invites WHERE id = ? AND used_session_hash = ?)
         ON CONFLICT(member_id) DO UPDATE SET member_email = excluded.member_email, salt = excluded.salt,
         passphrase_hash = excluded.passphrase_hash`,
-        ).bind(member.id, memberEmail(member), salt, hash, invitation.id, sessionHash),
-      )
-    }
-    statements.push(
+      ).bind(member.id, memberEmail(member), salt, hash, invitation.id, sessionHash),
+      // A replacement invitation resets the passphrase. Retire old sessions
+      // only when this request claimed the invitation in the same batch.
+      env.DB.prepare(
+        `UPDATE member_sessions SET revoked_at = ? WHERE member_id = ? AND revoked_at IS NULL
+        AND EXISTS (SELECT 1 FROM member_invites WHERE id = ? AND used_session_hash = ?)`,
+      ).bind(now, member.id, invitation.id, sessionHash),
       env.DB.prepare(
         `INSERT INTO member_sessions (token_hash, member_id, member_email, created_at, expires_at)
       SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM member_invites WHERE id = ? AND used_session_hash = ?)`,
       ).bind(sessionHash, member.id, memberEmail(member), now, expires, invitation.id, sessionHash),
-    )
+    ]
     const [result] = await env.DB.batch(statements)
     if (result.meta.changes !== 1) throw invalid()
     return json(snapshot(state, member), 200, {

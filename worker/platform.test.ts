@@ -93,6 +93,32 @@ function session(response: { headers: Pick<Headers, 'get'> }) {
 }
 
 describe('Worker workspace', () => {
+  it('streams a private scheduled video into R2 and supports authenticated playback ranges', async () => {
+    const base = 'https://crm.example.org'
+    const login = await runtime.dispatchFetch(base + '/api/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: adminToken }),
+    })
+    const cookie = session(login)
+    const video = new Uint8Array(131072)
+    video.set([0, 0, 0, 24, 102, 116, 121, 112, 105, 115, 111, 109])
+    const upload = await runtime.dispatchFetch(base + '/api/social/media', {
+      method: 'POST',
+      headers: { Cookie: cookie, 'Content-Type': 'video/mp4', 'X-File-Name': 'short.mp4' },
+      body: video,
+    })
+    if (upload.status !== 201) throw Error('R2 upload ' + upload.status + ': ' + (await upload.text()))
+    const { media } = (await upload.json()) as { media: { id: string; url: string } }
+    expect((await runtime.dispatchFetch(media.url)).status).toBe(404)
+    const preview = base + '/api/social/media/' + media.id
+    const response = await runtime.dispatchFetch(preview, { headers: { Cookie: cookie, Range: 'bytes=4-7' } })
+    expect(response.status).toBe(206)
+    expect(await response.text()).toBe('ftyp')
+    expect(
+      (await runtime.dispatchFetch(preview, { method: 'DELETE', headers: { Cookie: cookie } })).status,
+    ).toBe(200)
+  })
   it('redirects public HTTP navigation and rejects cleartext login attempts', async () => {
     const address = 'http://pilot.example.org'
     const redirect = await runtime.dispatchFetch(address + '/', { redirect: 'manual' })
@@ -204,6 +230,13 @@ describe('Worker workspace', () => {
       arguments: { provider: 'google' },
     })
     expect(await google.text()).toContain(origin + '/api/providers/google/callback')
+    for (const provider of ['twilio', 'vonage']) {
+      const setup = await invoke('tools/call', {
+        name: 'integration_setup',
+        arguments: { provider: 'voice-' + provider },
+      })
+      expect(await setup.text()).toContain(origin + '/api/voice/' + provider + '/answer')
+    }
     const loggedIn = await call('/api/login', 'POST', { token: adminToken })
     const admin = session(loggedIn)
     const initial = (await loggedIn.json()) as Snapshot
@@ -218,6 +251,17 @@ describe('Worker workspace', () => {
     expect(state.workspace.proposal?.company).toBe('Acme')
     expect(state.workspace.setupComplete).toBe(true)
     expect(state.workspace.pipelines).toEqual([])
+    const submitAgain = () =>
+      invoke('tools/call', {
+        name: 'propose_onboarding',
+        arguments: { company: 'Revised', pipeline: 'New sales', stages: ['Lead', 'Won'] },
+      })
+    expect(await (await submitAgain()).text()).toContain('already awaiting review')
+    delete state.workspace.proposal
+    const cleared = await call('/api/workspace', 'PUT', state, admin)
+    expect(cleared.status).toBe(200)
+    expect(((await cleared.json()) as Snapshot).workspace).toEqual(initial.workspace)
+    expect(await (await submitAgain()).text()).toContain('pending_review')
   })
 
   it('verifies relay signatures and MIME bodies and deduplicates accepted messages', async () => {
@@ -346,4 +390,59 @@ describe('Worker workspace', () => {
       await db.prepare("DELETE FROM automation_outbox WHERE id='text'").run()
     }
   })
+  it('preserves a self-edited admin login and resets reassigned addresses and replaced logins', async () => {
+    const login = (body: object) => call('/api/login', 'POST', body)
+    const primary = await login({ token: adminToken })
+    const owner = session(primary)
+    const data = (await primary.json()) as Snapshot
+    const invite = async (memberId: string) => {
+      const response = await call('/api/invites', 'POST', { memberId }, owner)
+      expect(response.status).toBe(201)
+      return ((await response.json()) as { token: string }).token
+    }
+    const active = (cookie: string) => call('/api/workspace', 'GET', undefined, cookie)
+    for (const id of ['invited-admin', 'coworker']) {
+      data.workspace.members.push({
+        id,
+        active: true,
+        role: id === 'invited-admin' ? 'admin' : 'member',
+        access: ['Overview'],
+        quotaGB: 1,
+        name: id,
+        email: id + '@example.com',
+      })
+    }
+    expect((await call('/api/workspace', 'PUT', data, owner)).status).toBe(200)
+    const passphrase = 'synthetic test passphrase'
+    const token = await invite('invited-admin')
+    expect((await login({ token })).status).toBe(400)
+    const first = await login({ token, passphrase })
+    const admin = session(first)
+    const oldLogin = { email: 'invited-admin@example.com', passphrase }
+    const otherDevice = session(await login(oldLogin))
+    const coworker = session(await login({ token: await invite('coworker'), passphrase }))
+    const stale = await invite('coworker')
+    const edit = (await first.json()) as Snapshot
+    const newLogin = { email: 'new-admin@example.com', passphrase }
+    edit.workspace.members.find((m) => m.id === edit.memberId)!.email = newLogin.email.toUpperCase()
+    edit.workspace.members.find((m) => m.id === 'coworker')!.email = 'new-coworker@example.com'
+    expect((await call('/api/workspace', 'PUT', edit, admin)).status).toBe(200)
+    expect((await active(admin)).status).toBe(200)
+    expect((await active(otherDevice)).status).toBe(401)
+    expect((await active(coworker)).status).toBe(401)
+    expect((await login({ token: stale, passphrase })).status).toBe(401)
+    expect((await login({ email: 'new-coworker@example.com', passphrase })).status).toBe(401)
+    expect((await login(oldLogin)).status).toBe(401)
+    const signedIn = session(await login(newLogin))
+
+    const replacement = await invite('invited-admin')
+    expect((await active(admin)).status).toBe(200)
+    const changed = 'replacement passphrase'
+    const renewed = session(await login({ token: replacement, passphrase: changed }))
+    expect((await active(admin)).status).toBe(401)
+    expect((await active(signedIn)).status).toBe(401)
+    expect((await active(renewed)).status).toBe(200)
+    expect((await login(newLogin)).status).toBe(401)
+    expect((await login({ email: newLogin.email, passphrase: changed })).status).toBe(200)
+  }, 20_000)
 })

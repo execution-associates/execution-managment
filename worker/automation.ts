@@ -48,6 +48,8 @@ interface OutboxItem {
   ruleId: string
   ruleName: string
   contactId: string
+  dealId: string | null
+  stageId: string | null
   channel: Channel
   provider: Rule['provider']
   recipient: string
@@ -64,7 +66,8 @@ interface OutboxItem {
 }
 
 const outboxFields = `
-  id, event_id AS eventId, rule_id AS ruleId, rule_name AS ruleName, contact_id AS contactId, channel, provider,
+  id, event_id AS eventId, rule_id AS ruleId, rule_name AS ruleName, contact_id AS contactId,
+  deal_id AS dealId, stage_id AS stageId, channel, provider,
   recipient, subject, body, status, due_at AS dueAt, created_at AS createdAt,
   updated_at AS updatedAt, attempts, provider_id AS providerId, error, chat_fingerprint AS chatFingerprint
 `
@@ -120,10 +123,10 @@ export async function prepareAutomationStatements(
         preview.reason ?? (env.AUTOMATION_SEND_ENABLED === 'true' ? null : 'Workflow delivery is disabled.')
       const statement = env.DB.prepare(`
       INSERT INTO automation_outbox (
-        id, event_id, rule_id, rule_name, contact_id, channel, provider, recipient, subject, body, status,
-        due_at, created_at, updated_at, error, chat_fingerprint
+        id, event_id, rule_id, rule_name, contact_id, deal_id, stage_id, channel, provider, recipient, subject,
+        body, status, due_at, created_at, updated_at, error, chat_fingerprint
       )
-      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
       WHERE (? IS NULL OR EXISTS (SELECT 1 FROM workspace_state WHERE id = 1 AND last_write = ?))
       ON CONFLICT (event_id, rule_id) DO NOTHING
     `)
@@ -133,6 +136,8 @@ export async function prepareAutomationStatements(
         rule.id,
         rule.name,
         contact?.id ?? '',
+        deal?.id ?? event.dealId ?? '',
+        stageId ?? null,
         rule.channel,
         rule.provider,
         preview.recipient ?? '',
@@ -175,7 +180,9 @@ export async function listAutomationOutbox(
   )
     .bind(Number(includeChat), Math.max(1, Math.min(Math.floor(limit) || 75, 100)))
     .all<OutboxItem>()
-  return results.map(({ body: _body, chatFingerprint: _fingerprint, ...item }) => item)
+  return results.map(
+    ({ body: _body, chatFingerprint: _fingerprint, dealId: _deal, stageId: _stage, ...item }) => item,
+  )
 }
 
 async function saveOptOut(env: AutomationEnv, channel: ContactChannel, hash: string): Promise<void> {
@@ -273,6 +280,73 @@ async function settle(
     .run()
 }
 
+type DealCheck = 'eligible' | 'deal-deleted' | 'deal-changed'
+
+// Rows queued before migration 0018 have no deal_id. Their event IDs still
+// name the deal, project or payment that started them.
+function queuedDealId(item: OutboxItem, workspace: Workspace): string | null {
+  if (item.dealId !== null) return item.dealId || null
+  const [kind, id] = item.eventId.split(':')
+  if (!id) return null
+  if (kind === 'deal' || kind === 'stage') return id
+  if (kind === 'project') return workspace.projects.find((row) => row.id === id)?.dealId || null
+  if (kind === 'stripe') return workspace.payments.find((row) => row.id === id)?.dealId || null
+  return null
+}
+
+// A delayed deal workflow must still describe the deal when it is delivered:
+// the deal exists, still sits in the rule's stage, has not left the stage that
+// triggered it, and (for deal triggers) still belongs to the queued contact.
+async function checkQueuedDeal(
+  env: AutomationEnv,
+  item: OutboxItem,
+  rule: Rule,
+  workspace: Workspace,
+): Promise<DealCheck> {
+  const dealId = queuedDealId(item, workspace)
+  if (!dealId) {
+    // A stage-filtered rule always needs a deal. A legacy stage_changed row
+    // whose event ID cannot be read is skipped rather than guessed.
+    return rule.stageId || rule.trigger === 'deal.stage_changed' ? 'deal-deleted' : 'eligible'
+  }
+  const deal = workspace.deals.find(({ id }) => id === dealId)
+  if (!deal) return 'deal-deleted'
+  if (rule.stageId && deal.stageId !== rule.stageId) return 'deal-changed'
+  if (
+    (rule.trigger === 'deal.stage_changed' || rule.trigger === 'deal.created') &&
+    item.channel !== 'chat' &&
+    deal.contactId !== item.contactId
+  )
+    return 'deal-changed'
+  if (rule.trigger === 'deal.stage_changed') {
+    if (item.stageId && deal.stageId !== item.stageId) return 'deal-changed'
+    // Leaving the stage and coming back queues a newer event for the same
+    // rule. Deliver only the newest one, so the deal gets one follow-up.
+    const prefix = `stage:${dealId}:`
+    const newer = await env.DB.prepare(
+      `
+      SELECT 1 FROM automation_outbox
+      WHERE rule_id = ? AND id != ? AND created_at > ?
+        AND (deal_id = ? OR (deal_id IS NULL AND substr(event_id, 1, ?) = ?))
+      LIMIT 1
+    `,
+    )
+      .bind(rule.id, item.id, item.createdAt, dealId, prefix.length, prefix)
+      .first()
+    if (newer) return 'deal-changed'
+  }
+  return 'eligible'
+}
+
+const dealSkipReason: Record<Exclude<DealCheck, 'eligible'>, string> = {
+  'deal-deleted': 'The deal was deleted before delivery.',
+  'deal-changed': 'The deal left the workflow stage or changed before delivery.',
+}
+
+class DealSkip {
+  constructor(readonly reason: string) {}
+}
+
 async function sendOutboxItem(
   env: AutomationEnv,
   item: OutboxItem,
@@ -281,6 +355,8 @@ async function sendOutboxItem(
 ) {
   const rule = workspace.rules.find(({ id }) => id === item.ruleId)
   if (!rule?.enabled || rule.channel !== item.channel || rule.provider !== item.provider) return null
+  const dealCheck = await checkQueuedDeal(env, item, rule, workspace)
+  if (dealCheck !== 'eligible') return new DealSkip(dealSkipReason[dealCheck])
   const contact = workspace.contacts.find(({ id }) => id === item.contactId)
   if (item.channel === 'chat') {
     if (!isChatWorkflowProvider(item.provider) || (item.contactId && !contact)) return null
@@ -375,11 +451,13 @@ export async function dispatchAutomation(
       count[status]++
       continue
     }
-    if (!result) {
+    if (!result || result instanceof DealSkip) {
       const reason =
-        item.channel === 'chat'
-          ? 'The workflow, destination, or linked contact changed before delivery.'
-          : 'The workflow or recipient no longer meets sending requirements.'
+        result instanceof DealSkip
+          ? result.reason
+          : item.channel === 'chat'
+            ? 'The workflow, destination, or linked contact changed before delivery.'
+            : 'The workflow or recipient no longer meets sending requirements.'
       await settle(env, item, 'skipped', reason)
       count.skipped++
       continue

@@ -176,19 +176,29 @@ function memberChanges(
       AND member_id IN (SELECT value FROM json_each(?)) ${guarded}`,
     ).bind(now, revoked, writeId),
   ]
-  if (retainedHash && retainedMember)
+  // A signed-in admin changing their own address keeps their passphrase.
+  // An address reassigned by another admin still requires a fresh invitation.
+  if (retainedHash && retainedMember) {
+    const email = retainedMember.email.trim().toLowerCase()
     writes.push(
       env.DB.prepare(
         `UPDATE member_sessions SET member_email = ?
     WHERE member_id = ? AND token_hash = ? AND revoked_at IS NULL ${guarded}`,
-      ).bind(retainedMember.email.trim().toLowerCase(), retainedMember.id, retainedHash, writeId),
+      ).bind(email, retainedMember.id, retainedHash, writeId),
+      env.DB.prepare(`UPDATE member_credentials SET member_email = ? WHERE member_id = ? ${guarded}`).bind(
+        email,
+        retainedMember.id,
+        writeId,
+      ),
     )
-  if (identityChanged.length)
+  }
+  const reset = identityChanged.filter((id) => !retainedHash || id !== retainedMember?.id)
+  if (reset.length)
     writes.push(
       env.DB.prepare(
         `DELETE FROM member_credentials
     WHERE member_id IN (SELECT value FROM json_each(?)) ${guarded}`,
-      ).bind(JSON.stringify(identityChanged), writeId),
+      ).bind(JSON.stringify(reset), writeId),
     )
   return writes
 }
@@ -201,6 +211,8 @@ export async function writeWorkspace(
     sessionHash?: string
     internalNotificationsOnly?: boolean
     retainSessionFor?: string
+    // Trusted server-side SQL only. Bind all data through params.
+    condition?: { sql: string; params: (string | number)[] }
     writes?: (writeId: string) => D1PreparedStatement[]
   } = {},
 ): Promise<WorkspaceState | null> {
@@ -221,9 +233,11 @@ export async function writeWorkspace(
   )`
     : ''
   if (options.sessionHash) params.push(options.sessionHash, now)
+  const condition = options.condition ? ' AND (' + options.condition.sql + ')' : ''
+  if (options.condition) params.push(...options.condition.params)
   const write = env.DB.prepare(
     `UPDATE workspace_state SET document = ?, revision = revision + 1,
-    last_write = ?, updated_at = ? WHERE id = 1 AND revision = ?${sessionCheck}`,
+    last_write = ?, updated_at = ? WHERE id = 1 AND revision = ?${sessionCheck}${condition}`,
   ).bind(...params)
   const automation = []
   // An anonymous visitor can supply an existing customer's email. The form

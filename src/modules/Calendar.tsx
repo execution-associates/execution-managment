@@ -13,7 +13,13 @@ import {
 import { newId, type CalendarEvent, type PageProps, type SocialPost } from '../model'
 import { ProviderDialog, useIntegrationStatus } from '../ProviderDialog'
 import { names, type Provider } from '../providers'
-import { isSocialPlatform, socialPlatforms, socialPostError, type SocialAccount } from '../social'
+import {
+  hostedSocialMediaId,
+  isSocialPlatform,
+  socialPlatforms,
+  socialPostError,
+  type SocialAccount,
+} from '../social'
 import { api, dayKey, Modal, PageHeader } from '../ui'
 import { SocialComposer } from './SocialComposer'
 import './work.css'
@@ -140,6 +146,7 @@ function CalendarScreen({ data, me, save, refresh, section, demo, openId, notify
     }
   }, [demo, social, status])
   const [working, setWorking] = useState(false)
+  const [uploading, setUploading] = useState(false)
   const [confirmRemove, setConfirmRemove] = useState(false)
   const [verifiedOutcome, verifyOutcome] = useState(false)
   const [error, setError] = useState('')
@@ -269,7 +276,7 @@ function CalendarScreen({ data, me, save, refresh, section, demo, openId, notify
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!editor || !editable || working) return
+    if (!editor || !editable || working || uploading) return
     const fields = new FormData(event.currentTarget)
     const field = (name: string) => String(fields.get(name) ?? '').trim()
     setError('')
@@ -653,6 +660,7 @@ function CalendarScreen({ data, me, save, refresh, section, demo, openId, notify
                         key={post.id}
                         post={post}
                         change={setPost}
+                        setUploading={setUploading}
                         accounts={accounts}
                         composio={composio}
                         demo={demo}
@@ -714,7 +722,7 @@ function CalendarScreen({ data, me, save, refresh, section, demo, openId, notify
                   <button
                     className="btn"
                     type="button"
-                    disabled={working}
+                    disabled={working || uploading}
                     onClick={() => {
                       if (confirmRemove) void remove()
                       else setConfirmRemove(true)
@@ -727,7 +735,7 @@ function CalendarScreen({ data, me, save, refresh, section, demo, openId, notify
                   Cancel
                 </button>
                 {!confirmRemove && (
-                  <button className="btn primary" type="submit" disabled={working}>
+                  <button className="btn primary" type="submit" disabled={working || uploading}>
                     {working
                       ? 'Saving…'
                       : editor.type === 'event'
@@ -763,6 +771,23 @@ function CalendarScreen({ data, me, save, refresh, section, demo, openId, notify
                   <p className="work-small work-inline">
                     <FileText size={14} />{' '}
                     {data.files.find((file) => file.id === editor.value.fileId)?.name || 'Attached media'}
+                  </p>
+                )}
+                {viewedPost?.mediaUrl && (
+                  <p className="work-small work-inline">
+                    <FileText size={14} />{' '}
+                    {hostedSocialMediaId(viewedPost.mediaUrl) ? (
+                      <a
+                        className="link"
+                        href={'/api/social/media/' + hostedSocialMediaId(viewedPost.mediaUrl)}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        Uploaded media
+                      </a>
+                    ) : (
+                      'Linked media'
+                    )}
                   </p>
                 )}
                 {viewedPost?.error && <p className="work-small work-muted">{viewedPost.error}</p>}

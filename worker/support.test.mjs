@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import runtime from './runtime'
 import { localFiles, openDatabase } from '../vm/storage.mjs'
-import { dispatchSupport } from './support'
+import { dispatchSupport, receiveSupport } from './support'
 import { storeInboundEmail } from './files'
 
 const crm = 'https://crm.example.org',
@@ -343,13 +343,14 @@ it('routes signed Twilio texts once and blocks pending replies after STOP', asyn
   await text('Hello', 1)
   const job = await claim()
   expect(job.messages.filter((m) => m.role === 'user')).toHaveLength(1)
-  fetcher.mockImplementationOnce(async()=>{
-    await text('Another question',2)
-    return Response.json({sid:'SM100'})
+  fetcher.mockImplementationOnce(async () => {
+    await text('Another question', 2)
+    return Response.json({ sid: 'SM100' })
   })
   expect(await complete(job, 'Welcome')).toBe(true)
-  expect((await admin()).conversations[0].messages.some(m=>m.text==='Welcome')).toBe(true)
+  expect((await admin()).conversations[0].messages.some((m) => m.text === 'Welcome')).toBe(true)
   const pending = await claim()
+  expect(pending.messages.at(-1)).toEqual({ role: 'user', content: 'Another question' })
   await text('STOP', 3)
   const blocked = await request(
     '/api/support/cli',
@@ -367,4 +368,170 @@ it('routes signed Twilio texts once and blocks pending replies after STOP', asyn
     'Hello',
     'Another question',
   ])
+})
+
+const teamOnly = { web: 'team', email: 'team', sms: 'team', messenger: 'team' }
+const training = {
+  goal: 'Help customers choose a lesson',
+  handoff: 'Pass custom class requests to an instructor',
+  faqs: [{ question: 'When is class?', answer: 'Tuesday at noon.' }],
+}
+
+it('isolates channel permissions and uses goals, handoff guidance and approved answers', async () => {
+  const { settings } = await setup({
+    ...training,
+    sms: true,
+    email: true,
+    automatic: true,
+    access: { ...teamOnly, web: 'automatic', sms: 'draft' },
+  })
+  expect(settings.access).toEqual({ ...teamOnly, web: 'automatic', sms: 'draft' })
+  await receiveSupport(env, {
+    channel: 'email',
+    sender: 'info@example.org',
+    externalId: '1',
+    text: 'Human eyes only',
+  })
+  expect(await claim()).toBeNull()
+  await receiveSupport(env, {
+    channel: 'sms',
+    sender: '+12025550100',
+    externalId: '2',
+    text: 'When is class?',
+  })
+  const sms = await claim()
+  const guidance = sms.messages[0].content
+  expect(guidance).toContain(training.goal)
+  expect(guidance).toContain(training.handoff)
+  expect(guidance).toContain(training.faqs[0].answer)
+  expect(guidance).toContain(training.faqs[0].question)
+  expect(JSON.stringify(sms)).not.toContain('Human eyes only')
+  expect(await complete(sms, 'Tuesday at noon.')).toBe(true)
+  const inbox = (await admin()).conversations
+  expect(inbox.find((c) => c.channel === 'sms').messages.at(-1).role).toBe('draft')
+  expect(inbox.find((c) => c.channel === 'email').messages).toHaveLength(1)
+  await chat('Hello')
+  expect(await complete(await claim(), 'Welcome')).toBe(true)
+  const visitorView = await chat()
+  expect(visitorView.messages.at(-1).role).toBe('assistant')
+  expect(JSON.stringify(visitorView)).not.toContain('revision')
+  expect(fetcher).not.toHaveBeenCalled()
+})
+
+it('keeps human replies, team-only history, old settings and paused messages out of AI context', async () => {
+  await setup({ access: teamOnly })
+  await chat('Team only')
+  expect(await claim()).toBeNull()
+  const enabled = { access: { ...teamOnly, web: 'draft' }, context: 'recent' }
+  await setup(enabled)
+  await chat('Question')
+  const first = await claim()
+  expect(first.messages.slice(1).map((m) => m.content)).toEqual(['Question'])
+  const [{ id }] = (await admin()).conversations
+  await admin({ action: 'reply', id, text: 'Staff reply' })
+  await chat('While paused')
+  await admin({ action: 'pause', id, paused: false })
+  await chat('Next question')
+  const second = await claim()
+  expect(second.messages.slice(1).map((m) => m.content)).toEqual(['Question', 'Next question'])
+  await setup({ ...enabled, goal: 'New goal' })
+  expect(await complete(second, 'Obsolete reply')).toBe(false)
+  await chat('New policy question')
+  expect((await claim()).messages.slice(1).map((m) => m.content)).toEqual(['New policy question'])
+  await setup({ ...enabled, context: 'latest' })
+  await chat('First of two')
+  await chat('Second of two')
+  expect((await claim()).messages.slice(1).map((m) => m.content)).toEqual(['Second of two'])
+})
+
+it('refuses invalid access, context or incomplete and oversized training examples', async () => {
+  for (const invalid of [
+    { access: { ...teamOnly, email: 'automatic' }, email: true },
+    { access: { ...teamOnly, web: 'admin' } },
+    { access: {} },
+    { context: 'unlimited' },
+    { goal: 'g'.repeat(401) },
+    { handoff: 'h'.repeat(601) },
+    { faqs: Array(9).fill(training.faqs[0]) },
+    { faqs: [{ question: 'Example?', answer: '  ' }] },
+    { faqs: [{ question: 'Q', answer: 'a'.repeat(601) }] },
+    { access: { ...teamOnly, web: 'automatic' }, instructions: '' },
+  ]) {
+    const res = await request(
+      '/api/support',
+      { action: 'settings', settings: { ...config, ...invalid } },
+      { cookie },
+    )
+    expect(res.status).toBe(400)
+  }
+  expect((await admin()).settings).toMatchObject({ web: false, context: 'latest', access: teamOnly })
+  const legacy = await setup({ automatic: true, email: true, sms: true })
+  expect(legacy.settings.access).toEqual({
+    web: 'automatic',
+    sms: 'automatic',
+    email: 'draft',
+    messenger: 'team',
+  })
+  const disabled = await setup({ access: { ...teamOnly, web: 'automatic' }, web: false })
+  expect(disabled.settings).toMatchObject({ access: teamOnly, automatic: false })
+})
+
+it('lets an admin practice unsaved instructions through a gateway with no customer history or delivery', async () => {
+  await setup()
+  await chat('Do not send this')
+  const body = {
+    action: 'practice',
+    settings: { ...config, ...training, engine: 'openrouter', model: 'mock/model', automatic: true },
+    question: 'When is class?',
+  }
+  expect((await request('/api/support', body)).status).toBe(401)
+  expect((await request('/api/support', body, { cookie })).status).toBe(400)
+  env.OPENROUTER_API_KEY = 'fake-key'
+  fetcher.mockResolvedValueOnce(Response.json({ choices: [{ message: { content: 'Tuesday at noon.' } }] }))
+  expect(await admin(body)).toEqual({ reply: 'Tuesday at noon.' })
+  const requestBody = JSON.parse(fetcher.mock.calls[0][1].body)
+  expect(requestBody.messages).toEqual([
+    { role: 'system', content: expect.stringContaining(training.goal) },
+    { role: 'user', content: body.question },
+  ])
+  expect(JSON.stringify(requestBody)).not.toContain('Do not send this')
+  expect((await chat()).messages).toHaveLength(1)
+  expect((await admin()).settings.goal).toBe('')
+  expect((await admin()).conversations).toHaveLength(1)
+  expect(fetcher).toHaveBeenCalledTimes(1)
+})
+
+it('runs CLI practice in a private session without enabling any customer channel', async () => {
+  const body = { action: 'practice', settings: { ...config, ...training }, question: 'Book a lesson?' }
+  expect((await request('/api/support', body, { cookie })).status).toBe(409)
+  await setup({ web: false })
+  const { id } = await admin(body)
+  const check = { action: 'practice-result', id }
+  expect(await admin(check)).toEqual({ pending: true })
+  const secondCookie = (await request('/api/login', { token: env.ADMIN_TOKEN })).headers
+    .get('set-cookie')
+    .split(';')[0]
+  expect((await request('/api/support', check, { cookie: secondCookie })).status).toBe(409)
+  const job = await claim()
+  expect(job.messages[0].content).toContain(training.goal)
+  expect(job.messages.at(-1).content).toBe(body.question)
+  expect(await claim()).toBeNull()
+  expect(await complete(job, '[HANDOFF]')).toBe(true)
+  expect(await complete(job, 'Too late')).toBe(false)
+  expect(await admin(check)).toEqual({ handoff: true })
+  expect((await admin()).conversations).toEqual([])
+  expect((await request('/support')).status).toBe(404)
+  await admin(body)
+  const stale = await claim()
+  await setup({ goal: 'Updated' })
+  expect(await complete(stale, 'Old result')).toBe(false)
+  const expired = await admin(body)
+  await env.DB.prepare('UPDATE support_practice SET created=0').run()
+  expect(await claim()).toBeNull()
+  expect(
+    (await request('/api/support', { action: 'practice-result', id: expired.id }, { cookie })).status,
+  ).toBe(409)
+  await dispatchSupport(env)
+  expect(await env.DB.prepare('SELECT * FROM support_practice').first()).toBeNull()
+  expect(fetcher).not.toHaveBeenCalled()
 })

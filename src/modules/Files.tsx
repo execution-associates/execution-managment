@@ -1,29 +1,60 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from 'react'
 import {
+  ChevronRight,
+  Clock,
   Download,
+  ExternalLink,
   File,
   FileArchive,
   FileImage,
   FileText,
   Film,
+  Folder,
+  FolderInput,
+  FolderPlus,
   HardDrive,
+  LayoutGrid,
+  List,
   LockKeyhole,
+  MoreHorizontal,
+  Pencil,
   Search,
   Sheet,
+  Star,
   Trash2,
   Upload,
   Users,
 } from 'lucide-react'
 import { newId, type FileEntry, type PageProps } from '../model'
+import { searchDestination } from '../workspace-search'
 import { api, Modal, PageHeader, sessionFetch } from '../ui'
+import {
+  demoDrive,
+  descendantIds,
+  driveContents,
+  emptyDrive,
+  folderNameError,
+  folderPath,
+  itemFor,
+  officeHref,
+  officeKind,
+  parseDrive,
+  type DriveAction,
+  type DriveFolder,
+  type DriveListing,
+  type DriveScope,
+  type DriveView,
+} from '../drive'
 import type { OfficeData } from './office-format'
 import './work.css'
 import './office.css'
+import './drive.css'
 
 const Office = lazy(() => import('./Office'))
 const maxFileBytes = 20 * 1024 * 1024
 const dateFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
 const demoFiles = new Map<string, File>()
+const layoutKey = 'crm-files-layout'
 
 export function demoFile(id: string) {
   return demoFiles.get(id)
@@ -73,6 +104,26 @@ function blankFile(kind: 'docx' | 'xlsx'): { name: string; data: OfficeData; exi
     ? { name: 'Untitled document', data: { kind, paragraphs: [{ style: 'p', runs: [] }] }, existing: false }
     : { name: 'Untitled spreadsheet', data: { kind, cells: {} }, existing: false }
 }
+
+function storedLayout(): 'list' | 'grid' {
+  try {
+    return localStorage.getItem(layoutKey) === 'grid' ? 'grid' : 'list'
+  } catch {
+    return 'list'
+  }
+}
+
+const views: { id: DriveView; label: string; Icon: typeof Folder }[] = [
+  { id: 'drive', label: 'My Drive', Icon: HardDrive },
+  { id: 'recent', label: 'Recent', Icon: Clock },
+  { id: 'starred', label: 'Starred', Icon: Star },
+  { id: 'shared', label: 'Shared', Icon: Users },
+]
+
+type FolderDialog = { mode: 'create'; parentId: string } | { mode: 'rename'; folder: DriveFolder }
+type MoveTarget = { kind: 'file'; file: FileEntry } | { kind: 'folder'; folder: DriveFolder }
+const dragType = 'application/x-crm-drive'
+
 export default function Files({
   data,
   me,
@@ -81,19 +132,35 @@ export default function Files({
   notify,
   demo,
   openId,
-}: PageProps & { openId?: string }) {
+  revision,
+}: PageProps & { openId?: string; revision: number }) {
   const picker = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useState('')
-  const [scope, setScope] = useState('all')
+  const [scope, setScope] = useState<DriveScope>('all')
+  const [view, setView] = useState<DriveView>('drive')
+  const [folderId, setFolderId] = useState('')
+  const [sort, setSort] = useState<'date' | 'name'>('date')
+  const [layout, setLayout] = useState<'list' | 'grid'>(storedLayout)
   const [shared, setShared] = useState(false)
   const [dragging, setDragging] = useState(false)
+  const [dropFolder, setDropFolder] = useState<string>()
   const [working, setWorking] = useState(false)
   const [error, setError] = useState('')
   const [removing, setRemoving] = useState<FileEntry | null>(null)
+  const [removingFolder, setRemovingFolder] = useState<DriveFolder | null>(null)
+  const [folderDialog, setFolderDialog] = useState<FolderDialog | null>(null)
+  const [moving, setMoving] = useState<MoveTarget | null>(null)
+  const [menu, setMenu] = useState<string>()
   const [storedUsage, setStoredUsage] = useState<number>()
+  const [drive, setDrive] = useState<DriveListing>(() => (demo ? demoDrive(me.id) : emptyDrive()))
+  const [driveState, setDriveState] = useState<'loading' | 'ready' | 'unavailable'>(
+    demo ? 'ready' : 'loading',
+  )
+  const [focusId, setFocusId] = useState(openId === 'docx' || openId === 'xlsx' ? undefined : openId)
   const [editor, setEditor] = useState<ReturnType<typeof blankFile> | undefined>(() =>
     openId === 'docx' || openId === 'xlsx' ? blankFile(openId) : undefined,
   )
+  const folders = driveState === 'ready'
 
   useEffect(() => {
     if (demo) return
@@ -110,17 +177,132 @@ export default function Files({
     }
   }, [data.files, demo, me.id])
 
-  const normalized = query.trim().toLowerCase()
-  const files = data.files
-    .filter((file) => {
-      if (scope === 'mine' && file.ownerId !== me.id) return false
-      if (scope === 'shared' && !file.shared) return false
-      return [file.name, file.type].some((value) => value.toLowerCase().includes(normalized))
-    })
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  useEffect(() => {
+    if (demo) {
+      setDrive(demoDrive(me.id))
+      setDriveState('ready')
+      return
+    }
+    let current = true
+    api<unknown>('drive')
+      .then((value) => {
+        if (!current) return
+        setDrive(parseDrive(value))
+        setDriveState('ready')
+      })
+      .catch(() => {
+        if (current) setDriveState('unavailable')
+      })
+    return () => {
+      current = false
+    }
+  }, [demo, me.id, revision])
+
+  // A search result opens in the folder that holds the file.
+  useEffect(() => {
+    if (!focusId || !folders) return
+    const target = itemFor(drive, focusId).folderId
+    if (target) setFolderId(target)
+    // Only on arrival: later moves should not pull the user back.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [folders])
+
+  useEffect(() => {
+    if (!menu) return
+    const close = (event: Event) => {
+      if (event instanceof KeyboardEvent && event.key !== 'Escape') return
+      if (event.target instanceof Element && event.target.closest('[data-drive-menu]')) return
+      setMenu(undefined)
+    }
+    document.addEventListener('pointerdown', close)
+    document.addEventListener('keydown', close)
+    return () => {
+      document.removeEventListener('pointerdown', close)
+      document.removeEventListener('keydown', close)
+    }
+  }, [menu])
+
+  const fileIds = useMemo(() => new Set(data.files.map((file) => file.id)), [data.files])
+  const currentFolder = folders && drive.folders.some((folder) => folder.id === folderId) ? folderId : ''
+  const crumbs = folders ? folderPath(drive.folders, currentFolder) : []
+  const contents = driveContents(data.files, folders ? drive : emptyDrive(), {
+    view,
+    folderId: currentFolder,
+    query,
+    scope,
+    memberId: me.id,
+    sort,
+  })
+  const searching = Boolean(query.trim())
   const demoUsage = data.files.reduce((sum, file) => (file.ownerId === me.id ? sum + file.size : sum), 0)
   const used = demo ? demoUsage : storedUsage
   const quota = me.quotaGB.toLocaleString() + ' GiB'
+  const uploadFolder = folders && view === 'drive' && !searching ? currentFolder : ''
+  const folderName = (id: string) => drive.folders.find((folder) => folder.id === id)?.name ?? 'My Drive'
+
+  function navigate(nextView: DriveView, nextFolder = '') {
+    setView(nextView)
+    setFolderId(nextFolder)
+    setQuery('')
+    setFocusId(undefined)
+    setMenu(undefined)
+  }
+
+  function chooseLayout(next: 'list' | 'grid') {
+    setLayout(next)
+    try {
+      localStorage.setItem(layoutKey, next)
+    } catch {
+      // Layout preference is a convenience only.
+    }
+  }
+
+  async function driveRequest(action: DriveAction) {
+    const next = demo ? demoDrive(me.id, action, fileIds) : parseDrive(await api<unknown>('drive', action))
+    setDrive(next)
+    return next
+  }
+
+  async function runDrive(action: DriveAction, success: string) {
+    if (working) return false
+    setWorking(true)
+    setError('')
+    try {
+      await driveRequest(action)
+      if (success) notify(success)
+      return true
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Could not update Files.')
+      return false
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  function toggleStar(file: FileEntry) {
+    const item = itemFor(drive, file.id)
+    void runDrive(
+      { action: 'file', fileId: file.id, folderId: item.folderId, starred: !item.starred },
+      item.starred ? 'Removed from Starred' : 'Added to Starred',
+    )
+  }
+
+  async function moveFile(file: FileEntry, target: string) {
+    const item = itemFor(drive, file.id)
+    if (item.folderId === target) return true
+    return runDrive(
+      { action: 'file', fileId: file.id, folderId: target, starred: item.starred },
+      'Moved to ' + folderName(target),
+    )
+  }
+
+  async function moveFolder(folder: DriveFolder, target: string) {
+    if (folder.parentId === target) return true
+    return runDrive(
+      { action: 'folder', id: folder.id, name: folder.name, parentId: target },
+      'Moved to ' + folderName(target),
+    )
+  }
 
   async function openOffice(entry: FileEntry) {
     if (working) return
@@ -136,7 +318,7 @@ export default function Files({
       if (!source) throw Error('Demo files are available only until reload.')
       if (source instanceof Response && !source.ok)
         throw Error(await requestError(source, 'Could not open this file.'))
-      const kind = entry.name.toLowerCase().endsWith('.xlsx') ? 'xlsx' : 'docx'
+      const kind = officeKind(entry.name) ?? 'docx'
       const data = reopenOffice(await source.arrayBuffer(), kind)
       setEditor({ name: entry.name.slice(0, -5).slice(0, 150), data, existing: true })
     } catch (e) {
@@ -145,11 +327,14 @@ export default function Files({
       setWorking(false)
     }
   }
+
   async function upload(selection: File[], visibility = shared) {
     if (!selection.length || working) return 'Wait until the current upload finishes.'
     setWorking(true)
     setError('')
     const failures: string[] = []
+    const target = uploadFolder
+    const placed: string[] = []
     let uploaded = 0
     const uploadedDemo: { entry: FileEntry; file: File }[] = []
     let nextDemoUsage = demoUsage
@@ -185,6 +370,8 @@ export default function Files({
           form.append('shared', String(visibility))
           const response = await sessionFetch('/api/files', { method: 'POST', body: form })
           if (!response.ok) throw new Error(await requestError(response, 'Upload failed.'))
+          const body = (await response.json().catch(() => null)) as { file?: { id?: unknown } } | null
+          if (typeof body?.file?.id === 'string') placed.push(body.file.id)
           uploaded++
         } catch (failure) {
           failures.push(file.name + ' · ' + (failure instanceof Error ? failure.message : 'Upload failed.'))
@@ -194,15 +381,35 @@ export default function Files({
       if (uploadedDemo.length) {
         const newEntries = uploadedDemo.map((item) => item.entry)
         if (await save({ files: [...data.files, ...newEntries] })) {
-          for (const item of uploadedDemo) demoFiles.set(item.entry.id, item.file)
+          for (const item of uploadedDemo) {
+            demoFiles.set(item.entry.id, item.file)
+            placed.push(item.entry.id)
+          }
           uploaded += uploadedDemo.length
+        }
+      }
+      if (target) {
+        for (const fileId of placed) {
+          try {
+            if (demo) setDrive(demoDrive(me.id, { action: 'file', fileId, folderId: target, starred: false }))
+            else
+              setDrive(
+                parseDrive(
+                  await api<unknown>('drive', { action: 'file', fileId, folderId: target, starred: false }),
+                ),
+              )
+          } catch {
+            failures.push('Some uploads stayed in My Drive because the folder could not be updated.')
+            break
+          }
         }
       }
       if (uploaded) {
         if (!demo) await refresh()
         setScope('all')
         setQuery('')
-        notify(uploaded === 1 ? 'File uploaded' : uploaded + ' files uploaded')
+        const where = target ? ' to ' + folderName(target) : ''
+        notify((uploaded === 1 ? 'File uploaded' : uploaded + ' files uploaded') + where)
       }
       return uploaded ? '' : failures[0] || 'Could not save the file.'
     } finally {
@@ -223,9 +430,12 @@ export default function Files({
         if (!(await save({ files: data.files.filter((file) => file.id !== removing.id) }))) return
         demoFiles.delete(removing.id)
       } else {
-        const response = await sessionFetch('/api/files/' + encodeURIComponent(removing.id), {
-          method: 'DELETE',
-        })
+        const response = await sessionFetch(
+          '/api/files/' + encodeURIComponent(removing.id) + '?expectedRevision=' + revision,
+          {
+            method: 'DELETE',
+          },
+        )
         if (!response.ok) throw new Error(await requestError(response, 'The file could not be removed.'))
         await refresh()
       }
@@ -238,21 +448,359 @@ export default function Files({
     }
   }
 
+  async function submitFolder(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!folderDialog) return
+    const name = String(new FormData(event.currentTarget).get('name') ?? '')
+    const parentId = folderDialog.mode === 'create' ? folderDialog.parentId : folderDialog.folder.parentId
+    const problem = folderNameError(
+      drive.folders,
+      name,
+      parentId,
+      folderDialog.mode === 'rename' ? folderDialog.folder.id : '',
+    )
+    if (problem) return setError(problem)
+    const done =
+      folderDialog.mode === 'create'
+        ? await runDrive({ action: 'create', name: name.trim(), parentId }, 'Folder created')
+        : await runDrive(
+            { action: 'folder', id: folderDialog.folder.id, name: name.trim(), parentId },
+            'Folder renamed',
+          )
+    if (done) setFolderDialog(null)
+  }
+
+  function dragProps(id: string) {
+    return {
+      draggable: folders && !working,
+      onDragStart: (event: DragEvent) => {
+        event.dataTransfer.setData(dragType, id)
+        event.dataTransfer.effectAllowed = 'move'
+      },
+    }
+  }
+
+  function dropProps(target: string) {
+    if (!folders) return {}
+    return {
+      'data-drop': dropFolder === target || undefined,
+      onDragOver: (event: DragEvent) => {
+        if (!event.dataTransfer.types.includes(dragType) || working) return
+        event.preventDefault()
+        event.stopPropagation()
+        event.dataTransfer.dropEffect = 'move'
+        setDropFolder(target)
+      },
+      onDragLeave: () => setDropFolder(undefined),
+      onDrop: (event: DragEvent) => {
+        const id = event.dataTransfer.getData(dragType)
+        if (!id) return
+        event.preventDefault()
+        event.stopPropagation()
+        setDropFolder(undefined)
+        const file = data.files.find((entry) => entry.id === id)
+        if (file) return void moveFile(file, target)
+        const folder = drive.folders.find((entry) => entry.id === id)
+        if (folder && !descendantIds(drive.folders, folder.id).has(target)) void moveFolder(folder, target)
+      },
+    }
+  }
+
+  function fileActions(file: FileEntry) {
+    const starred = itemFor(drive, file.id).starred
+    const kind = officeKind(file.name)
+    const menuId = 'file:' + file.id
+    return (
+      <div className="work-inline drive-actions">
+        {folders && (
+          <button
+            className="work-icon-button drive-star"
+            aria-label={(starred ? 'Unstar ' : 'Star ') + file.name}
+            aria-pressed={starred}
+            disabled={working}
+            onClick={() => toggleStar(file)}
+          >
+            <Star size={15} fill={starred ? 'currentColor' : 'none'} />
+          </button>
+        )}
+        {demo ? (
+          <button
+            className="work-icon-button"
+            aria-label={'Download ' + file.name}
+            onClick={() => {
+              if (!downloadDemoFile(file.id))
+                notify('Download is available for files uploaded during this demo session.')
+            }}
+          >
+            <Download size={15} />
+          </button>
+        ) : (
+          <a
+            className="work-icon-button"
+            aria-label={'Download ' + file.name}
+            href={'/api/files/' + encodeURIComponent(file.id) + '?download=1'}
+            download={file.name}
+          >
+            <Download size={15} />
+          </a>
+        )}
+        {file.ownerId === me.id && (
+          <button
+            className="work-icon-button"
+            aria-label={'Remove ' + file.name}
+            disabled={working}
+            onClick={() => {
+              setError('')
+              setRemoving(file)
+            }}
+          >
+            <Trash2 size={15} />
+          </button>
+        )}
+        {(folders || (kind && !demo)) && (
+          <div className="drive-menu-anchor" data-drive-menu>
+            <button
+              className="work-icon-button"
+              aria-label={'More actions for ' + file.name}
+              aria-haspopup="menu"
+              aria-expanded={menu === menuId}
+              onClick={() => setMenu(menu === menuId ? undefined : menuId)}
+            >
+              <MoreHorizontal size={15} />
+            </button>
+            {menu === menuId && (
+              <div className="drive-menu" role="menu" aria-label={'Actions for ' + file.name}>
+                {kind && !demo && (
+                  <a
+                    role="menuitem"
+                    href={officeHref(kind, file.id)}
+                    target="_blank"
+                    rel="noopener"
+                    onClick={() => setMenu(undefined)}
+                  >
+                    <ExternalLink size={14} /> Open in new tab
+                  </a>
+                )}
+                {kind && (
+                  <button
+                    role="menuitem"
+                    disabled={working}
+                    onClick={() => {
+                      setMenu(undefined)
+                      void openOffice(file)
+                    }}
+                  >
+                    <Pencil size={14} /> Open here
+                  </button>
+                )}
+                {folders && (
+                  <button
+                    role="menuitem"
+                    disabled={working}
+                    onClick={() => {
+                      setMenu(undefined)
+                      setError('')
+                      setMoving({ kind: 'file', file })
+                    }}
+                  >
+                    <FolderInput size={14} /> Move to…
+                  </button>
+                )}
+                {folders && itemFor(drive, file.id).folderId && (searching || view !== 'drive') && (
+                  <button role="menuitem" onClick={() => navigate('drive', itemFor(drive, file.id).folderId)}>
+                    <Folder size={14} /> Show file location
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  function folderActions(folder: DriveFolder) {
+    const menuId = 'folder:' + folder.id
+    return (
+      <div className="work-inline drive-actions">
+        <div className="drive-menu-anchor" data-drive-menu>
+          <button
+            className="work-icon-button"
+            aria-label={'More actions for folder ' + folder.name}
+            aria-haspopup="menu"
+            aria-expanded={menu === menuId}
+            onClick={() => setMenu(menu === menuId ? undefined : menuId)}
+          >
+            <MoreHorizontal size={15} />
+          </button>
+          {menu === menuId && (
+            <div className="drive-menu" role="menu" aria-label={'Actions for folder ' + folder.name}>
+              <button
+                role="menuitem"
+                onClick={() => {
+                  setMenu(undefined)
+                  setError('')
+                  setFolderDialog({ mode: 'rename', folder })
+                }}
+              >
+                <Pencil size={14} /> Rename
+              </button>
+              <button
+                role="menuitem"
+                onClick={() => {
+                  setMenu(undefined)
+                  setError('')
+                  setMoving({ kind: 'folder', folder })
+                }}
+              >
+                <FolderInput size={14} /> Move to…
+              </button>
+              <button
+                role="menuitem"
+                onClick={() => {
+                  setMenu(undefined)
+                  setError('')
+                  setRemovingFolder(folder)
+                }}
+              >
+                <Trash2 size={14} /> Delete folder
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    )
+  }
+
+  function fileTitle(file: FileEntry) {
+    const kind = officeKind(file.name)
+    if (kind && !demo)
+      return (
+        <a
+          className="office-open"
+          href={officeHref(kind, file.id)}
+          target="_blank"
+          rel="noopener"
+          aria-label={'Open ' + file.name + ' in a new tab'}
+        >
+          <strong>{file.name}</strong>
+        </a>
+      )
+    return kind ? (
+      <button
+        className="office-open"
+        aria-label={'Open ' + file.name}
+        disabled={working}
+        onClick={() => void openOffice(file)}
+      >
+        <strong>{file.name}</strong>
+      </button>
+    ) : (
+      <strong>{file.name}</strong>
+    )
+  }
+
+  function fileMeta(file: FileEntry) {
+    const owner = data.members.find((member) => member.id === file.ownerId)
+    const location = itemFor(drive, file.id).folderId
+    const parts = [bytesLabel(file.size)]
+    if (owner && file.ownerId !== me.id) parts.push(owner.name)
+    if (folders && (searching || view !== 'drive')) parts.push('in ' + folderName(location))
+    return parts.join(' · ')
+  }
+
+  function accessBadge(file: FileEntry) {
+    return (
+      <span className="work-badge" data-tone={file.shared ? 'blue' : undefined}>
+        {file.shared ? <Users size={12} aria-hidden="true" /> : <LockKeyhole size={12} aria-hidden="true" />}
+        {file.shared ? 'Shared' : 'Private'}
+      </span>
+    )
+  }
+
+  const title = searching
+    ? 'Search results'
+    : view === 'drive'
+      ? (crumbs.at(-1)?.name ?? 'My Drive')
+      : views.find((item) => item.id === view)!.label
+  const empty = !contents.folders.length && !contents.files.length
+  const emptyText = searching
+    ? ['No matching files', 'Try a different name or filter.']
+    : !data.files.length && !drive.folders.length
+      ? ['No files yet', 'Create a document or spreadsheet above, or upload an existing file.']
+      : view === 'starred'
+        ? ['No starred files', 'Star a file to find it quickly here.']
+        : view === 'shared'
+          ? ['No shared files', 'Files uploaded as Team shared appear here.']
+          : view === 'recent'
+            ? ['No recent files', 'Files you add appear here.']
+            : scope !== 'all'
+              ? ['No matching files', 'Try a different filter.']
+              : ['This folder is empty', 'Drop files here or use Upload files.']
+
   return (
-    <div className="work-page">
+    <div className="work-page drive-page">
       <PageHeader
         title="Files"
-        description="Create documents and spreadsheets, share files and export to Word (.docx) or Excel (.xlsx)."
+        description="Organize files in folders, create documents and spreadsheets, and export to Word (.docx) or Excel (.xlsx)."
         actions={
           <>
-            <button className="btn" disabled={working} onClick={() => setEditor(blankFile('docx'))}>
-              <FileText size={16} /> New document
-            </button>
-            <button className="btn" disabled={working} onClick={() => setEditor(blankFile('xlsx'))}>
-              <Sheet size={16} /> New spreadsheet
-            </button>
+            {folders && (
+              <button
+                className="btn"
+                disabled={working}
+                onClick={() => {
+                  setError('')
+                  setFolderDialog({ mode: 'create', parentId: uploadFolder })
+                }}
+              >
+                <FolderPlus size={16} /> New folder
+              </button>
+            )}
+            {(['docx', 'xlsx'] as const).map((kind) => {
+              const title = kind === 'docx' ? 'New document' : 'New spreadsheet'
+              const Icon = kind === 'docx' ? FileText : Sheet
+              const folder = uploadFolder && !searching ? '?folder=' + encodeURIComponent(uploadFolder) : ''
+              return (
+                <span key={kind} className="drive-new">
+                  {!demo && (
+                    <a
+                      className="btn"
+                      href={officeHref(kind) + folder}
+                      target="_blank"
+                      rel="noopener"
+                      aria-label={title + ' in a new tab'}
+                      title={title + ' in a new tab'}
+                    >
+                      <Icon size={16} />
+                      {title}
+                      <ExternalLink size={14} />
+                    </a>
+                  )}
+                  <button
+                    className={demo ? 'btn' : 'btn drive-tab-link'}
+                    disabled={working}
+                    onClick={() => setEditor(blankFile(kind))}
+                    aria-label={demo ? title : title + ' here'}
+                    title={demo ? title : 'Quick edit here'}
+                  >
+                    {demo ? (
+                      <>
+                        <Icon size={16} />
+                        {title}
+                      </>
+                    ) : (
+                      <Pencil size={14} />
+                    )}
+                  </button>
+                </span>
+              )
+            })}
             <button className="btn primary" disabled={working} onClick={() => picker.current?.click()}>
-              <Upload size={16} /> {working && !removing ? 'Working…' : 'Upload files'}
+              <Upload size={16} />{' '}
+              {working && !removing && !folderDialog && !moving && !removingFolder
+                ? 'Working…'
+                : 'Upload files'}
             </button>
           </>
         }
@@ -291,7 +839,8 @@ export default function Files({
         }}
       >
         <span className="work-file-drop-text">
-          <Upload size={17} aria-hidden="true" /> Drop files here · 20 MiB per file
+          <Upload size={17} aria-hidden="true" /> Drop files here
+          {uploadFolder ? ' into ' + folderName(uploadFolder) : ''} · 20 MiB per file
         </span>
         <label className="work-inline work-small">
           Upload as
@@ -308,162 +857,272 @@ export default function Files({
       </div>
 
       {demo && (
-        <p className="work-muted work-small">Demo uploads can be downloaded until you reload the page.</p>
+        <p className="work-muted work-small">Demo uploads and folders last until you reload the page.</p>
       )}
-      {error && !removing && (
+      {driveState === 'unavailable' && (
+        <p className="work-muted work-small">
+          Folders and stars are unavailable right now. Your files are listed below.
+        </p>
+      )}
+      {error && !removing && !removingFolder && !folderDialog && !moving && (
         <p className="work-error" role="alert">
           {error}
         </p>
       )}
 
-      <div className="work-toolbar">
-        <div className="work-inline work-inline-wrap">
-          <label className="work-search">
-            <Search size={15} aria-hidden="true" />
-            <input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              type="search"
-              aria-label="Search files"
-              placeholder="Search files"
-            />
-          </label>
-          <select
-            className="work-select"
-            value={scope}
-            onChange={(event) => setScope(event.target.value)}
-            aria-label="Filter files by visibility"
-          >
-            <option value="all">All files</option>
-            <option value="mine">My files</option>
-            <option value="shared">Team shared</option>
-          </select>
-        </div>
-        <span className="work-inline work-muted work-small">
-          <HardDrive size={15} aria-hidden="true" />{' '}
-          {used === undefined ? quota + ' storage quota' : bytesLabel(used) + ' of ' + quota + ' used'}
-        </span>
-      </div>
+      <div className="drive-layout">
+        <nav className="drive-nav" aria-label="File views">
+          {views.map(({ id, label, Icon }) => (
+            <button
+              key={id}
+              aria-pressed={view === id && !(id === 'drive' && searching)}
+              disabled={id === 'starred' && !folders}
+              onClick={() => navigate(id)}
+              {...(id === 'drive' ? dropProps('') : {})}
+            >
+              <Icon size={15} aria-hidden="true" /> {label}
+            </button>
+          ))}
+          <span className="drive-usage work-muted work-micro">
+            <HardDrive size={14} aria-hidden="true" />
+            {used === undefined ? quota + ' storage quota' : bytesLabel(used) + ' of ' + quota + ' used'}
+          </span>
+        </nav>
 
-      <section className="work-panel" aria-label="Files">
-        {!files.length ? (
-          <div className="work-empty">
-            <File size={23} />
-            <strong>{data.files.length ? 'No matching files' : 'No files yet'}</strong>
-            <p>
-              {data.files.length
-                ? 'Try a different name or filter.'
-                : 'Create a document or spreadsheet above, or upload an existing file.'}
-            </p>
+        <div className="drive-main">
+          <div className="work-toolbar">
+            <div className="work-inline work-inline-wrap drive-filters">
+              <label className="work-search">
+                <Search size={15} aria-hidden="true" />
+                <input
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  type="search"
+                  aria-label="Search files"
+                  placeholder="Search in Files"
+                />
+              </label>
+              <select
+                className="work-select"
+                value={scope}
+                onChange={(event) => setScope(event.target.value as DriveScope)}
+                aria-label="Filter files by visibility"
+              >
+                <option value="all">All files</option>
+                <option value="mine">My files</option>
+                <option value="shared">Team shared</option>
+              </select>
+              <select
+                className="work-select"
+                value={sort}
+                disabled={view === 'recent'}
+                onChange={(event) => setSort(event.target.value === 'name' ? 'name' : 'date')}
+                aria-label="Sort files"
+              >
+                <option value="date">Newest first</option>
+                <option value="name">Name</option>
+              </select>
+            </div>
+            <div className="work-tabs" role="group" aria-label="Layout">
+              <button
+                aria-pressed={layout === 'list'}
+                aria-label="List view"
+                onClick={() => chooseLayout('list')}
+              >
+                <List size={15} />
+              </button>
+              <button
+                aria-pressed={layout === 'grid'}
+                aria-label="Grid view"
+                onClick={() => chooseLayout('grid')}
+              >
+                <LayoutGrid size={15} />
+              </button>
+            </div>
           </div>
-        ) : (
-          <table className="work-file-table">
-            <thead>
-              <tr>
-                <th scope="col">Name</th>
-                <th scope="col" className="work-file-type">
-                  Type
-                </th>
-                <th scope="col">Access</th>
-                <th scope="col" className="work-file-date">
-                  Added
-                </th>
-                <th scope="col">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {files.map((file) => {
-                const { label, Icon } = fileKind(file)
-                const date = new Date(file.createdAt)
-                const owner = data.members.find((member) => member.id === file.ownerId)
-                return (
-                  <tr key={file.id}>
-                    <td>
-                      <div className="work-file-name">
-                        <span className="work-file-icon">
-                          <Icon size={17} aria-hidden="true" />
-                        </span>
-                        <div>
-                          <div className="work-truncate" title={file.name}>
-                            {/\.(docx|xlsx)$/i.test(file.name) ? (
-                              <button
-                                className="office-open"
-                                aria-label={'Open ' + file.name}
-                                disabled={working}
-                                onClick={() => void openOffice(file)}
-                              >
-                                <strong>{file.name}</strong>
-                              </button>
-                            ) : (
-                              <strong>{file.name}</strong>
+
+          {view === 'drive' && !searching ? (
+            <nav className="drive-crumbs" aria-label="Folder path">
+              <ol>
+                <li>
+                  <button
+                    aria-current={crumbs.length ? undefined : 'page'}
+                    onClick={() => navigate('drive')}
+                    {...dropProps('')}
+                  >
+                    My Drive
+                  </button>
+                </li>
+                {crumbs.map((crumb, index) => (
+                  <li key={crumb.id}>
+                    <ChevronRight size={14} aria-hidden="true" />
+                    <button
+                      aria-current={index === crumbs.length - 1 ? 'page' : undefined}
+                      onClick={() => navigate('drive', crumb.id)}
+                      {...dropProps(crumb.id)}
+                    >
+                      {crumb.name}
+                    </button>
+                  </li>
+                ))}
+              </ol>
+            </nav>
+          ) : (
+            <h2 className="drive-title">{title}</h2>
+          )}
+
+          <section className="work-panel" aria-label="Files">
+            {empty ? (
+              <div className="work-empty">
+                {view === 'drive' && !searching && data.files.length ? (
+                  <Folder size={23} />
+                ) : (
+                  <File size={23} />
+                )}
+                <strong>{emptyText[0]}</strong>
+                <p>{emptyText[1]}</p>
+              </div>
+            ) : layout === 'grid' ? (
+              <div className="drive-grid">
+                {contents.folders.map((folder) => (
+                  <div
+                    key={folder.id}
+                    className="drive-card drive-folder-card"
+                    {...dragProps(folder.id)}
+                    {...dropProps(folder.id)}
+                  >
+                    <button
+                      className="drive-card-open"
+                      aria-label={'Open folder ' + folder.name}
+                      onClick={() => navigate('drive', folder.id)}
+                    >
+                      <span className="work-file-icon drive-folder-icon">
+                        <Folder size={17} aria-hidden="true" />
+                      </span>
+                      <strong className="work-truncate" title={folder.name}>
+                        {folder.name}
+                      </strong>
+                    </button>
+                    {folderActions(folder)}
+                  </div>
+                ))}
+                {contents.files.map((file) => {
+                  const { label, Icon } = fileKind(file)
+                  return (
+                    <div
+                      key={file.id}
+                      className="drive-card"
+                      {...dragProps(file.id)}
+                      {...searchDestination(file.id === focusId)}
+                    >
+                      <div className="drive-card-preview">
+                        <Icon size={30} aria-hidden="true" />
+                        <span className="work-micro">{label}</span>
+                      </div>
+                      <div className="work-truncate drive-card-name" title={file.name}>
+                        {fileTitle(file)}
+                      </div>
+                      <div className="work-muted work-micro work-truncate">{fileMeta(file)}</div>
+                      <div className="drive-card-foot">
+                        {accessBadge(file)}
+                        {fileActions(file)}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            ) : (
+              <table className="work-file-table drive-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Name</th>
+                    <th scope="col" className="work-file-type">
+                      Type
+                    </th>
+                    <th scope="col" className="drive-access">
+                      Access
+                    </th>
+                    <th scope="col" className="work-file-date">
+                      Added
+                    </th>
+                    <th scope="col">
+                      <span className="drive-visually-hidden">Actions</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {contents.folders.map((folder) => (
+                    <tr key={folder.id} {...dragProps(folder.id)} {...dropProps(folder.id)}>
+                      <td>
+                        <div className="work-file-name">
+                          <span className="work-file-icon drive-folder-icon">
+                            <Folder size={17} aria-hidden="true" />
+                          </span>
+                          <div className="work-truncate" title={folder.name}>
+                            <button
+                              className="office-open drive-folder-open"
+                              aria-label={'Open folder ' + folder.name}
+                              onClick={() => navigate('drive', folder.id)}
+                            >
+                              <strong>{folder.name}</strong>
+                            </button>
+                            {searching && (
+                              <div className="work-muted work-micro work-truncate">
+                                in {folderName(folder.parentId)}
+                              </div>
                             )}
                           </div>
-                          <div className="work-muted work-micro work-truncate">
-                            {bytesLabel(file.size)}
-                            {owner && file.ownerId !== me.id ? ' · ' + owner.name : ''}
-                          </div>
                         </div>
-                      </div>
-                    </td>
-                    <td className="work-file-type">{label}</td>
-                    <td>
-                      <span className="work-badge" data-tone={file.shared ? 'blue' : undefined}>
-                        {file.shared ? (
-                          <Users size={12} aria-hidden="true" />
-                        ) : (
-                          <LockKeyhole size={12} aria-hidden="true" />
-                        )}
-                        {file.shared ? 'Shared' : 'Private'}
-                      </span>
-                    </td>
-                    <td className="work-file-date work-muted">
-                      {Number.isNaN(date.getTime()) ? '—' : dateFormat.format(date)}
-                    </td>
-                    <td>
-                      <div className="work-inline">
-                        {demo ? (
-                          <button
-                            className="work-icon-button"
-                            aria-label={'Download ' + file.name}
-                            onClick={() => {
-                              if (!downloadDemoFile(file.id))
-                                notify('Download is available for files uploaded during this demo session.')
-                            }}
-                          >
-                            <Download size={15} />
-                          </button>
-                        ) : (
-                          <a
-                            className="work-icon-button"
-                            aria-label={'Download ' + file.name}
-                            href={'/api/files/' + encodeURIComponent(file.id) + '?download=1'}
-                            download={file.name}
-                          >
-                            <Download size={15} />
-                          </a>
-                        )}
-                        {file.ownerId === me.id && (
-                          <button
-                            className="work-icon-button"
-                            aria-label={'Remove ' + file.name}
-                            disabled={working}
-                            onClick={() => {
-                              setError('')
-                              setRemoving(file)
-                            }}
-                          >
-                            <Trash2 size={15} />
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        )}
-      </section>
+                      </td>
+                      <td className="work-file-type">Folder</td>
+                      <td className="drive-access">
+                        <span className="work-badge">
+                          <LockKeyhole size={12} aria-hidden="true" /> Personal
+                        </span>
+                      </td>
+                      <td className="work-file-date work-muted">—</td>
+                      <td>{folderActions(folder)}</td>
+                    </tr>
+                  ))}
+                  {contents.files.map((file) => {
+                    const { label, Icon } = fileKind(file)
+                    const date = new Date(file.createdAt)
+                    return (
+                      <tr key={file.id} {...dragProps(file.id)} {...searchDestination(file.id === focusId)}>
+                        <td>
+                          <div className="work-file-name">
+                            <span className="work-file-icon">
+                              <Icon size={17} aria-hidden="true" />
+                            </span>
+                            <div>
+                              <div className="work-truncate" title={file.name}>
+                                {fileTitle(file)}
+                              </div>
+                              <div className="work-muted work-micro work-truncate">
+                                <span className="drive-inline-access">
+                                  {file.shared ? 'Shared · ' : 'Private · '}
+                                </span>
+                                {fileMeta(file)}
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="work-file-type">{label}</td>
+                        <td className="drive-access">{accessBadge(file)}</td>
+                        <td className="work-file-date work-muted">
+                          {Number.isNaN(date.getTime()) ? '—' : dateFormat.format(date)}
+                        </td>
+                        <td>{fileActions(file)}</td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            )}
+          </section>
+        </div>
+      </div>
+
       {editor && (
         <Suspense fallback={<p role="status">Opening editor…</p>}>
           <Office
@@ -475,6 +1134,105 @@ export default function Files({
             }}
           />
         </Suspense>
+      )}
+
+      {folderDialog && (
+        <Modal
+          title={folderDialog.mode === 'create' ? 'New folder' : 'Rename folder'}
+          onClose={() => {
+            if (!working) setFolderDialog(null)
+          }}
+        >
+          <form onSubmit={(event) => void submitFolder(event)}>
+            <label className="field">
+              Folder name
+              <input
+                name="name"
+                defaultValue={folderDialog.mode === 'rename' ? folderDialog.folder.name : ''}
+                maxLength={100}
+                required
+                autoFocus
+              />
+            </label>
+            <p className="work-muted work-micro">
+              {folderDialog.mode === 'create' ? 'Creates the folder in ' : 'Located in '}
+              {folderName(
+                folderDialog.mode === 'create' ? folderDialog.parentId : folderDialog.folder.parentId,
+              )}
+              . Folders are personal and do not change who can open a file.
+            </p>
+            {error && (
+              <p className="work-error" role="alert">
+                {error}
+              </p>
+            )}
+            <div className="modal-actions">
+              <button type="button" className="btn" disabled={working} onClick={() => setFolderDialog(null)}>
+                Cancel
+              </button>
+              <button type="submit" className="btn primary" disabled={working}>
+                {folderDialog.mode === 'create' ? 'Create' : 'Rename'}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {moving && (
+        <MoveDialog
+          target={moving}
+          drive={drive}
+          working={working}
+          error={error}
+          current={moving.kind === 'file' ? itemFor(drive, moving.file.id).folderId : moving.folder.parentId}
+          onClose={() => {
+            if (!working) setMoving(null)
+          }}
+          onMove={async (destination) => {
+            const done =
+              moving.kind === 'file'
+                ? await moveFile(moving.file, destination)
+                : await moveFolder(moving.folder, destination)
+            if (done) setMoving(null)
+          }}
+        />
+      )}
+
+      {removingFolder && (
+        <Modal
+          title="Delete folder"
+          onClose={() => {
+            if (!working) setRemovingFolder(null)
+          }}
+        >
+          <p className="work-small">
+            Delete <strong>{removingFolder.name}</strong>? Only empty folders can be deleted. Files are never
+            removed with a folder.
+          </p>
+          {error && (
+            <p className="work-error" role="alert">
+              {error}
+            </p>
+          )}
+          <div className="modal-actions">
+            <button className="btn" disabled={working} onClick={() => setRemovingFolder(null)}>
+              Cancel
+            </button>
+            <button
+              className="btn primary"
+              disabled={working}
+              onClick={async () => {
+                const folder = removingFolder
+                if (await runDrive({ action: 'delete', id: folder.id }, 'Folder deleted')) {
+                  setRemovingFolder(null)
+                  if (currentFolder === folder.id) setFolderId(folder.parentId)
+                }
+              }}
+            >
+              {working ? 'Deleting…' : 'Delete'}
+            </button>
+          </div>
+        </Modal>
       )}
 
       {removing && (
@@ -503,5 +1261,85 @@ export default function Files({
         </Modal>
       )}
     </div>
+  )
+}
+
+function MoveDialog({
+  target,
+  drive,
+  current,
+  working,
+  error,
+  onClose,
+  onMove,
+}: {
+  target: MoveTarget
+  drive: DriveListing
+  current: string
+  working: boolean
+  error: string
+  onClose: () => void
+  onMove: (folderId: string) => void
+}) {
+  const [choice, setChoice] = useState(current)
+  const blocked =
+    target.kind === 'folder' ? descendantIds(drive.folders, target.folder.id) : new Set<string>()
+  const name = target.kind === 'file' ? target.file.name : target.folder.name
+  // Depth-first tree so nesting reads naturally.
+  const rows: { folder: DriveFolder; depth: number }[] = []
+  const walk = (parentId: string, depth: number) => {
+    for (const folder of drive.folders
+      .filter((row) => row.parentId === parentId)
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }))) {
+      rows.push({ folder, depth })
+      if (depth < 20) walk(folder.id, depth + 1)
+    }
+  }
+  walk('', 1)
+  return (
+    <Modal title="Move" onClose={onClose}>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault()
+          onMove(choice)
+        }}
+      >
+        <p className="work-small">
+          Move <strong>{name}</strong> to:
+        </p>
+        <fieldset className="drive-picker">
+          <legend className="drive-visually-hidden">Destination folder</legend>
+          <label style={{ paddingInlineStart: 8 }}>
+            <input type="radio" name="destination" checked={choice === ''} onChange={() => setChoice('')} />
+            <HardDrive size={14} aria-hidden="true" /> My Drive
+          </label>
+          {rows.map(({ folder, depth }) => (
+            <label key={folder.id} style={{ paddingInlineStart: 8 + depth * 16 }}>
+              <input
+                type="radio"
+                name="destination"
+                checked={choice === folder.id}
+                disabled={blocked.has(folder.id)}
+                onChange={() => setChoice(folder.id)}
+              />
+              <Folder size={14} aria-hidden="true" /> <span className="work-truncate">{folder.name}</span>
+            </label>
+          ))}
+        </fieldset>
+        {error && (
+          <p className="work-error" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="modal-actions">
+          <button type="button" className="btn" disabled={working} onClick={onClose}>
+            Cancel
+          </button>
+          <button type="submit" className="btn primary" disabled={working || choice === current}>
+            {working ? 'Moving…' : 'Move here'}
+          </button>
+        </div>
+      </form>
+    </Modal>
   )
 }

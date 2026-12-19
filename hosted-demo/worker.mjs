@@ -6,6 +6,7 @@ import { gate } from './gate.mjs'
 import { demoDB, demoFiles } from './storage.mjs'
 import { fictionalWorkspace, inboxRows, ownerEmail } from './fixtures.mjs'
 import schema from './schema.mjs'
+import { pruneFiles } from '../worker/files.ts'
 
 const lifetime = 8 * 3600
 const cookie = '__Host-exa-demo'
@@ -143,6 +144,9 @@ export default {
       /^\/api\/(?:login|invites|members|inbound|checkout|twilio|stripe|unsubscribe|mail\/send|providers\/(?!status)|assistant\/connection|website\/read|support\/)/.test(
         path,
       ) ||
+      path === '/api/website/github' ||
+      path.startsWith('/api/voice') ||
+      path.startsWith('/api/social/media') ||
       (path === '/api/assistant' && !get)
     )
       return noAccess()
@@ -182,7 +186,19 @@ export class DemoRoom extends DurableObject {
     const url = new URL(request.url)
     const ok = await this.ctx.blockConcurrencyWhile(async () => {
       if (until <= Date.now() || (await storage.get('revoked'))) return false
-      if (await storage.get('ready')) return true
+      const ready = await storage.get('ready')
+      if (ready) {
+        // Older demo rooms stored a boolean after the first 14 migrations.
+        // Keep an active visitor's data when a release adds tables or columns.
+        if (ready !== schema.length) {
+          const count = ready === true ? 14 : ready
+          storage.transactionSync(() => {
+            for (const migration of schema.slice(count)) storage.sql.exec(migration)
+          })
+          await storage.put('ready', schema.length)
+        }
+        return true
+      }
       await storage.setAlarm(until)
       const sql = storage.sql
       storage.transactionSync(() => {
@@ -222,7 +238,7 @@ export class DemoRoom extends DurableObject {
           )
         sql.exec('UPDATE diagnostics_settings SET enabled=0,share=0 WHERE id=1')
       })
-      await storage.put('ready', true)
+      await storage.put('ready', schema.length)
       return true
     })
     if (!ok) return json({ error: 'Demo expired.' }, 401)
@@ -230,12 +246,15 @@ export class DemoRoom extends DurableObject {
     req.headers.delete('X-Demo-Session')
     req.headers.delete('X-Demo-Id')
     if (url.pathname !== '/mcp') req.headers.set('Cookie', 'execution_session=' + memberToken)
-    return app.fetch(req, {
+    const env = {
       DB: demoDB(storage),
       FILES: demoFiles(storage),
       MCP_TOKEN: await sign(this.env, 'mcp', id),
       MCP_SCOPES: scopes,
       PUBLIC_URL: url.origin,
-    })
+    }
+    // Demo rooms have no minute job. Retire old editor blobs before the next upload.
+    if (req.method === 'POST' && url.pathname.startsWith('/api/files')) await pruneFiles(env)
+    return app.fetch(req, env)
   }
 }

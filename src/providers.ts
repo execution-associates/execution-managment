@@ -51,11 +51,11 @@ export const docs: Record<Provider, [string, string]> = {
   ],
   stripe: [
     'https://dashboard.stripe.com/apikeys',
-    'Use a restricted key for Checkout Sessions. Register a webhook for checkout.session.completed and checkout.session.async_payment_succeeded.',
+    'Use a restricted key for Checkout Sessions. Register a webhook for checkout.session.completed, checkout.session.async_payment_succeeded, checkout.session.expired and checkout.session.async_payment_failed.',
   ],
   twilio: [
     'https://console.twilio.com/',
-    'Use your account SID, an API key SID and secret, and an SMS-enabled sending number with country code.',
+    'For SMS use your Account SID, API key SID, API key secret and an SMS-enabled number with country code. TextLink is another option for outbound SMS. For phone calls use Voice setup in Integrations.',
   ],
   textlink: ['https://textlinksms.com/', 'Connect your sending device in TextLink and create an API key.'],
   composio: [
@@ -100,6 +100,11 @@ export function providerGuide(provider: Provider, origin: string) {
       docs[provider][1] +
       (callback ? ' Use ' + callback + '.' : '') +
       (provider === 'google' ? ' Request only the gmail.send scope.' : '') +
+      (provider === 'twilio'
+        ? ' Ask whether I need calls, text workflows or incoming texts. For incoming SMS, set TWILIO_AUTH_TOKEN and TWILIO_INBOX_EMAIL privately on the host, check PUBLIC_URL and route messages via HTTP POST to ' +
+          origin +
+          '/api/twilio/inbound. Keep the Auth Token separate from the API key secret. For voice ask for the voice-twilio setup guide.'
+        : '') +
       ' Guide me through any missing steps. I will enter secrets in Settings > Integrations and complete any consent screen. Keep keys out of chat and leave sending disabled until I approve.',
   }
 }

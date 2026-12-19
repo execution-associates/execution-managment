@@ -1,11 +1,15 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import type { SocialPost, TikTokSettings } from '../model'
 import {
+  hostedSocialMediaId,
   isSocialPlatform,
   publicSocialMediaUrl,
   socialMediaType,
+  socialUploadAccept,
+  socialUploadLimits,
   type SocialAccount,
   type TikTokOptions,
+  type UploadedSocialMedia,
 } from '../social'
 import { api } from '../ui'
 import { names } from '../providers'
@@ -35,9 +39,32 @@ const demoTikTokOptions: TikTokOptions = {
   maxVideoDurationSec: 600,
 }
 
+function uploadMedia(request: XMLHttpRequest, file: File, progress: (fraction: number) => void) {
+  return new Promise<UploadedSocialMedia>((resolve, reject) => {
+    request.open('POST', '/api/social/media')
+    request.setRequestHeader('Content-Type', file.type)
+    request.setRequestHeader('X-File-Name', encodeURIComponent(file.name))
+    request.responseType = 'json'
+    request.upload.onprogress = (event) => {
+      if (event.lengthComputable) progress(event.loaded / event.total)
+    }
+    request.onerror = () =>
+      reject(new Error('The upload was interrupted. Check your connection and try again.'))
+    request.onabort = () => reject(new Error('Upload canceled.'))
+    request.onload = () => {
+      const body = request.response as { media?: UploadedSocialMedia; error?: string } | null
+      if (request.status === 401) window.dispatchEvent(new Event('workspace-session-expired'))
+      if (request.status === 201 && body?.media) resolve(body.media)
+      else reject(new Error(body?.error || 'Upload failed (' + request.status + ')'))
+    }
+    request.send(file)
+  })
+}
+
 export function SocialComposer({
   post,
   change,
+  setUploading,
   accounts,
   composio,
   demo,
@@ -45,7 +72,8 @@ export function SocialComposer({
   files,
 }: {
   post: SocialPost
-  change: (post: SocialPost) => void
+  change: Dispatch<SetStateAction<SocialPost | null>>
+  setUploading: (value: boolean) => void
   accounts: SocialAccount[]
   composio: boolean
   demo: boolean
@@ -59,10 +87,25 @@ export function SocialComposer({
   const [tikTok, setTikTok] = useState<TikTokOptions | null>(null)
   const [optionsError, setOptionsError] = useState('')
   const [revision, reload] = useState(0)
+  const [upload, setUpload] = useState<{ name: string; progress: number } | null>(null)
+  const pending = useRef<XMLHttpRequest | null>(null)
+  useEffect(
+    () => () => {
+      pending.current?.abort()
+      pending.current = null
+      setUploading(false)
+    },
+    [setUploading],
+  )
+  const [uploadError, setUploadError] = useState('')
+  const [uploadedName, setUploadedName] = useState('')
   const destinations = accounts.filter(({ platform }) => platform === post.platform)
   const publicUrl = publicSocialMediaUrl(post.mediaUrl ?? '', [location.origin])
   const mediaType =
     publicUrl && isSocialPlatform(post.platform) ? socialMediaType(post.platform, publicUrl) : undefined
+  // CRM-hosted media is public only once the post is due, so preview it through the session.
+  const hostedId = hostedSocialMediaId(publicUrl)
+  const previewUrl = hostedId ? '/api/social/media/' + hostedId : publicUrl
   const tikTokId = post.platform === 'TikTok' && post.provider === 'zernio' ? post.accountId : undefined
   const settings = post.tiktok ?? defaultTikTokSettings
   const options = demo && tikTokId ? demoTikTokOptions : tikTok
@@ -119,8 +162,67 @@ export function SocialComposer({
     setDuration(undefined)
   }
 
+  function removeMedia() {
+    resetPreview()
+    setUploadedName('')
+    setUploadError('')
+    updateContent({ mediaUrl: '', mediaApproved: false })
+  }
+
   function updateTikTok(patch: Partial<TikTokSettings>) {
     change({ ...post, tiktok: { ...settings, ...patch } })
+  }
+
+  async function chooseFile(file: File | undefined) {
+    if (!file || !isSocialPlatform(post.platform)) return
+    setUploadError('')
+    const accepted = socialUploadAccept(post.platform).split(',')
+    if (!accepted.includes(file.type)) {
+      setUploadError(`${post.platform} does not accept this file type. Choose a supported image or video.`)
+      return
+    }
+    const limit = socialUploadLimits[file.type.startsWith('image/') ? 'image' : 'video']
+    if (file.size > limit) {
+      setUploadError(`Choose a file of ${limit / 1024 ** 2} MiB or smaller.`)
+      return
+    }
+    const request = new XMLHttpRequest()
+    pending.current = request
+    setUploading(true)
+    setUpload({ name: file.name, progress: 0 })
+    try {
+      const media = await uploadMedia(request, file, (progress) => setUpload({ name: file.name, progress }))
+      if (pending.current !== request) return
+      resetPreview()
+      setUploadedName(media.name)
+      // A video upload may finish after the author edits the caption or status.
+      change((latest) =>
+        latest?.id === post.id
+          ? {
+              ...latest,
+              mediaUrl: media.url,
+              mediaApproved: false,
+              ...(latest.platform === 'TikTok'
+                ? {
+                    tiktok: {
+                      ...(latest.tiktok ?? defaultTikTokSettings),
+                      contentPreviewConfirmed: false,
+                      expressConsentGiven: false,
+                    },
+                  }
+                : {}),
+            }
+          : latest,
+      )
+    } catch (error) {
+      if (pending.current === request) setUploadError((error as Error).message)
+    } finally {
+      if (pending.current === request) {
+        pending.current = null
+        setUpload(null)
+        setUploading(false)
+      }
+    }
   }
 
   function onVideoLoaded(video: HTMLVideoElement) {
@@ -146,6 +248,7 @@ export function SocialComposer({
         <select
           name="platform"
           aria-label="Platform"
+          disabled={!!upload}
           value={post.platform}
           onChange={(event) => {
             const platform = event.target.value as SocialPost['platform']
@@ -182,6 +285,7 @@ export function SocialComposer({
           <select
             name="accountId"
             aria-label="Publishing account"
+            disabled={!!upload}
             value={selectedAccount}
             onChange={(event) => {
               const id = event.target.value
@@ -218,21 +322,72 @@ export function SocialComposer({
           TikTok requires a Zernio connection for creator settings and publishing consent.
         </small>
       )}
+      {!showPublicMedia && post.mediaUrl && (
+        <div className="span-2 work-small work-inline work-inline-wrap">
+          <span>This post still has media. This destination cannot publish it.</span>
+          <button className="link" type="button" onClick={removeMedia}>
+            Remove media
+          </button>
+        </div>
+      )}
       {showPublicMedia && (
         <>
-          <label className="field span-2">
-            Public media URL {post.platform === 'TikTok' || post.platform === 'Instagram' ? '' : '(optional)'}
-            <input
-              type="text"
-              inputMode="url"
-              placeholder="https://cdn.example.com/post.mp4"
-              value={post.mediaUrl ?? ''}
-              onChange={(event) => {
-                resetPreview()
-                updateContent({ mediaUrl: event.target.value, mediaApproved: false })
-              }}
-            />
-          </label>
+          <div className="field span-2">
+            <span>
+              Media {post.platform === 'TikTok' || post.platform === 'Instagram' ? '' : '(optional)'}
+            </span>
+            {hostedId ? (
+              <p className="work-small work-inline work-inline-wrap">
+                <span className="work-prewrap">{uploadedName || 'Uploaded media'} · stored in the CRM</span>
+                <button className="link" type="button" disabled={!!upload} onClick={removeMedia}>
+                  Remove media
+                </button>
+              </p>
+            ) : (
+              <input
+                type="text"
+                inputMode="url"
+                aria-label="Public media URL"
+                disabled={!!upload}
+                placeholder="https://cdn.example.com/post.mp4"
+                value={post.mediaUrl ?? ''}
+                onChange={(event) => {
+                  resetPreview()
+                  updateContent({ mediaUrl: event.target.value, mediaApproved: false })
+                }}
+              />
+            )}
+            {!demo && (
+              <label className="work-inline work-small">
+                <input
+                  type="file"
+                  aria-label="Upload media"
+                  accept={isSocialPlatform(post.platform) ? socialUploadAccept(post.platform) : undefined}
+                  disabled={!!upload}
+                  onChange={(event) => {
+                    const file = event.target.files?.[0]
+                    event.target.value = ''
+                    void chooseFile(file)
+                  }}
+                />
+              </label>
+            )}
+            {upload && (
+              <p className="work-small work-muted work-prewrap" role="status">
+                Uploading {upload.name}… {Math.round(upload.progress * 100)}%
+              </p>
+            )}
+            {uploadError && (
+              <p role="alert" className="work-small work-error">
+                {uploadError}
+              </p>
+            )}
+            <small className="work-small work-muted">
+              Upload an image (up to 20 MiB) or video (up to 95 MiB), or enter a direct public HTTPS link.
+              Uploaded media stays private until the post’s scheduled time, when publishing services can fetch
+              it.
+            </small>
+          </div>
           {post.mediaUrl && !(publicUrl && mediaType) && (
             <p className="span-2 work-small work-muted">
               Enter a direct public HTTPS link to a supported image or video file.
@@ -246,7 +401,9 @@ export function SocialComposer({
                   checked={!!post.mediaApproved}
                   onChange={(event) => updateContent({ mediaApproved: event.target.checked })}
                 />{' '}
-                This media is public and approved for publication.
+                {hostedId
+                  ? 'I approve making this media public for the scheduled post.'
+                  : 'This media is public and approved for publication.'}
               </label>
               <div className="span-2 work-project-detail">
                 <div>
@@ -265,7 +422,7 @@ export function SocialComposer({
                   (mediaType === 'image' ? (
                     <img
                       className="work-social-preview"
-                      src={publicUrl}
+                      src={previewUrl}
                       alt="Post media"
                       referrerPolicy="no-referrer"
                       onLoad={() => setLoaded(true)}
@@ -274,7 +431,7 @@ export function SocialComposer({
                   ) : (
                     <video
                       className="work-social-preview"
-                      src={publicUrl}
+                      src={previewUrl}
                       controls
                       playsInline
                       preload="metadata"

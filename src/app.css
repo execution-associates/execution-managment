@@ -428,6 +428,8 @@ body:has(dialog[open]) {
   margin-top: 10px;
 }
 .result-list button {
+  overflow-wrap: anywhere;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -440,6 +442,11 @@ body:has(dialog[open]) {
 }
 .result-list button small {
   margin-left: auto;
+}
+[data-search-destination]:focus {
+  background: var(--accent-bg);
+  outline: 2px solid var(--gold);
+  outline-offset: -2px;
 }
 .result-list svg {
   width: 17px;

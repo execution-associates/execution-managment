@@ -2,6 +2,8 @@ import { digest, HttpError, json, readJsonObject, requiredText } from './http'
 import { requireWorkspace, type Env, type AuthContext } from './platform'
 import { parseSuggestion, systemPrompt } from '../src/assistant'
 import { sections } from './access'
+import { parsePageAnswer } from '../src/site-edit'
+import { sitePrompt } from './site-prompt'
 
 const ttl = 15 * 60_000
 export const canPair = (env: Env) =>
@@ -41,34 +43,37 @@ export async function pairedChat(
   if (body.action === 'ask') {
     const section = sections.find((s) => s === body.section) ?? 'Overview'
     const question = requiredText(body.message, 'request', 4000)
+    const page = client ? sitePrompt(body.siteEdit) : undefined
     const history =
       client && Array.isArray(body.history)
-        ? body.history
-            .slice(-8)
-            .map((item) => ({
-              role: item?.role === 'assistant' ? 'assistant' : 'user',
-              content: requiredText(item?.content, 'chat message', 5000),
-            }))
+        ? body.history.slice(-8).map((item) => ({
+            role: item?.role === 'assistant' ? 'assistant' : 'user',
+            content: requiredText(item?.content, 'chat message', 5000),
+          }))
         : []
     const id = crypto.randomUUID()
     await env.DB.prepare(
       'INSERT INTO studio_turns(session_hash,pair_hash,turn_id,prompt,expires_at) VALUES(?,?,?,?,?) ON CONFLICT(session_hash) DO UPDATE SET pair_hash=excluded.pair_hash,turn_id=excluded.turn_id,prompt=excluded.prompt,expires_at=excluded.expires_at,answer=NULL',
     )
-      .bind(session, hash, id, JSON.stringify({ section, question, history }), Date.now() + ttl)
+      .bind(session, hash, id, JSON.stringify({ section, question, history, page }), Date.now() + ttl)
       .run()
     return json({ id })
   }
   if (body.action !== 'poll') throw new HttpError(400, 'Invalid chat request.')
   const id = requiredText(body.id, 'turn', 36)
   const row = await env.DB.prepare(
-    'SELECT answer FROM studio_turns WHERE session_hash=? AND pair_hash=? AND turn_id=? AND expires_at>?',
+    'SELECT answer,prompt FROM studio_turns WHERE session_hash=? AND pair_hash=? AND turn_id=? AND expires_at>?',
   )
     .bind(session, hash, id, Date.now())
-    .first<{ answer: string | null }>()
+    .first<{ answer: string | null; prompt: string }>()
   if (!row) throw new HttpError(410, 'Request expired or replaced. Send a new message.')
   if (!row.answer) return json({ waiting: true })
   try {
-    return json({ answer: parseSuggestion(row.answer, auth.state.workspace) })
+    return json({
+      answer: JSON.parse(row.prompt).editedPage
+        ? parsePageAnswer(row.answer)
+        : parseSuggestion(row.answer, auth.state.workspace),
+    })
   } catch {
     throw new HttpError(409, 'The workspace changed. Ask your agent for an updated proposal.')
   }
@@ -94,18 +99,19 @@ export async function studioTurn(env: Env, hash: string, args: Record<string, un
     )
   )
     return { status: 'no_pending_request' }
-  const { section, question, history } = JSON.parse(row.prompt)
+  const { section, question, history, page } = JSON.parse(row.prompt)
   if (!reply)
     return {
       turnId: row.turn_id,
       question,
       ...(history?.length ? { history } : {}),
-      format: systemPrompt(workspace, section),
+      format: page ?? systemPrompt(workspace, section),
     }
   if (args.turnId !== row.turn_id) throw new HttpError(409, 'The pending message changed.')
   const answer = requiredText(args.answer, 'JSON answer', 30000)
   try {
-    parseSuggestion(answer, workspace)
+    if (page) parsePageAnswer(answer)
+    else parseSuggestion(answer, workspace)
   } catch {
     throw new HttpError(400, 'Invalid answer. Use the requested JSON format and valid fields.')
   }
@@ -113,7 +119,14 @@ export async function studioTurn(env: Env, hash: string, args: Record<string, un
     'UPDATE studio_turns SET answer=?,prompt=? WHERE pair_hash=? AND turn_id=? AND answer IS NULL AND expires_at>? AND ' +
       liveSession,
   )
-    .bind(answer, '{}', hash, row.turn_id, Date.now(), new Date().toISOString())
+    .bind(
+      answer,
+      page ? '{"editedPage":true}' : '{}',
+      hash,
+      row.turn_id,
+      Date.now(),
+      new Date().toISOString(),
+    )
     .run()
   if (!written.meta.changes) throw new HttpError(409, 'The message expired or already has a reply.')
   return { status: 'submitted_for_review' }

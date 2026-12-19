@@ -34,6 +34,43 @@ const formats: Record<SocialPlatform, { image: string[]; video: string[] }> = {
   LinkedIn: { image: ['jpg', 'jpeg', 'png'], video: ['mov', 'mp4'] },
 }
 
+// Media uploaded to CRM storage for a post. The token is the only credential
+// for the public URL, which serves the file only once its post is due.
+export const socialUploadTypes = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'video/mp4': 'mp4',
+  'video/quicktime': 'mov',
+  'video/webm': 'webm',
+} as const
+export type SocialUploadType = keyof typeof socialUploadTypes
+export const socialUploadLimits = { image: 20 * 1024 * 1024, video: 95 * 1024 * 1024 } as const
+export const hostedSocialMediaPath = /^\/social-media\/([A-Za-z0-9_-]{43})\.(jpg|png|webp|mp4|mov|webm)$/
+
+export interface UploadedSocialMedia {
+  id: string
+  url: string
+  name: string
+  type: SocialUploadType
+  size: number
+}
+
+/** Returns the upload token when the URL points at CRM-hosted post media. */
+export function hostedSocialMediaId(value: string | undefined) {
+  const url = value ? URL.parse(value) : null
+  return url?.protocol === 'https:' && !url.search && !url.hash
+    ? url.pathname.match(hostedSocialMediaPath)?.[1]
+    : undefined
+}
+
+export function socialUploadAccept(platform: SocialPlatform) {
+  return Object.entries(socialUploadTypes)
+    .filter(([, ext]) => [...formats[platform].image, ...formats[platform].video].includes(ext))
+    .map(([type]) => type)
+    .join(',')
+}
+
 export function isSocialPlatform(platform: SocialPost['platform']): platform is SocialPlatform {
   return Object.hasOwn(socialPlatforms, platform)
 }
@@ -56,8 +93,9 @@ export function publicSocialMediaUrl(value: string, blockedOrigins: (string | un
       /(?:^|\/)(?:api|assets-private)(?:\/|$)/i.test(decodeURIComponent(url.pathname))
     )
       return
+    // The CRM's own origins are private, except for the hosted post media route.
     for (const origin of blockedOrigins) {
-      if (origin && host === URL.parse(origin)?.hostname) return
+      if (origin && host === URL.parse(origin)?.hostname && !hostedSocialMediaPath.test(url.pathname)) return
     }
     return url.href
   } catch {

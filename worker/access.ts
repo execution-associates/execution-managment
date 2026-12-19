@@ -407,7 +407,81 @@ export function mergeScopedWorkspace(current: Workspace, incoming: Workspace, me
   const removedProjects = new Set(
     current.projects.filter((project) => !remainingProjects.has(project.id)).map((project) => project.id),
   )
+  // Removing a project removes its tasks. Never remove tasks the member cannot see.
+  const visibleTasks = new Set(visible.tasks.map((task) => task.id))
+  const hiddenTasks = current.tasks.filter(
+    (task) => removedProjects.has(task.projectId) && !visibleTasks.has(task.id),
+  ).length
+  if (hiddenTasks)
+    throw new HttpError(
+      409,
+      `This project has ${count(hiddenTasks, 'task')} assigned to other team members. Ask a manager to remove it.`,
+    )
   merged.tasks = merged.tasks.filter((task) => !removedProjects.has(task.projectId))
+  validateReferences(current, merged)
   validateMembers(merged)
   return merged
+}
+
+const count = (value: number, noun: string) => `${value} ${noun}${value === 1 ? '' : 's'}`
+
+const references: {
+  from: Collection
+  field: string
+  to: Collection
+  noun: string
+  target: string
+  required?: boolean
+}[] = [
+  { from: 'stages', field: 'pipelineId', to: 'pipelines', noun: 'stage', target: 'pipeline', required: true },
+  { from: 'deals', field: 'stageId', to: 'stages', noun: 'deal', target: 'stage', required: true },
+  { from: 'deals', field: 'contactId', to: 'contacts', noun: 'deal', target: 'contact' },
+  { from: 'projects', field: 'dealId', to: 'deals', noun: 'project', target: 'deal' },
+  { from: 'tasks', field: 'projectId', to: 'projects', noun: 'task', target: 'project' },
+  { from: 'rules', field: 'stageId', to: 'stages', noun: 'workflow', target: 'stage' },
+  { from: 'payments', field: 'dealId', to: 'deals', noun: 'payment', target: 'deal' },
+  { from: 'payments', field: 'contactId', to: 'contacts', noun: 'payment', target: 'contact' },
+]
+
+/**
+ * Rejects a write that would leave a record pointing at a row that does not
+ * exist. Checks the whole workspace, including rows the member cannot see.
+ * A new or changed reference must name an existing row (400). Removing a row
+ * that other rows still use is refused with the dependents counted (409).
+ * References that were already dangling before this write are legacy data and
+ * are left alone until the field is changed.
+ */
+export function validateReferences(before: Workspace, after: Workspace) {
+  const ids = (workspace: Workspace, key: Collection) =>
+    new Set((workspace[key] as Row[]).map((row) => row.id))
+  const field = (row: Row | undefined, name: string) =>
+    (row as unknown as Record<string, unknown> | undefined)?.[name]
+  const blocked = new Map<string, { target: string; dependents: Map<string, number> }>()
+  for (const reference of references) {
+    const existing = ids(after, reference.to)
+    const previous = ids(before, reference.to)
+    const beforeRows = new Map((before[reference.from] as Row[]).map((row) => [row.id, row]))
+    for (const row of after[reference.from] as Row[]) {
+      const value = field(row, reference.field)
+      if (value === undefined || (value === '' && !reference.required)) continue
+      if (typeof value === 'string' && existing.has(value)) continue
+      const prior = beforeRows.get(row.id)
+      const unchanged = prior !== undefined && field(prior, reference.field) === value
+      if (unchanged && !(typeof value === 'string' && previous.has(value))) continue
+      if (!unchanged || typeof value !== 'string')
+        throw new HttpError(400, `Choose an existing ${reference.target} for this ${reference.noun}.`)
+      const key = `${reference.to}:${value}`
+      const entry = blocked.get(key) ?? { target: reference.target, dependents: new Map() }
+      entry.dependents.set(reference.noun, (entry.dependents.get(reference.noun) ?? 0) + 1)
+      blocked.set(key, entry)
+    }
+  }
+  const [first] = blocked.values()
+  if (first) {
+    const list = [...first.dependents].map(([noun, total]) => count(total, noun)).join(' and ')
+    throw new HttpError(
+      409,
+      `This ${first.target} is still used by ${list}. Reassign or remove them before removing it.`,
+    )
+  }
 }

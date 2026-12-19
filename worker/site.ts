@@ -1,5 +1,6 @@
 import { webEnabled } from './support'
 import { readWebsite } from './public-page'
+import { siteGithub } from './site-github'
 import type { CalendarEvent, Contact, Deal, Workspace } from '../src/model'
 import {
   defaultWebsite,
@@ -81,16 +82,15 @@ function normalizeDraft(value: unknown, publish: boolean): WebsiteDraft {
     throw new HttpError(400, 'Choose a booking duration.')
   if (typeof value.bookings !== 'boolean')
     throw new HttpError(400, 'Choose whether to accept booking requests.')
-  if (
-    value.heroColor !== undefined &&
-    (typeof value.heroColor !== 'string' || !/^#[a-f0-9]{6}$/i.test(value.heroColor))
-  )
-    throw new HttpError(400, 'Choose a valid color.')
+  for (const color of [value.heroColor, value.buttonColor])
+    if (color !== undefined && (typeof color !== 'string' || !/^#[a-f0-9]{6}$/i.test(color)))
+      throw new HttpError(400, 'Choose a valid color.')
   const sections = value.sections ?? []
   if (!Array.isArray(sections) || sections.length > 8)
     throw new HttpError(400, 'Add up to eight custom sections.')
   return {
-    ...(value.heroColor ? { heroColor: value.heroColor } : {}),
+    ...(typeof value.heroColor === 'string' ? { heroColor: value.heroColor } : {}),
+    ...(typeof value.buttonColor === 'string' ? { buttonColor: value.buttonColor } : {}),
     ...(sections.length
       ? {
           sections: sections.map((s) => {
@@ -264,7 +264,7 @@ async function settingsResponse(request: Request, env: Env, auth: AuthContext) {
 async function saveSettings(request: Request, env: Env, auth: AuthContext) {
   const page = pageFrom(request)
   const table = pageTable(page)
-  const { action, draft: input, revision } = await readJsonObject(request)
+  const { action, draft: input, revision } = await readJsonObject(request, 128_000)
   if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0)
     throw new HttpError(400, 'A website revision is required.')
   if (action !== 'save' && action !== 'publish' && action !== 'unpublish')
@@ -666,6 +666,10 @@ export async function handleWebsite(
   if (!auth) throw new HttpError(401, 'Sign in to continue.')
   if (!auth.member.active || auth.member.role !== 'admin')
     throw new HttpError(403, 'Administrator access is required.')
+  if (pathname === '/api/website/github') {
+    const page = pageFrom(request)
+    return siteGithub(request, env, page, () => readSettings(env, page))
+  }
   if (pathname === '/api/website/read' && request.method === 'POST') return readWebsite(request, env)
   if (pathname === '/api/website/pages' && request.method === 'GET') {
     const { results } = await env.DB.prepare(

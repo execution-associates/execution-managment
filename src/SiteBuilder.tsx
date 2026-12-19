@@ -21,8 +21,10 @@ import {
   type WebsiteSettings,
 } from './website-template'
 import './website-builder.css'
+import SiteAssistant from './SiteAssistant'
+import SiteGitHub from './SiteGitHub'
 
-const tabs = ['Content', 'Lead routing', 'Bookings', 'Domains'] as const
+const tabs = ['Content', 'Edit with AI', 'GitHub', 'Lead routing', 'Bookings', 'Domains'] as const
 type Tab = (typeof tabs)[number]
 const dateTime = (time: string, timeZone: string) =>
   new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone }).format(
@@ -94,12 +96,16 @@ export default function SiteBuilder({
   suggestedCopy,
   page = '',
   startTab = 'Content',
+  connectAI,
+  connecting,
   back,
 }: PageProps & {
   onClose: () => void
   suggestedCopy?: SuggestedCopy
   page?: string
   startTab?: Tab
+  connectAI: () => void
+  connecting: boolean
   back: () => void
 }) {
   const suffix = page ? '?page=' + encodeURIComponent(page) : ''
@@ -112,6 +118,8 @@ export default function SiteBuilder({
   const [tab, setTab] = useState<Tab>(startTab)
   const [viewport, setViewport] = useState<'desktop' | 'mobile'>('desktop')
   const [working, setWorking] = useState(!demo)
+  const [locked, lock] = useState(false)
+  const [published, publishedNow] = useState(false)
   const [error, setError] = useState('')
   const [askUnpublish, setAskUnpublish] = useState(false)
   const [reload, setReload] = useState(0)
@@ -231,26 +239,34 @@ export default function SiteBuilder({
     }
   }
 
+  async function persist(action: 'save' | 'publish' | 'unpublish', base: WebsiteSettings) {
+    setError('')
+    const result = await api<WebsiteSettings>('website' + suffix, {
+      action,
+      draft,
+      revision: base.revision,
+    })
+    if (result.revision !== base.revision + 1) throw Error('The page changed. Reload before continuing.')
+    setSettings(result)
+    if (action !== 'unpublish' && result.draft) setDraft(result.draft)
+    publishedNow(action === 'publish')
+    notify(
+      action === 'publish'
+        ? 'Website published'
+        : action === 'unpublish'
+          ? 'Website unpublished'
+          : 'Website draft saved',
+    )
+    setAskUnpublish(false)
+    return result
+  }
+
   async function saveWebsite(action: 'save' | 'publish' | 'unpublish') {
     if (!settings || busy) return
     setWorking(true)
     setError('')
     try {
-      const result = await api<WebsiteSettings>('website' + suffix, {
-        action,
-        draft,
-        revision: settings.revision,
-      })
-      setSettings(result)
-      if (action !== 'unpublish' && result.draft) setDraft(result.draft)
-      notify(
-        action === 'publish'
-          ? 'Website published'
-          : action === 'unpublish'
-            ? 'Website unpublished'
-            : 'Website draft saved',
-      )
-      setAskUnpublish(false)
+      await persist(action, settings)
     } catch (error) {
       setError(error instanceof Error ? error.message : 'The website could not be updated.')
     } finally {
@@ -279,7 +295,7 @@ export default function SiteBuilder({
       aria-labelledby="website-builder-title"
       onCancel={(event) => {
         event.preventDefault()
-        onClose()
+        if (!locked) onClose()
       }}
     >
       <header className="website-builder-heading">
@@ -288,7 +304,7 @@ export default function SiteBuilder({
             <Globe size={21} />
           </span>
           <div>
-            <h2 id="website-builder-title">{page ? 'Landing page ? ' + page : 'Website builder'}</h2>
+            <h2 id="website-builder-title">{page ? 'Landing page · ' + page : 'Website builder'}</h2>
             <p>
               {demo
                 ? 'Demo preview'
@@ -300,7 +316,7 @@ export default function SiteBuilder({
             </p>
           </div>
         </div>
-        <div className="website-builder-actions">
+        <div className="website-builder-actions" inert={locked}>
           <button
             className="btn small"
             disabled={working}
@@ -336,6 +352,14 @@ export default function SiteBuilder({
           </button>
         </div>
       </header>
+      {published && !dirty && settings && (
+        <div className="website-builder-alert" role="status">
+          <span>Published. Refresh the live page to see your changes.</span>
+          <a href={settings.publicUrl} target="_blank" rel="noreferrer">
+            Open live page ↗
+          </a>
+        </div>
+      )}
       {error && (
         <div className="website-builder-alert" role="alert">
           <span>{error}</span>
@@ -346,7 +370,7 @@ export default function SiteBuilder({
       )}
       <div className="website-builder-layout" inert={busy} aria-busy={working}>
         <div className="website-builder-left">
-          <nav className="website-builder-nav" aria-label="Website settings">
+          <nav className="website-builder-nav" aria-label="Website settings" inert={locked}>
             {tabs.map((item) => (
               <button
                 key={item}
@@ -358,7 +382,32 @@ export default function SiteBuilder({
               </button>
             ))}
           </nav>
-          <div className="website-builder-panel">
+          <div className="website-builder-panel" key={tab}>
+            {tab === 'Edit with AI' && (
+              <SiteAssistant
+                draft={draft}
+                page={page}
+                member={me.id}
+                demo={demo}
+                connecting={connecting}
+                connect={connectAI}
+                change={setDraft}
+                lock={lock}
+              />
+            )}
+            {tab === 'GitHub' && (
+              <SiteGitHub
+                draft={draft}
+                page={page}
+                settings={settings}
+                demo={demo}
+                dirty={dirty}
+                canPublish={canPublish}
+                lock={lock}
+                change={setDraft}
+                save={(publish, base) => persist(publish ? 'publish' : 'save', base)}
+              />
+            )}
             {tab === 'Content' && (
               <>
                 <section className="website-builder-section">
@@ -453,6 +502,20 @@ export default function SiteBuilder({
                       onClick={() => update('heroColor', undefined)}
                     >
                       Reset color
+                    </button>
+                  )}
+                  <label className="row">
+                    Button color
+                    <input
+                      type="color"
+                      style={{ width: 72 }}
+                      value={draft.buttonColor || '#ffad93'}
+                      onChange={(e) => update('buttonColor', e.target.value)}
+                    />
+                  </label>
+                  {draft.buttonColor && (
+                    <button className="btn small" onClick={() => update('buttonColor', undefined)}>
+                      Reset button color
                     </button>
                   )}
                   <div className="website-builder-templates">

@@ -190,8 +190,18 @@ try {
   await dealCard('Seaport partnership').waitFor()
   assert.equal(await page.locator('.tabs .selected').innerText(), 'Community partnerships')
 
-  const search = (term) => dialog.getByPlaceholder('Contacts, companies, deals or pages').fill(term)
+  const search = (term) => dialog.getByRole('searchbox', { name: 'Search workspace' }).fill(term)
   await page.keyboard.press('Control+k')
+  for (const term of ['dana@example.org', '(202) 555-0137']) {
+    await search(term)
+    await dialog.getByRole('button', { name: /Dana Park/ }).waitFor()
+  }
+  for (const term of ['codex', 'docx']) {
+    await search(term)
+    assert.equal(await dialog.getByText('No results found.').count(), 0)
+  }
+  await search('deal')
+  assert.equal(await dialog.getByRole('button', { name: /Seaport partnership/ }).count(), 0)
   await search('Northwind')
   await dialog.getByRole('button', { name: /Dana Park/ }).click()
   await page.getByRole('dialog', { name: 'Edit contact' }).waitFor()
@@ -282,6 +292,15 @@ try {
   await press('Add milestone')
   await fill('Title', 'Temporary milestone', dialog)
   await submit('Save')
+  await press('Search workspace')
+  await search('Approve launch notes')
+  await dialog.getByRole('button', { name: /Approve launch notes/ }).click()
+  await page.getByRole('heading', { name: 'Museum launch' }).waitFor()
+  await page.locator('.work-task[data-search-destination]').filter({ hasText: 'Approve launch notes' }).waitFor()
+  await press('Search workspace')
+  await search('Temporary installation')
+  await dialog.getByRole('button', { name: /Temporary installation/ }).click()
+  await page.getByRole('heading', { name: 'Temporary installation' }).waitFor()
   await press('Remove project')
   await submit('Remove')
   assert.ok(!(await snapshot(page)).workspace.tasks.some((task) => task.title === 'Temporary milestone'))

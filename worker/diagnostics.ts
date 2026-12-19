@@ -23,7 +23,7 @@ const reportDays = 30
 const retentionDays = 35
 const dayLength = 86_400_000
 const dayPattern = /^\d{4}-\d{2}-\d{2}$/
-let prunedDay = ''
+const prunedDays = new WeakMap<D1Database, string>()
 
 export function diagnosticDay(time = Date.now()) {
   return new Date(time).toISOString().slice(0, 10)
@@ -67,7 +67,8 @@ export function parseSharedReport(value: unknown): { day: string; counts: Diagno
   if (!plain(value) || !sameKeys(value, ['v', 'day', 'counts'])) return null
   if (value.v !== diagnosticSchema || typeof value.day !== 'string' || !dayPattern.test(value.day))
     return null
-  if (diagnosticDay(Date.parse(value.day + 'T00:00:00Z')) !== value.day) return null
+  const time = Date.parse(value.day + 'T00:00:00Z')
+  if (!Number.isFinite(time) || diagnosticDay(time) !== value.day) return null
   if (!plain(value.counts) || !sameKeys(value.counts, diagnosticKinds)) return null
   const counts = emptyCounts()
   for (const kind of diagnosticKinds) {
@@ -137,13 +138,13 @@ export async function diagnosticsRoute(request: Request, env: Env, auth: AuthCon
 /** Daily housekeeping for the host cron. After the first call of a UTC day it returns at once. */
 export async function pruneDiagnostics(env: Env): Promise<void> {
   const today = diagnosticDay()
-  if (prunedDay === today) return
+  if (prunedDays.get(env.DB) === today) return
   try {
     await env.DB.prepare('DELETE FROM diagnostics_counts WHERE day < ?')
       .bind(diagnosticDay(Date.now() - retentionDays * dayLength))
       .run()
     await shareCompletedDay(env as DiagnosticsEnv, today)
-    prunedDay = today
+    prunedDays.set(env.DB, today)
   } catch (error) {
     console.error('Diagnostics housekeeping failed.', error instanceof Error ? error.name : 'Unknown error')
   }

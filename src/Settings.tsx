@@ -16,7 +16,8 @@ import {
   Settings2,
   Wallet,
 } from 'lucide-react'
-import type { PageProps } from './model'
+import { checkoutLinkUsable, type PageProps } from './model'
+import { searchDestination } from './workspace-search'
 import { api, CopyButton, Field, FormActions, Modal, PageHeader, money } from './ui'
 import { names, type Provider, type Status } from './providers'
 import Diagnostics from './Diagnostics'
@@ -51,7 +52,7 @@ export default function Settings({
 }: PageProps & {
   setup: () => void
   openId?: string
-  openStudio: (which: Connection | 'assistant' | 'website' | 'marketplace' | 'support') => void
+  openStudio: (which: Connection | 'assistant' | 'website' | 'marketplace' | 'support' | 'voice') => void
 }) {
   const [company, setCompany] = useState(data.company)
   const [name, setName] = useState(me.name)
@@ -190,8 +191,17 @@ export default function Settings({
                 <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
               </Field>
             </div>
+            {me.id !== 'administrator' && email.trim().toLowerCase() !== me.email.trim().toLowerCase() && (
+              <small>
+                Changing your email signs you out on other devices. Use the new address with your current
+                passphrase.
+              </small>
+            )}
             <div>
-              <button className="btn primary" disabled={!company.trim() || !name.trim()}>
+              <button
+                className="btn primary"
+                disabled={!company.trim() || !name.trim() || (me.id !== 'administrator' && !email.trim())}
+              >
                 Save changes
               </button>
             </div>
@@ -235,6 +245,10 @@ export default function Settings({
       )}
       {tab === 'Integrations' && (
         <>
+          <button className="btn" onClick={() => openStudio('voice')}>
+            <MessageSquare />
+            Voice setup · Website, Twilio or Vonage
+          </button>
           <button className="btn" onClick={() => change('AI agents')}>
             <Bot />
             Connect AI · API keys and CLI sign-in
@@ -315,7 +329,7 @@ export default function Settings({
   )
 }
 
-export function Payments({ data, notify, refresh, demo, me }: PageProps) {
+export function Payments({ data, notify, refresh, demo, me, openId }: PageProps & { openId?: string }) {
   const [open, show] = useState(false)
   const [busy, setBusy] = useState(false)
   const [url, setUrl] = useState('')
@@ -375,18 +389,16 @@ export function Payments({ data, notify, refresh, demo, me }: PageProps) {
             </thead>
             <tbody>
               {[...data.payments].reverse().map((p) => (
-                <tr key={p.id}>
+                <tr key={p.id} {...searchDestination(p.id === openId)}>
                   <td>{data.deals.find((d) => d.id === p.dealId)?.title || 'Archived deal'}</td>
                   <td>{money(p.amount)}</td>
                   <td>{new Date(p.createdAt).toLocaleDateString()}</td>
                   <td>
-                    <span className="pill">{p.status}</span>
+                    <span className="pill">
+                      {p.status === 'pending' && p.url && !checkoutLinkUsable(p) ? 'expired' : p.status}
+                    </span>
                   </td>
-                  <td>
-                    {p.status === 'pending' && p.url && (
-                      <CopyButton value={p.url} label="Copy checkout link" />
-                    )}
-                  </td>
+                  <td>{checkoutLinkUsable(p) && <CopyButton value={p.url} label="Copy checkout link" />}</td>
                 </tr>
               ))}
             </tbody>

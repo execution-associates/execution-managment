@@ -1,0 +1,49 @@
+.work-inbox-message .work-button,
+.work-inbox-compose .work-button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.work-inbox-message,
+.work-inbox-compose {
+  grid-template-columns: minmax(0, 1fr);
+}
+.mail-formatted {
+  overflow: auto;
+  overflow-wrap: anywhere;
+  max-height: 64vh;
+}
+.mail-formatted :is(h1, h2, h3, h4, h5, h6) {
+  font-size: 1.1rem;
+  font-weight: 650;
+  line-height: 1.4;
+  margin-block: 0.65em;
+}
+.mail-formatted p + p {
+  margin-top: 0.7em;
+}
+.mail-formatted a {
+  color: inherit;
+  text-decoration: underline;
+}
+.mail-formatted :is(th, td) {
+  border: 1px solid var(--line);
+  padding: 4px 6px;
+}
+.mail-formatted pre {
+  white-space: pre-wrap;
+}
+.mail-formatted blockquote {
+  border-left: 2px solid var(--line);
+  padding-left: 1em;
+  margin-inline: 0;
+}
+.mail-attachments {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.mail-attachments select {
+  width: 100%;
+  min-width: 0;
+}

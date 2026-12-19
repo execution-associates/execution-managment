@@ -12,4 +12,10 @@ import m10 from '../migrations/0012_landing_pages.sql'
 import m11 from '../migrations/0013_diagnostics.sql'
 import m12 from '../migrations/0014_support.sql'
 import m13 from '../migrations/0015_studio_clients.sql'
-export default [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13]
+import m14 from '../migrations/0016_social_media.sql'
+import m15 from '../migrations/0017_support_practice.sql'
+import m16 from '../migrations/0018_workflow_deal_recheck.sql'
+import m17 from '../migrations/0019_voice.sql'
+import m18 from '../migrations/0020_drive.sql'
+import m19 from '../migrations/0021_file_versions.sql'
+export default [m0, m1, m2, m3, m4, m5, m6, m7, m8, m9, m10, m11, m12, m13, m14, m15, m16, m17, m18, m19]

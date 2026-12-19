@@ -1,5 +1,6 @@
 import { build } from 'esbuild'
 import { Miniflare } from 'miniflare'
+import { officeFile } from '../src/modules/office-format'
 import { beforeAll, afterAll, expect, it } from 'vitest'
 const origin = 'https://crm-demo.execution.associates'
 let mf
@@ -80,6 +81,9 @@ it('gates the actual workspace, scopes MCP per session and revokes it at logout'
   expect((await get('/api/providers/configure', a, {})).status).toBe(403)
   expect((await get('/api/mail/send', a, {})).status).toBe(403)
   expect((await get('/api/assistant', a, {})).status).toBe(403)
+  expect((await get('/api/website/github', a, {})).status).toBe(403)
+  expect((await get('/api/social/media', a, {})).status).toBe(403)
+  expect((await get('/api/voice', a, {})).status).toBe(403)
   const token = (await (await get('/demo/connect', a)).text()).match(/readonly value="([^"]+)"/)[1]
   const mcp = (name, params = {}) =>
     get('/mcp', '', { jsonrpc: '2.0', id: 1, method: name, params }, { Authorization: 'Bearer ' + token })
@@ -110,3 +114,33 @@ it('gates the actual workspace, scopes MCP per session and revokes it at logout'
   expect((await mcp('tools/list')).status).toBe(401)
   expect((await get('/api/workspace', a)).status).toBe(401)
 }, 30000)
+
+it('keeps personal folders and in-place office saves within a single hosted demo room', async () => {
+  const a = await visitor(),
+    b = await visitor()
+  const folder = await get('/api/drive', a, { action: 'create', name: 'My work', parentId: '' })
+  expect(folder.status).toBe(200)
+  expect((await (await get('/api/drive', b)).json()).folders).toEqual([])
+  async function save(value, previous) {
+    const body = new FormData()
+    body.append('file', officeFile('Figures', { kind: 'xlsx', cells: { A1: value } }))
+    if (previous) body.append('expectedVersion', previous.fileVersion)
+    const upload = new Response(body)
+    const res = await mf.dispatchFetch(
+      origin + '/api/files' + (previous ? '/' + previous.file.id + '/replace' : ''),
+      {
+        method: 'POST',
+        headers: { origin, cookie: a, 'Content-Type': upload.headers.get('Content-Type') },
+        body: await upload.arrayBuffer(),
+      },
+    )
+    const text = await res.text()
+    expect(res.ok, text).toBe(true)
+    return JSON.parse(text)
+  }
+  const created = await save('100')
+  const changed = await save('200', created)
+  expect(changed.file.id).toBe(created.file.id)
+  expect(changed.fileVersion).not.toEqual(created.fileVersion)
+  expect((await get('/api/files/' + created.file.id, b)).status).toBe(404)
+})

@@ -15,7 +15,7 @@ export type PageChoice = {
       'company' | 'headline' | 'introduction' | 'about' | 'services' | 'action' | 'heroColor' | 'sections'
     >
   >
-  tab?: 'Content' | 'Bookings' | 'Domains' | 'Lead routing'
+  tab?: 'Content' | 'Bookings' | 'Domains' | 'Lead routing' | 'Edit with AI' | 'GitHub'
 }
 interface Listing {
   home: string
@@ -380,6 +380,9 @@ export default function WebsiteHome({
         </details>
         <div className="launch-heading">
           <h4>Your pages</h4>
+          <button className="btn small" onClick={() => edit({ slug: '', tab: 'GitHub' })}>
+            Connect GitHub
+          </button>
           <button className="btn small" onClick={() => edit({ slug: '', tab: 'Domains' })}>
             Set up domains
           </button>
@@ -388,6 +391,9 @@ export default function WebsiteHome({
           <div>
             <button onClick={() => edit({ slug: '' })}>
               <Globe2 size={17} /> Homepage <ArrowUpRight size={15} />
+            </button>
+            <button className="btn small" onClick={() => edit({ slug: '', tab: 'Edit with AI' })}>
+              Edit with AI
             </button>
             <button className="btn small" onClick={() => edit({ slug: '', tab: 'Bookings' })}>
               Bookings
@@ -403,6 +409,9 @@ export default function WebsiteHome({
                   </small>
                 </span>
                 <ArrowUpRight size={15} />
+              </button>
+              <button className="btn small" onClick={() => edit({ slug: p.id, tab: 'Edit with AI' })}>
+                Edit with AI
               </button>
               <button className="btn small" onClick={() => edit({ slug: p.id, tab: 'Bookings' })}>
                 {p.pending} pending

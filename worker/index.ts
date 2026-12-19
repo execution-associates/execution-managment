@@ -1,5 +1,6 @@
 import { supportAdmin, supportCli, dispatchSupport, receiveSupport, publicSupport } from './support'
 import { metaWebhook } from './support-channels'
+import { incomingVoice, voiceAdmin, pruneVoice } from './voice'
 import { mailboxRoute } from './mailbox'
 import { mergeScopedWorkspace, scopeWorkspace, validateWorkspace } from './access'
 import {
@@ -14,7 +15,16 @@ import {
 } from './auth'
 import { dispatchAutomation } from './automation'
 import { credentialsRoute } from './credentials'
-import { deleteFile, downloadFile, listFiles, pruneFiles, receiveEmail, uploadFile } from './files'
+import {
+  deleteFile,
+  downloadFile,
+  listFiles,
+  pruneFiles,
+  receiveEmail,
+  replaceFile,
+  uploadFile,
+} from './files'
+import { driveRoute } from './drive'
 import { HttpError, json, readJsonObject, requireSameOrigin } from './http'
 import { inboundRoute } from './inbound'
 import { receivesSms, twilioInbound, twilioPath } from './sms-inbound'
@@ -28,6 +38,8 @@ import { pruneStudio } from './paired'
 import { diagnosticsRoute, pruneDiagnostics } from './diagnostics'
 import { catalog, agentBrief } from '../src/module-catalog'
 import { getProviderStatus } from './providers'
+import { pruneSocialMedia, servePublicSocialMedia, socialMediaRoute, uploadSocialMedia } from './social-media'
+import { hostedSocialMediaPath } from '../src/social'
 import {
   type AuthContext,
   type Env,
@@ -79,6 +91,9 @@ async function workspaceRoute(request: Request, env: Env, auth: AuthContext) {
 }
 
 async function api(request: Request, env: Env, pathname: string) {
+  const voice = pathname.match(/^\/api\/voice\/(twilio|vonage)\/(answer|turn)$/)
+  if (voice)
+    return incomingVoice(request, env, voice[1] === 'twilio' ? 'twilio' : 'vonage', voice[2] === 'answer')
   if (pathname === '/api/support/meta')
     return metaWebhook(request, env, (event) => receiveSupport(env, event))
   if (pathname === '/api/support/cli') return supportCli(request, env)
@@ -108,6 +123,7 @@ async function api(request: Request, env: Env, pathname: string) {
   }
 
   const auth = await authenticate(request, env)
+  if (pathname === '/api/voice') return voiceAdmin(request, env, auth)
   if (pathname === '/api/support') return supportAdmin(request, env, auth)
   if (pathname === '/api/diagnostics' || pathname.startsWith('/api/diagnostics/'))
     return diagnosticsRoute(request, env, auth)
@@ -122,6 +138,15 @@ async function api(request: Request, env: Env, pathname: string) {
   }
   if (pathname === '/api/workspace') return workspaceRoute(request, env, auth)
   if (pathname.startsWith('/api/providers/')) return credentialsRoute(request, env, auth)
+  if (pathname === '/api/social/media') {
+    if (request.method !== 'POST') throw new HttpError(405, 'Use POST.')
+    return uploadSocialMedia(request, env, auth)
+  }
+  const socialMedia = pathname.match(/^\/api\/social\/media\/([A-Za-z0-9_-]{43})$/)
+  if (socialMedia) return socialMediaRoute(request, env, auth, socialMedia[1])
+  if (pathname === '/api/drive') return driveRoute(request, env, auth)
+  const replace = pathname.match(/^\/api\/files\/([\w.-]{1,100})\/replace$/)
+  if (replace && request.method === 'POST') return replaceFile(request, env, auth, replace[1])
   if (pathname === '/api/files') {
     if (request.method === 'GET') return listFiles(env, auth)
     if (request.method === 'POST') return uploadFile(request, env, auth)
@@ -131,7 +156,7 @@ async function api(request: Request, env: Env, pathname: string) {
   if (file) {
     if (request.method === 'GET' || request.method === 'HEAD')
       return downloadFile(request, env, auth, file[1])
-    if (request.method === 'DELETE') return deleteFile(env, auth, file[1])
+    if (request.method === 'DELETE') return deleteFile(env, auth, file[1], request)
     throw new HttpError(405, 'Use GET, HEAD, or DELETE.')
   }
   if (pathname === '/api/invites') {
@@ -154,11 +179,13 @@ export async function runScheduled(env: Env) {
   const jobs: Promise<unknown>[] = [pruneAuth(env), pruneFiles(env), pruneStudio(env), pruneDiagnostics(env)]
   if (state)
     jobs.push(
+      pruneVoice(env),
       dispatchSupport(env),
       dispatchAutomation(env, state.workspace, {
         readWorkspace: async () => (await requireWorkspace(env)).workspace,
       }).then(() => undefined),
       dispatchSocialPosts(env, state.workspace, (update) => mutateWorkspace(env, update)),
+      pruneSocialMedia(env, state.workspace),
     )
   await Promise.all(jobs)
 }
@@ -169,6 +196,9 @@ export default {
     try {
       const publicHost = Boolean(env.WEBSITE_ORIGIN && new URL(env.WEBSITE_ORIGIN).origin === origin)
       if (pathname === '/support' || pathname === '/support/chat') return await publicSupport(request, env)
+      // Public, session-free media for scheduled posts (CRM or website origin).
+      const socialMedia = pathname.match(hostedSocialMediaPath)
+      if (socialMedia) return await servePublicSocialMedia(request, env, socialMedia[1], socialMedia[2])
       if (
         publicHost ||
         pathname === '/site' ||

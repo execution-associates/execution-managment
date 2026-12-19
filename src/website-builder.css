@@ -93,6 +93,8 @@
 
 .website-builder-nav {
   display: flex;
+  flex-wrap: wrap;
+  flex-shrink: 0;
   overflow-x: auto;
   gap: 0.18rem;
   padding: 0.55rem 0.75rem 0;
@@ -133,6 +135,39 @@
 .website-builder-section h3 {
   font-size: 0.97rem;
   letter-spacing: -0.015em;
+}
+.site-agent,
+.site-agent > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.site-agent h3 {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+.site-agent [role='alert'] {
+  color: var(--ink);
+  font-weight: 600;
+}
+.site-agent .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.site-agent .actions select {
+  flex: 1;
+  min-width: 8rem;
+}
+.site-conversation {
+  max-height: 11rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  background: var(--wash);
+  border-radius: 0.6rem;
+  padding: 0.7rem;
+  display: grid;
+  gap: 0.6rem;
 }
 .website-builder-section p {
   color: var(--muted);

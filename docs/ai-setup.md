@@ -93,7 +93,7 @@ Use this route **instead of step 3** if you want an assistant to send a proposal
 
 1. Confirm that the host has an independent, random `MCP_TOKEN` of at least 32 characters. On Cloudflare, use `npx wrangler secret put MCP_TOKEN` from the configured project folder if the secret is missing. On a VM, the setup script generated it in the private `.env` file. Use the same value in the client. Keep `ADMIN_TOKEN` and `CREDENTIALS_KEY` separate.
 2. Leave `MCP_SCOPES` empty. The default tools can read setup details, counts and pipeline names, explain integrations and submit a proposal. [Extra permissions](../README.md#connect-a-preferred-ai-assistant) apply across the workspace. Everyone using a shared credential has the same access.
-3. Select **Use my AI agent** on first run or **Settings → AI agents** later. Copy the address ending in `/mcp`. Verify the hostname before entering a credential.
+3. Select **Use my AI agent** on first run or **Settings → AI agents → Advanced MCP access and onboarding** later. Copy the address ending in `/mcp`. Verify the hostname before entering a credential.
 
 ### Claude web
 
@@ -143,5 +143,7 @@ other data and integrations unchanged.
 ```
 
 On first run, select **Check for proposal → Review proposal**. Check the company, stages and questions, enter your name and work email, then choose **Create workspace**. For an existing workspace, refresh and open **Settings → General → Review agent proposal**. Saving adds a pipeline alongside your existing ones.
+
+Only one proposal can be pending. Choose **Discard proposal** to clear it without changing setup or any pipelines. Ask your agent for a revision, then select **Check for proposal** again.
 
 If the assistant reports an error, check the exact URL and token. A `401` indicates missing or incorrect credentials. A `404` can indicate disabled MCP or the wrong route. A `403` may require your administrator to allow the client's exact origin through `MCP_ORIGIN`. The endpoint expects authenticated POST requests, so opening it in a browser is not a connection test.

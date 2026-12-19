@@ -217,6 +217,7 @@ describe('Stripe webhooks', () => {
   }
   it('accepts verified paid CRM Checkout sessions only', async () => {
     await expect(verifyStripePayment(env, signedRequest(payment), timestamp * 1000)).resolves.toEqual({
+      status: 'paid',
       eventId: 'evt_123',
       sessionId: 'cs_test_123',
       dealId: 'deal-1',
@@ -227,6 +228,32 @@ describe('Stripe webhooks', () => {
     })
     const unpaid = { ...payment, data: { object: { ...payment.data.object, payment_status: 'unpaid' } } }
     await expect(verifyStripePayment(env, signedRequest(unpaid), timestamp * 1000)).resolves.toBeNull()
+  })
+
+  it('reports verified expired and failed delayed Checkout sessions as failed, never from a paid session', async () => {
+    for (const type of ['checkout.session.expired', 'checkout.session.async_payment_failed']) {
+      const failure = {
+        ...payment,
+        type,
+        data: { object: { ...payment.data.object, payment_status: 'unpaid' } },
+      }
+      await expect(verifyStripePayment(env, signedRequest(failure), timestamp * 1000)).resolves.toMatchObject({
+        status: 'failed',
+        sessionId: 'cs_test_123',
+        dealId: 'deal-1',
+      })
+      const paid = { ...failure, data: { object: { ...failure.data.object, payment_status: 'paid' } } }
+      await expect(verifyStripePayment(env, signedRequest(paid), timestamp * 1000)).resolves.toBeNull()
+      const foreign = {
+        ...failure,
+        data: { object: { ...failure.data.object, metadata: { source: 'other', deal_id: 'deal-1' } } },
+      }
+      await expect(verifyStripePayment(env, signedRequest(foreign), timestamp * 1000)).resolves.toBeNull()
+    }
+    const unsigned = { ...payment, type: 'checkout.session.expired' }
+    await expect(
+      verifyStripePayment(env, signedRequest(unsigned, timestamp, '{}'), timestamp * 1000),
+    ).rejects.toMatchObject({ status: 400 })
   })
 
   it('rejects changed payloads and signatures outside the time window', async () => {

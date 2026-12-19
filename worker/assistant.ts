@@ -5,6 +5,8 @@ import { HttpError, isObject, json, readBoundedStream, readJsonObject, requiredT
 import { sections } from './access'
 import { clientAdmin, connectedClient } from './studio-client'
 import { canPair, pairedChat } from './paired'
+import { parsePageAnswer } from '../src/site-edit'
+import { sitePrompt } from './site-prompt'
 
 export const endpoints = {
   openrouter: 'https://openrouter.ai/api/v1/chat/completions',
@@ -82,11 +84,12 @@ export async function assistantRoute(
       !/^data:image\/(?:png;base64,iVBORw0KGgo|jpeg;base64,\/9j\/)[A-Za-z0-9+/]+=*$/.test(image))
   )
     throw new HttpError(400, 'Use a JPEG or PNG screenshot up to 1.5 MB.')
+  const page = sitePrompt(body.siteEdit)
   const payload = {
     model: env[model],
     max_tokens: 2600,
     messages: [
-      { role: 'system', content: systemPrompt(auth.state.workspace, section) },
+      { role: 'system', content: page ?? systemPrompt(auth.state.workspace, section) },
       ...turns,
       {
         role: 'user',
@@ -126,7 +129,7 @@ export async function assistantRoute(
   }
   if (typeof answer !== 'string') throw new HttpError(502, 'The model did not return an answer.')
   try {
-    return json(parseSuggestion(answer, auth.state.workspace))
+    return json(page ? parsePageAnswer(answer) : parseSuggestion(answer, auth.state.workspace))
   } catch {
     throw new HttpError(
       422,
