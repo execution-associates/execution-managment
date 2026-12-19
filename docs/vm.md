@@ -1,5 +1,7 @@
 # Run Execution Managment on an Ubuntu VM
 
+**Installing with a desktop agent?** Use a local session in Codex desktop or Claude Code and follow [First sign-in](first-sign-in.md). The commands below are for your agent or deployment operator. The agent asks permission before saving a one-time password file. You sign in through your browser.
+
 **Already have a server?** Follow the [existing VM guide](existing-vm.md) to reuse your login and keep current websites and services running.
 
 This installs one company's CRM at a public HTTPS address. The VM holds the database and files. You can clone the public repository without a GitHub account. Cloudflare is optional for this hosting path. Stripe, email and AI connections can wait until the workspace is running.
@@ -22,7 +24,7 @@ Get-Content "$HOME/.ssh/execution_crm.pub"
 
 If Windows can't find `ssh-keygen`, install the [OpenSSH Client](https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_install_firstuse) in Optional Features and reopen PowerShell.
 
-**macOS or Linux Terminal**
+**macOS or Linux operator commands**
 
 ```sh
 mkdir -p "$HOME/.ssh"
@@ -175,9 +177,9 @@ Check for the same JSON response from your computer by opening `https://crm.exam
 
 ## 6. Sign in and test a workspace
 
-In a private SSH session outside any AI tool or shared recording, open `.env` with a local terminal editor on the VM. Save the value after `ADMIN_TOKEN=` in your password manager. Close the editor without changing the file.
+Have your desktop agent follow [First sign-in](first-sign-in.md). It should ask permission to save a temporary password locally. Your permanent recovery token stays in the vault.
 
-1. Open your HTTPS homepage. Choose **Admin sign in**, paste the value into **Admin token** and sign in.
+1. Follow the link to **First sign-in**. Enter your work email and temporary password, then choose your everyday password and delete the file.
 2. Choose **Guide me through setup**, **Use my AI agent** or **Start blank**. See [AI assistant setup](ai-setup.md) if you want an agent to propose a pipeline.
 3. Create a test contact and task. Refresh the page and confirm both records are still there. Use **Team** to invite others with their own logins.
 4. Add [mail or optional providers](../DEPLOYMENT.md#connect-providers) when ready. The VM needs a separate [mail relay](../DEPLOYMENT.md#mail-for-employees) for incoming Cloudflare email. Keep automated delivery and social publishing disabled until tested.

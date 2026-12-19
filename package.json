@@ -1,6 +1,6 @@
 {
   "name": "execution-managment",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "license": "Apache-2.0",
   "repository": "github:execution-associates/execution-managment",
   "private": true,
@@ -22,7 +22,7 @@
     "setup": "node scripts/setup.mjs",
     "smoke": "npm run build && node scripts/smoke.mjs",
     "pilot:scale": "node scripts/pilot-import-scale.mjs",
-    "pilot": "npm run check && npm test && npm run smoke && node scripts/pilot-themes.mjs && node scripts/pilot-sales.mjs && node scripts/pilot-import.mjs && node scripts/pilot-cutover.mjs && node scripts/pilot-reports.mjs && node scripts/pilot-operations.mjs && node scripts/pilot-updates.mjs && node scripts/pilot-report-export.mjs && node scripts/pilot-briefing.mjs && node scripts/pilot-drafts.mjs && node scripts/pilot-dashboard.mjs && node scripts/pilot-team.mjs && node scripts/pilot-integrations.mjs && node scripts/pilot-studio.mjs && node scripts/pilot-modules.mjs && node scripts/pilot-office.mjs && node scripts/pilot-drive.mjs && node scripts/pilot-voice.mjs && node scripts/pilot-chat.mjs && node scripts/pilot-inbox.mjs && node scripts/pilot-site-edit.mjs && node scripts/pilot-social-uploads.mjs"
+    "pilot": "npm run check && npm test && npm run smoke && node scripts/pilot-first-access.mjs && node scripts/pilot-themes.mjs && node scripts/pilot-sales.mjs && node scripts/pilot-import.mjs && node scripts/pilot-cutover.mjs && node scripts/pilot-reports.mjs && node scripts/pilot-operations.mjs && node scripts/pilot-updates.mjs && node scripts/pilot-report-export.mjs && node scripts/pilot-briefing.mjs && node scripts/pilot-drafts.mjs && node scripts/pilot-dashboard.mjs && node scripts/pilot-team.mjs && node scripts/pilot-integrations.mjs && node scripts/pilot-studio.mjs && node scripts/pilot-modules.mjs && node scripts/pilot-office.mjs && node scripts/pilot-drive.mjs && node scripts/pilot-voice.mjs && node scripts/pilot-chat.mjs && node scripts/pilot-inbox.mjs && node scripts/pilot-site-edit.mjs && node scripts/pilot-social-uploads.mjs"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.2.0",

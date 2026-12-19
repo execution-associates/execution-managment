@@ -22,3 +22,5 @@ secrets*.json
 *.tsbuildinfo
 crm-change*.json
 .crm-change-*/
+
+Execution CRM - first sign-in *.txt

@@ -10,6 +10,8 @@ In v0.4.1 or later, search for **upgrade** or open **Settings → General → So
 
 ## Start here
 
+For a new installation, use **Codex or Claude Code on your desktop** in a local session. Your agent can do the command-line work and ask before saving a [one-time sign-in file](docs/first-sign-in.md). You set your everyday password directly in the CRM.
+
 Use the [interactive setup guide](https://execution.associates/crm) or pick a walkthrough below. A GitHub account is optional for downloading the public source.
 
 - [Cloudflare Workers](docs/cloudflare.md) covers account setup, storage, deployment and first sign-in.
@@ -30,7 +32,7 @@ npm run build
 npm start
 ```
 
-Open [the local workspace](http://127.0.0.1:8787). Choose **Explore with sample data** for a browser-only tour, or **Admin sign in** with `ADMIN_TOKEN` from the newly created `.env`. On Windows PowerShell, use `npm.cmd` if script execution is restricted. The setup command generates independent random secrets and refuses to overwrite an existing file. Keep it private.
+Open [the local workspace](http://127.0.0.1:8787). Choose **Explore with sample data** for a browser-only tour. For a fresh installation, use [First sign-in](docs/first-sign-in.md). Developers can still use **Admin sign in** with their private local development token. On Windows PowerShell, use `npm.cmd` if script execution is restricted. The setup command generates independent random secrets and refuses to overwrite an existing file. Keep it private.
 
 On first sign-in, choose guided setup, connect an AI agent, or start blank. Return to **Settings → General → Open setup** later. The guided flow adds a new pipeline alongside existing ones. **Pipeline → Edit stages** controls stage names, colors, order and open, won or lost outcomes. Move deals by dragging or by editing the stage on a deal. Link a new project to a deal and manage tasks, milestones and deadlines.
 

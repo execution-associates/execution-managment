@@ -12,6 +12,10 @@ Use **Copy upgrade prompt for Claude or Codex** with an agent that has access to
 
 Before the upgrade, pause writers, take a restorable backup and choose **Download counts**. Keep that JSON file with the matching backup. After deploying, use **Compare a saved counts file** on the same installation. The comparison runs locally in your browser. The file has no workspace identifier. It records totals for contacts, deals, pipelines, stages, projects, tasks, members, file entries, workflows and payments, plus the version and timestamp. Compare the differences with expected writes and sample a few older records and private files. Matching counts cannot prove the contents survived intact. If the old version predates this panel, record totals manually before the upgrade.
 
+## Upgrading to v0.4.3
+
+Existing users keep their usual login. Leave the temporary first sign-in setting unset on an existing installation. [Desktop-assisted first sign-in](first-sign-in.md) is for new workspaces only. This release adds no database migration from v0.4.x. If you skipped a version, review the changes below as well.
+
 ## Upgrading to v0.4.2
 
 [Operations center](reports.md#operations-center) now starts off independently of Reporting studio. Admins who want it can enable it under **Create → Module marketplace**. If your agent used `operations_summary`, explicitly add `operations:read` to the host’s `MCP_SCOPES` only if the agent should keep that access. Existing tracking choices and saved work are preserved. No additional database migrations are required from v0.4.0 or v0.4.1.

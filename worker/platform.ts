@@ -13,6 +13,7 @@ export interface Env extends AutomationEnv {
   ASSETS?: Fetcher
   ENVIRONMENT?: string
   ADMIN_TOKEN?: string
+  FIRST_ADMIN_SETUP?: string
   ADMIN_EMAIL?: string
   DEV_TOKEN?: string
   MCP_TOKEN?: string

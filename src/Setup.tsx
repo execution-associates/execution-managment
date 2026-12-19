@@ -26,7 +26,8 @@ export function Login({ onLogin, tryDemo }: { onLogin: (s: Snapshot) => void; tr
   const [token, setToken] = useState(() =>
     location.hash.startsWith('#invite=') ? location.hash.slice(8) : '',
   )
-  const [mode, setMode] = useState(token ? 'invite' : 'email')
+  const [mode, setMode] = useState(token ? 'invite' : location.hash === '#first' ? 'first' : 'email')
+  const first = mode === 'first'
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [email, setEmail] = useState('')
@@ -35,14 +36,22 @@ export function Login({ onLogin, tryDemo }: { onLogin: (s: Snapshot) => void; tr
     <Frame>
       <span className="kicker">Workspace access</span>
       <h2>
-        {mode === 'invite' ? 'Join your team' : mode === 'token' ? 'Administrator access' : 'Welcome back'}
+        {first
+          ? 'Set up your sign-in'
+          : mode === 'invite'
+            ? 'Join your team'
+            : mode === 'token'
+              ? 'Administrator access'
+              : 'Welcome back'}
       </h2>
       <p>
-        {mode === 'invite'
-          ? 'Choose a passphrase of at least 16 characters.'
-          : mode === 'token'
-            ? 'Enter the administrator token set during installation.'
-            : 'Sign in with your work email and passphrase.'}
+        {first
+          ? 'Open the first sign-in file your desktop agent saved. Paste the temporary password here and choose a new password of at least 16 characters. Delete the file after signing in.'
+          : mode === 'invite'
+            ? 'Choose a passphrase of at least 16 characters.'
+            : mode === 'token'
+              ? 'For recovery, use the administrator token from your vault. New installation? Choose First sign-in below.'
+              : 'Sign in with your work email and passphrase.'}
       </p>
       <form
         className="stack"
@@ -53,7 +62,13 @@ export function Login({ onLogin, tryDemo }: { onLogin: (s: Snapshot) => void; tr
           try {
             const result = await api<Snapshot>(
               'login',
-              mode === 'email' ? { email, passphrase } : mode === 'token' ? { token } : { token, passphrase },
+              first
+                ? { email, setupPassword: token, passphrase }
+                : mode === 'email'
+                  ? { email, passphrase }
+                  : mode === 'token'
+                    ? { token }
+                    : { token, passphrase },
             )
             history.replaceState(null, '', location.pathname)
             onLogin(result)
@@ -64,7 +79,7 @@ export function Login({ onLogin, tryDemo }: { onLogin: (s: Snapshot) => void; tr
           }
         }}
       >
-        {mode === 'email' ? (
+        {(mode === 'email' || first) && (
           <Field label="Email address">
             <input
               required
@@ -74,23 +89,24 @@ export function Login({ onLogin, tryDemo }: { onLogin: (s: Snapshot) => void; tr
               onChange={(e) => setEmail(e.target.value)}
             />
           </Field>
-        ) : (
-          <Field label={mode === 'token' ? 'Admin token' : 'Invitation code'}>
+        )}
+        {mode !== 'email' && (
+          <Field label={first ? 'Temporary password' : mode === 'token' ? 'Admin token' : 'Invitation code'}>
             <input
               required
               type="password"
-              autoComplete="off"
+              autoComplete={first ? 'one-time-code' : 'off'}
               value={token}
               onChange={(e) => setToken(e.target.value.trim())}
             />
           </Field>
         )}
         {mode !== 'token' && (
-          <Field label="Passphrase">
+          <Field label={first ? 'New password' : 'Passphrase'}>
             <input
               required
               type="password"
-              minLength={mode === 'invite' ? 16 : undefined}
+              minLength={first || mode === 'invite' ? 16 : undefined}
               autoComplete={mode === 'email' ? 'current-password' : 'new-password'}
               value={passphrase}
               onChange={(e) => setPass(e.target.value)}
@@ -99,13 +115,20 @@ export function Login({ onLogin, tryDemo }: { onLogin: (s: Snapshot) => void; tr
         )}
         {error && <div role="alert">{error}</div>}
         <button className="btn primary big" disabled={busy}>
-          {busy ? 'Signing in…' : mode === 'invite' ? 'Accept invitation' : 'Sign in'}
+          {busy
+            ? 'Signing in…'
+            : first
+              ? 'Save password and sign in'
+              : mode === 'invite'
+                ? 'Accept invitation'
+                : 'Sign in'}
           <ArrowRight />
         </button>
       </form>
       <div className="entry-links">
         {[
           ['email', 'Member sign in'],
+          ['first', 'First sign-in'],
           ['invite', 'Use an invitation'],
           ['token', 'Admin sign in'],
         ]
@@ -114,6 +137,8 @@ export function Login({ onLogin, tryDemo }: { onLogin: (s: Snapshot) => void; tr
             <button
               key={key}
               onClick={() => {
+                if (location.hash === '#first' || location.hash.startsWith('#invite=') || key === 'first')
+                  history.replaceState(null, '', location.pathname + (key === 'first' ? '#first' : ''))
                 setMode(key)
                 setError('')
                 setToken('')

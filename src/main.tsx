@@ -296,15 +296,16 @@ function App() {
   }, [demo, snapshot])
   useEffect(() => {
     if (checkout === 'success' || checkout === 'canceled') return
+    const onboarding = location.hash.startsWith('#invite=') || location.hash === '#first'
     if (
-      !location.hash.startsWith('#invite=') &&
+      !onboarding &&
       (sessionStorage.getItem('execution-sample') === '1' ||
         (import.meta.env.DEV && location.search !== '?login' && !sessionStorage.getItem('execution-signin')))
     ) {
       explore()
       return
     }
-    if (location.hash.startsWith('#invite=')) {
+    if (onboarding) {
       setLoading(false)
       return
     }

@@ -1,5 +1,7 @@
 # Deploy Execution Managment on Cloudflare
 
+**Installing with a desktop agent?** Use a local session in Codex desktop or Claude Code and follow [First sign-in](first-sign-in.md). The commands below are for your agent or deployment operator. The agent asks permission before saving a one-time password file. You sign in through your browser.
+
 This guide sets up **one company in your own Cloudflare account**. A Worker runs the app, a D1 database holds CRM records, and a private R2 bucket stores files and original email. You can sign in and test the CRM before you connect a domain, mail, Stripe or an AI assistant.
 
 ## 1. Create the account and enable storage
@@ -12,7 +14,7 @@ Workers and D1 have free allowances. R2 Standard includes monthly usage and bill
 
 ## 2. Download the CRM on your computer
 
-Install [Git](https://git-scm.com/downloads) and [Node.js](https://nodejs.org/en/download) version 24.15 or newer with npm. Open a new Terminal or PowerShell window. Run each command separately and stop if one fails. In PowerShell, use `npm.cmd` and `npx.cmd` if script execution is restricted.
+Install [Git](https://git-scm.com/downloads) and [Node.js](https://nodejs.org/en/download) version 24.15 or newer with npm. For guided installation, use the [desktop agent](first-sign-in.md). The following commands are for that agent or the deployment operator. In PowerShell, use `npm.cmd` and `npx.cmd` if script execution is restricted.
 
 ```sh
 git clone https://github.com/execution-associates/execution-managment.git
@@ -116,7 +118,7 @@ Confirm the two names appear. Keep secret values out of chat, source files, comm
 ## 7. Sign in and test
 
 1. Open the deployed HTTPS address with `/api/health` appended. Expect `{"ok":true}`. If the check fails, verify the D1 ID, the bucket name and the migration output. Use the address bar directly to avoid cross-site request checks.
-2. Visit the base address. Choose **Admin sign in**, enter `ADMIN_TOKEN` and select **Sign in**. The initial administrator uses the token even after adding an email address.
+2. Follow [First sign-in with your desktop agent](first-sign-in.md). Approve a one-time password file, visit **First sign-in** and set your everyday password in the CRM. Keep the recovery token in your vault.
 3. Select **Guide me through setup**, enter the company, your name, your work email and your sales stages, then select **Create workspace**. You can also choose **Start blank** or **Use my AI agent**.
 4. Add a fictional contact and reload the page. Upload a small harmless file in **Files** and download it again. These checks exercise both database and storage access. Remove the test data before inviting your team.
 

@@ -107,11 +107,16 @@ interface Credential {
 
 export async function login(request: Request, env: Env) {
   const input = await readJsonObject(request)
-  const attempt = typeof input.token === 'string' ? input.token.trim() : ''
+  const first = typeof input.setupPassword === 'string'
+  const attempt = first
+    ? (input.setupPassword as string).trim()
+    : typeof input.token === 'string'
+      ? input.token.trim()
+      : ''
   const email = typeof input.email === 'string' ? input.email.trim().toLowerCase().slice(0, 320) : ''
   const passphrase = typeof input.passphrase === 'string' ? input.passphrase : ''
   if (attempt.length > 256 || passphrase.length > 512) throw new HttpError(400, 'The credential is too long.')
-  if (!attempt && (!email || !passphrase))
+  if (!attempt && (first || !email || !passphrase))
     throw new HttpError(400, 'Enter an access token or your email and passphrase.')
   await checkAttempts(env, request, attempt ? '' : email)
 
@@ -120,6 +125,7 @@ export async function login(request: Request, env: Env) {
   const sessionToken = newToken()
   const sessionHash = await digest(sessionToken)
   const adminMatch =
+    !first &&
     attempt &&
     (((env.ADMIN_TOKEN?.length ?? 0) >= 32 && (await matchesSecret(attempt, env.ADMIN_TOKEN))) ||
       (localDev(request, env) && (await matchesSecret(attempt, env.DEV_TOKEN))))
@@ -140,32 +146,83 @@ export async function login(request: Request, env: Env) {
     })
   }
 
-  const state = await readWorkspace(env)
-  const invalid = () => new HttpError(401, 'The sign-in credential is invalid or has expired.')
+  const invalid = () =>
+    new HttpError(
+      401,
+      first
+        ? 'Check the installation address, email and temporary password. If the password expired, ask your desktop agent for a new file. If already used, sign in with your email.'
+        : 'The sign-in credential is invalid or has expired.',
+    )
+  let setupExpires = 0
+  if (first) {
+    const match = /^(\d{13})\.([a-f0-9]{64})$/.exec(env.FIRST_ADMIN_SETUP || '')
+    const address = new URL(request.url)
+    const configuredEmail = env.ADMIN_EMAIL?.trim().toLowerCase()
+    setupExpires = Number(match?.[1])
+    if (
+      !match ||
+      setupExpires <= Date.now() ||
+      setupExpires > Date.now() + 30 * 60_000 ||
+      (address.protocol !== 'https:' && !localDev(request, env)) ||
+      !tokenPattern.test(attempt) ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+      (configuredEmail && email !== configuredEmail) ||
+      !equalDigest(match[2], await digest(JSON.stringify([setupExpires, address.origin, email, attempt])))
+    )
+      throw invalid()
+    if (passphrase.length < 16 || passphrase.trim() === attempt)
+      throw new HttpError(400, 'Choose a different password of at least 16 characters.')
+  }
+  const state = first ? await initializeWorkspace({ ...env, ADMIN_EMAIL: email }) : await readWorkspace(env)
   if (!state) throw invalid()
+  if (first && (state.workspace.setupComplete || state.revision !== 0)) throw invalid()
 
   if (attempt) {
     if (!tokenPattern.test(attempt)) throw invalid()
     const tokenHash = await digest(attempt)
-    const invitation = await env.DB.prepare(
-      `SELECT id, member_id, member_email FROM member_invites WHERE token_hash = ?
+    const invitation = first
+      ? { id: 'initial-owner', member_id: adminId, member_email: email }
+      : await env.DB.prepare(
+          `SELECT id, member_id, member_email FROM member_invites WHERE token_hash = ?
       AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?`,
-    )
-      .bind(tokenHash, now)
-      .first<{ id: string; member_id: string; member_email: string }>()
+        )
+          .bind(tokenHash, now)
+          .first<{ id: string; member_id: string; member_email: string }>()
     const member = state.workspace.members.find(
       (row) => row.id === invitation?.member_id && row.active && memberEmail(row) === invitation.member_email,
     )
-    if (!member || !invitation) throw invalid()
+    if (!member || !invitation || (first && member.role !== 'admin')) throw invalid()
     if (passphrase.length < 16) throw new HttpError(400, 'Use a passphrase of at least 16 characters.')
     const salt = newToken()
     const hash = await passphraseHash(passphrase, salt)
-    const statements = [
-      env.DB.prepare(
-        `UPDATE member_invites SET used_at = ?, used_session_hash = ? WHERE id = ?
+    // Claim the first sign-in once, in the same transaction as password and session creation.
+    // The fixed id also prevents a second setup file from replacing an existing credential.
+    if (first && setupExpires <= Date.now()) throw invalid()
+    const claim = first
+      ? env.DB.prepare(
+          `INSERT OR IGNORE INTO member_invites
+        (id,token_hash,member_id,member_email,created_by,created_at,expires_at,used_at,used_session_hash)
+       SELECT ?,?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM workspace_state WHERE id=1 AND revision=0)
+       AND NOT EXISTS (SELECT 1 FROM member_credentials WHERE member_id=?)`,
+        ).bind(
+          invitation.id,
+          tokenHash,
+          member.id,
+          email,
+          adminId,
+          now,
+          new Date(setupExpires).toISOString(),
+          now,
+          sessionHash,
+          member.id,
+        )
+      : env.DB.prepare(
+          `UPDATE member_invites SET used_at = ?, used_session_hash = ? WHERE id = ?
       AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?
       AND EXISTS (SELECT 1 FROM workspace_state WHERE id = 1 AND revision = ?)`,
-      ).bind(now, sessionHash, invitation.id, now, state.revision),
+        ).bind(now, sessionHash, invitation.id, now, state.revision)
+    const statements = [
+      claim,
       env.DB.prepare(
         `INSERT INTO member_credentials (member_id, member_email, salt, passphrase_hash)
         SELECT ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM member_invites WHERE id = ? AND used_session_hash = ?)

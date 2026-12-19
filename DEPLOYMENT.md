@@ -1,5 +1,7 @@
 # Installation and operations
 
+**Installing with a desktop agent?** Use a local session in Codex desktop or Claude Code and follow [First sign-in](docs/first-sign-in.md). The commands below are for your agent or deployment operator. The agent asks permission before saving a one-time password file. You sign in through your browser.
+
 Run one workspace per installation. Use a separate test domain, sandbox keys and a separate data store when evaluating. Sending and scheduled publishing start disabled. No setup script registers DNS, buys services or transmits secrets.
 
 ## Cloudflare Workers

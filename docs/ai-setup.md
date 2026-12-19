@@ -1,8 +1,8 @@
-# Set up Execution Managment with Claude or ChatGPT
+# Set up Execution Managment with Claude Code or Codex
 
 **Already installed?** Select **Overview → Connect AI** to enter a provider key or pair a local CLI for [live chat](studio.md#live-chat-after-sign-in). If this is missing, [update the existing installation](updates.md).
 
-**The simplest path** is to ask your assistant to plan the setup, run the installation steps yourself, then paste its suggested sales stages into the CRM. You can do this in an ordinary chat. A direct connection to your workspace is optional.
+**Use the desktop app.** Open a local project in Codex or Claude Code on your computer. Your agent handles the installation and asks before creating a temporary [first sign-in file](first-sign-in.md). You never need to open a terminal or look up the admin token.
 
 Already have a sign-in link from your administrator? Skip installation and follow the invitation. The steps below are for someone setting up a new company.
 
@@ -16,9 +16,7 @@ You can download the [public project](https://github.com/execution-associates/ex
 
 ## 2. Ask your assistant to guide the installation
 
-Open [Claude](https://claude.ai/) or [ChatGPT](https://chatgpt.com/). Paste **one** of the prompts below. If the assistant cannot read GitHub, give it the text of the linked installation guide. Keep passwords, private SSH keys, access tokens, customer records and the contents of your environment files out of chat.
-
-If you want an assistant that can run commands, follow the [Claude Code quickstart](https://code.claude.com/docs/en/quickstart) or [Codex CLI setup](https://learn.chatgpt.com/docs/codex/cli). Start `claude` or `codex` in the downloaded project folder and sign in when prompted. Review the proposed commands and complete account sign-ins yourself.
+Paste one prompt into your desktop agent. Use a session that can access your local project and the deployment you choose. If you are on a phone or using a web-only chat, switch to the desktop app first. Complete provider sign-ins in your browser. Never share passwords, private keys or environment files in chat.
 
 ### Cloudflare prompt
 
@@ -31,10 +29,10 @@ recognize success.
 
 Check Node, npm and Wrangler. Help me confirm the correct account, create a new D1
 database and private R2 bucket, and set their bindings. Skip optional email setup
-for now. Show me where to enter separate production secrets privately. Ask before
+for now. Generate and store separate production secrets privately on the host. Ask before
 creating resources, incurring costs, changing DNS or deploying. Leave automations
 and social publishing off. Check the deployed HTTPS URL and /api/health, then guide
-me to Admin sign in. Never ask me to paste secrets into chat or print them.
+me through docs/first-sign-in.md. Ask before saving my temporary password on the Desktop. Handle the commands yourself and keep secrets out of chat.
 ```
 
 ### Existing VM prompt
@@ -47,7 +45,7 @@ backups, ports and the HTTPS proxy. Ask for summaries only. Stop if an existing
 CRM installation is found. Plan an isolated directory, Compose project, volume,
 private port and hostname. Ask before making changes. Keep existing apps running,
 protect secrets and explain how to test and roll back each change. Never create
-or rebuild the VM. Guide me through first sign-in when checks pass.
+or rebuild the VM. Follow docs/first-sign-in.md. Ask before saving my temporary password on the Desktop and handle the commands yourself.
 ```
 
 ### New VM prompt
@@ -55,9 +53,7 @@ or rebuild the VM. Guide me through first sign-in when checks pass.
 ```text
 Guide me through a new VM installation of
 https://github.com/execution-associates/execution-managment. Read docs/vm.md and
-DEPLOYMENT.md. Ask what computer, server provider and domain I use. Label each
-command as running on my computer or on the server and wait for a check after each
-step.
+DEPLOYMENT.md. Ask what computer, server provider and domain I use. Handle the commands yourself. Follow docs/first-sign-in.md and ask before saving a temporary password on my Desktop.
 
 Help me set up a passphrase-protected SSH key, upload only its public half and
 verify the server fingerprint before connecting. Check for existing sites before
@@ -68,7 +64,7 @@ back up the data and keys, check /api/health and sign in. Keep all secrets out o
 chat and command output.
 ```
 
-**Checkpoint.** Open your CRM address with `/api/health` added to the end. Look for `{"ok":true}`. Open the main address, select **Admin sign in**, and enter your installation's `ADMIN_TOKEN` privately. This first sign-in initializes the workspace.
+**Checkpoint.** Have your agent verify the deployment and give you the [first sign-in](first-sign-in.md) link. Set your everyday password directly in the CRM.
 
 ## 3. Build your first pipeline in an ordinary chat
 

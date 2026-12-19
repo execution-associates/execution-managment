@@ -34,7 +34,9 @@ try {
     { flag: 'wx', mode: 0o600 },
   )
   console.log('Created ' + path + '. Keep this file private. Back it up separately from the data.')
-  console.log('After startup choose Admin sign in and use ADMIN_TOKEN from ' + path + '.')
+  console.log(
+    'For owner setup follow docs/first-sign-in.md with a local desktop agent. Keep the recovery token in your vault.',
+  )
 } catch (error) {
   if (error.code !== 'EEXIST') throw error
   console.error(path + ' already exists. Your secrets were left unchanged.')

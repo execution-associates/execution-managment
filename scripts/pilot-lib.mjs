@@ -32,7 +32,7 @@ export async function startPilot(extraEnv = {}) {
     ADMIN_TOKEN: secret(),
     CREDENTIALS_KEY: secret(),
     MCP_TOKEN: secret(),
-    ...extraEnv,
+    ...(typeof extraEnv === 'function' ? await extraEnv({ url, dataDir }) : extraEnv),
     HOST: '127.0.0.1',
     PORT: port,
     PUBLIC_URL: url,
