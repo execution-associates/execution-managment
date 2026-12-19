@@ -21,7 +21,9 @@ import {
   socialPostError,
   type SocialAccount,
 } from '../social'
-import { api, dayKey, Modal, PageHeader } from '../ui'
+import { http, run } from '../client'
+import { SocialAccountsResult } from '../contracts'
+import { dayKey, Modal, PageHeader } from '../ui'
 import { SocialComposer } from './SocialComposer'
 import './work.css'
 
@@ -157,7 +159,7 @@ function CalendarScreen({
     let current = true
     setAccountsError('')
     setLiveAccounts([])
-    void api<{ accounts: SocialAccount[]; errors?: string[] }>('integrations/social/accounts')
+    void run(http.get(SocialAccountsResult, 'integrations/social/accounts'))
       .then((result) => {
         if (current) {
           setLiveAccounts(result.accounts)

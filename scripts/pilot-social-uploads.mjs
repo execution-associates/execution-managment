@@ -1,7 +1,7 @@
 // Isolated social calendar pilot. All routes are intercepted, including media previews.
 import assert from 'node:assert/strict'
 import { build } from 'esbuild'
-import { chromium } from 'playwright-core'
+import { integrationStatus, launchChromium } from './pilot-lib.mjs'
 
 const { outputFiles } = await build({
   stdin: {
@@ -38,7 +38,7 @@ const origin = 'https://crm.example.org'
 const account = { provider: 'zernio', id: 'instagram-account', platform: 'Instagram', label: 'Santa Barbara' }
 const token = 'U'.repeat(43)
 const mediaUrl = origin + '/social-media/' + token + '.png'
-const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_PATH })
+const browser = await launchChromium()
 try {
   const errors = [],
     uploads = [],
@@ -71,7 +71,9 @@ try {
         body: outputFiles.find((f) => f.path.endsWith(path.slice(-3))).text,
       })
     if (path === '/api/integrations')
-      return route.fulfill({ json: { socialEnabled: true, configured: { zernio: true, composio: true } } })
+      return route.fulfill({
+        json: integrationStatus({ zernio: true, composio: true }, { socialEnabled: true }),
+      })
     if (path === '/api/integrations/social/accounts') return route.fulfill({ json: { accounts: [account] } })
     if (path === '/api/social/media' && req.method() === 'POST') {
       const headers = req.headers()

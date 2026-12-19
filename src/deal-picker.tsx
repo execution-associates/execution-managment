@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
-import { api } from './ui'
-import { mergeById, type DealPage } from './crm-data'
+import { http, run } from './client'
+import { mergeById } from './crm-data'
+import { DealPage } from './protocol'
 import type { PageProps, Deal } from './model'
 
 // Keep the selection available when the user refines a search. Each request is scoped on the server.
@@ -28,7 +29,7 @@ export function useDealPicker(
     const timer = setTimeout(async () => {
       const params = new URLSearchParams({ q: q.trim(), limit: '50', contactId: contactId || '' })
       try {
-        const page = await api<DealPage>('deals?' + params, undefined, 'GET', controller.signal)
+        const page = await run(http.get(DealPage, 'deals?' + params, controller.signal))
         if (!controller.signal.aborted) {
           setMatches((prev) => mergeById(page.deals, prev).slice(0, 200))
           setMessage(

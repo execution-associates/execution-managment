@@ -1,3 +1,5 @@
+import * as Fx from './effects'
+import { emptyWorkspace } from '../src/model'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -53,7 +55,7 @@ beforeEach(async () => {
   await env.DB.prepare(
     "INSERT INTO workspace_state (id, document, revision, last_write, updated_at) VALUES (1, ?, 0, '', '')",
   )
-    .bind(JSON.stringify({ posts, files: [], members: [alice, bob, outsider] }))
+    .bind(JSON.stringify({ ...emptyWorkspace(), posts, members: [alice, bob, outsider] }))
     .run()
 })
 afterEach(() => {
@@ -68,7 +70,7 @@ const auth = (who) => ({ member: who, state: { workspace: { posts }, revision: 0
 async function savePosts(next) {
   posts = next
   await env.DB.prepare('UPDATE workspace_state SET document=? WHERE id=1')
-    .bind(JSON.stringify({ posts, files: [], members: [alice, bob, outsider] }))
+    .bind(JSON.stringify({ ...emptyWorkspace(), posts, members: [alice, bob, outsider] }))
     .run()
 }
 function uploadRequest(body = png, type = 'image/png', headers = {}) {
@@ -84,7 +86,7 @@ function uploadRequest(body = png, type = 'image/png', headers = {}) {
   })
 }
 async function upload(who = alice) {
-  const response = await uploadSocialMedia(uploadRequest(), env, auth(who))
+  const response = await Fx.run(uploadSocialMedia(uploadRequest(), env, auth(who)))
   expect(response.status).toBe(201)
   return (await response.json()).media
 }
@@ -102,7 +104,7 @@ const post = (media, patch = {}) => ({
   ...patch,
 })
 const publicGet = (media, init) =>
-  servePublicSocialMedia(new Request(media.url, init), env, media.id, media.url.split('.').pop())
+  Fx.run(servePublicSocialMedia(new Request(media.url, init), env, media.id, media.url.split('.').pop()))
 const count = async () => await env.DB.prepare('SELECT count(*) AS n FROM social_media').first('n')
 
 it('stores a verified upload privately and returns a public website-origin URL', async () => {
@@ -146,35 +148,39 @@ it.each([
     400,
   ],
 ])('rejects %s without leaving stored data', async (_name, request, status) => {
-  await expect(uploadSocialMedia(request(), env, auth(alice))).rejects.toMatchObject({ status })
+  await expect(Fx.run(uploadSocialMedia(request(), env, auth(alice)))).rejects.toMatchObject({ status })
   expect(await count()).toBe(0)
 })
 
 it('requires Social access, a public HTTPS origin and remaining quota', async () => {
-  await expect(uploadSocialMedia(uploadRequest(), env, auth(outsider))).rejects.toMatchObject({ status: 403 })
+  await expect(Fx.run(uploadSocialMedia(uploadRequest(), env, auth(outsider)))).rejects.toMatchObject({
+    status: 403,
+  })
   const local = { ...env, PUBLIC_URL: undefined, WEBSITE_ORIGIN: undefined }
   const request = new Request('http://127.0.0.1:8787/api/social/media', {
     method: 'POST',
     headers: { 'Content-Type': 'image/png', 'Content-Length': String(png.byteLength) },
     body: png,
   })
-  await expect(uploadSocialMedia(request, local, auth(alice))).rejects.toMatchObject({ status: 503 })
-  await expect(uploadSocialMedia(uploadRequest(), env, auth({ ...alice, quotaGB: 0 }))).rejects.toMatchObject(
-    {
-      status: 413,
-    },
-  )
+  await expect(Fx.run(uploadSocialMedia(request, local, auth(alice)))).rejects.toMatchObject({ status: 503 })
+  await expect(
+    Fx.run(uploadSocialMedia(uploadRequest(), env, auth({ ...alice, quotaGB: 0 }))),
+  ).rejects.toMatchObject({
+    status: 413,
+  })
   expect(await count()).toBe(0)
 })
 
 it('limits signed-in previews to the uploader until media is attached to a post', async () => {
   const media = await upload()
   const preview = (who) =>
-    socialMediaRoute(
-      new Request('https://crm.example.com/api/social/media/' + media.id),
-      env,
-      auth(who),
-      media.id,
+    Fx.run(
+      socialMediaRoute(
+        new Request('https://crm.example.com/api/social/media/' + media.id),
+        env,
+        auth(who),
+        media.id,
+      ),
     )
   const response = await preview(alice)
   expect(response.status).toBe(200)
@@ -185,11 +191,13 @@ it('limits signed-in previews to the uploader until media is attached to a post'
   await savePosts([post(media, { status: 'draft' })])
   expect((await preview(bob)).status).toBe(200)
   const remove = (who) =>
-    socialMediaRoute(
-      new Request('https://crm.example.com/api/social/media/' + media.id, { method: 'DELETE' }),
-      env,
-      auth(who),
-      media.id,
+    Fx.run(
+      socialMediaRoute(
+        new Request('https://crm.example.com/api/social/media/' + media.id, { method: 'DELETE' }),
+        env,
+        auth(who),
+        media.id,
+      ),
     )
   await expect(remove(bob)).rejects.toMatchObject({ status: 404 })
   await expect(remove(alice)).rejects.toMatchObject({ status: 409 })
@@ -223,7 +231,9 @@ it('serves media publicly only once a referencing post is due or sent', async ()
   expect(response.headers.get('Content-Security-Policy')).toContain('sandbox')
   expect(new Uint8Array(await response.arrayBuffer())).toEqual(png.slice(0, 8))
   // A different extension is not the same media.
-  expect((await servePublicSocialMedia(new Request(media.url), env, media.id, 'mp4')).status).toBe(404)
+  expect((await Fx.run(servePublicSocialMedia(new Request(media.url), env, media.id, 'mp4'))).status).toBe(
+    404,
+  )
   // The worker routes the public path without a session and ignores cookies.
   const routed = await worker.fetch(new Request(media.url, { headers: { Cookie: 'session=forged' } }), env)
   expect(routed.status).toBe(200)
@@ -239,19 +249,19 @@ it('prunes unreferenced uploads after a day and published media after the retent
   ])
   const day = 24 * 60 * 60_000
   const now = Date.now()
-  await pruneSocialMedia(env, { posts }, now)
+  await Fx.run(pruneSocialMedia(env, { posts }, now))
   expect(await count()).toBe(3)
-  await pruneSocialMedia(env, { posts }, now + day + 1)
+  await Fx.run(pruneSocialMedia(env, { posts }, now + day + 1))
   expect(await count()).toBe(2)
   expect(await env.FILES.get('social/' + orphan.id)).toBeNull()
-  await pruneSocialMedia(env, { posts }, now + 31 * day)
+  await Fx.run(pruneSocialMedia(env, { posts }, now + 31 * day))
   expect(await count()).toBe(1)
   expect(await env.FILES.get('social/' + published.id)).toBeNull()
   expect(await env.FILES.get('social/' + draft.id)).not.toBeNull()
   // Removing media from a draft starts the grace period; reattaching it cancels it.
-  await pruneSocialMedia(env, { posts: [] }, now + 32 * day)
-  await pruneSocialMedia(env, { posts }, now + 32 * day + 1)
-  await pruneSocialMedia(env, { posts }, now + 40 * day)
+  await Fx.run(pruneSocialMedia(env, { posts: [] }, now + 32 * day))
+  await Fx.run(pruneSocialMedia(env, { posts }, now + 32 * day + 1))
+  await Fx.run(pruneSocialMedia(env, { posts }, now + 40 * day))
   expect(await count()).toBe(1)
 })
 
@@ -265,23 +275,25 @@ it('rotates retention checks past a full batch of uploads', async () => {
   )
     .bind(now)
     .run()
-  await pruneSocialMedia(env, { posts: [] }, now)
+  await Fx.run(pruneSocialMedia(env, { posts: [] }, now))
   expect(await count()).toBe(251)
-  await pruneSocialMedia(env, { posts: [] }, now + 60000)
+  await Fx.run(pruneSocialMedia(env, { posts: [] }, now + 60000))
   expect(await count()).toBe(250)
 })
 
 it('fails a scheduled post whose uploaded media was removed instead of sending it', async () => {
   const media = await upload()
   await savePosts([post(media)])
-  expect(await hostedSocialMediaError(env, posts[0])).toBeUndefined()
+  expect(await Fx.run(hostedSocialMediaError(env, posts[0]))).toBeUndefined()
   await env.FILES.delete('social/' + media.id)
   await env.DB.prepare('DELETE FROM social_media').run()
-  expect(await hostedSocialMediaError(env, posts[0])).toContain('no longer available')
+  expect(await Fx.run(hostedSocialMediaError(env, posts[0]))).toContain('no longer available')
   const workspace = { posts: [...posts] }
-  await dispatchSocialPosts(env, workspace, async (update) => {
-    Object.assign(workspace, await update(workspace))
-  })
+  await Fx.run(
+    dispatchSocialPosts(env, workspace, async (update) => {
+      Object.assign(workspace, await update(workspace))
+    }),
+  )
   expect(workspace.posts[0]).toMatchObject({
     status: 'failed',
     error: expect.stringContaining('Upload it again'),

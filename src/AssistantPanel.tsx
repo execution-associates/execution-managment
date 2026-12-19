@@ -10,7 +10,18 @@ import {
   type LiveClient,
 } from './AIConnections'
 import type { PageProps } from './model'
-import { api, CopyButton, Modal } from './ui'
+import { http, run } from './client'
+import {
+  ApplyResult,
+  AssistantClientKey,
+  AssistantClientStatus,
+  AssistantStatus,
+  AssistantTurnId,
+  Ok,
+  Suggestion as SuggestionSchema,
+  SuggestionAnswer,
+} from './contracts'
+import { CopyButton, Modal } from './ui'
 import type { useAppearance } from './Appearance'
 import { makeStages } from './CRM'
 import { workflowTriggers } from './workflow-template'
@@ -20,16 +31,10 @@ import {
   parseSuggestion,
   systemPrompt,
   type ChatTurn,
-  type Gateway,
   type Suggestion,
 } from './assistant'
 
 type Mode = Connection | 'guided' | 'code' | 'paired'
-interface Status {
-  editable: boolean
-  pair: boolean
-  connections: Record<Gateway, { configured: boolean; model: string; saved: boolean }>
-}
 const modes = {
   guided: 'Copy to another chat',
   codex: 'Codex CLI',
@@ -117,7 +122,7 @@ export default function Assistant({
   const liveReady = !!client && live === client
   const route = client ? 'assistant/live' : 'assistant/pair'
   const provider = mode === 'openrouter' || mode === 'cheaperinference' ? mode : undefined
-  const [status, setStatus] = useState<Status>()
+  const [status, setStatus] = useState<AssistantStatus>()
   const [error, fail] = useState('')
   const [pending, busy] = useState(false)
   const [message, write] = useState(initialMessage)
@@ -153,7 +158,7 @@ export default function Assistant({
     pair(crypto.randomUUID())
   }
   const load = async () => {
-    const value = await api<Status>('assistant')
+    const value = await run(http.get(AssistantStatus, 'assistant'))
     setStatus(value)
     if (
       admin &&
@@ -186,9 +191,10 @@ export default function Assistant({
     let stopped = false
     const check = async () => {
       try {
-        const result = await api<{ client: LiveClient | null; online: boolean }>('assistant/client')
+        const result = await run(http.get(AssistantClientStatus, 'assistant/client'))
         if (stopped) return
-        setLive(result.online && result.client ? result.client : undefined)
+        const connected = result.client === 'claude' || result.client === 'codex' ? result.client : undefined
+        setLive(result.online ? connected : undefined)
         if (result.client === client && result.online) {
           sessionStorage.setItem(preference, client)
           setPairKey('')
@@ -214,12 +220,14 @@ export default function Assistant({
     let timer: number
     const poll = async () => {
       try {
-        const { answer } = await api<{ answer?: Suggestion }>(route, {
-          action: 'poll',
-          client,
-          code,
-          id: turn,
-        })
+        const { answer } = await run(
+          http.post(SuggestionAnswer, route, {
+            action: 'poll',
+            client,
+            code,
+            id: turn,
+          }),
+        )
         if (!active) return
         if (answer) {
           display(message.trim(), answer)
@@ -238,16 +246,16 @@ export default function Assistant({
     return () => {
       active = false
       clearTimeout(timer)
-      void api(route, { action: 'cancel', code, id: turn, client }).catch(() => {})
+      void run(http.post(Ok, route, { action: 'cancel', code, id: turn, client })).catch(() => {})
     }
   }, [turn, code, client, route])
-  async function act(run: () => Promise<void>) {
+  async function act(work: () => Promise<void>) {
     if (pending) return
     fail('')
     report('')
     busy(true)
     try {
-      await run()
+      await work()
     } catch (e) {
       fail((e as Error).message)
     } finally {
@@ -296,14 +304,16 @@ export default function Assistant({
     const quick = image || !admin ? undefined : localAppearance(request)
     if (quick) return display(request, quick)
     if (mode === 'paired' || client) {
-      const response = await api<{ id: string }>(route, {
-        action: 'ask',
-        client,
-        history: client ? history : undefined,
-        code,
-        message: request,
-        section,
-      })
+      const response = await run(
+        http.post(AssistantTurnId, route, {
+          action: 'ask',
+          client,
+          history: client ? history : undefined,
+          code,
+          message: request,
+          section,
+        }),
+      )
       wait(response.id)
       return
     }
@@ -317,19 +327,23 @@ export default function Assistant({
       )
       return
     }
-    const result = await api<Suggestion>('assistant', { provider, section, message: request, history, image })
+    const result = await run(
+      http.post(SuggestionSchema, 'assistant', { provider, section, message: request, history, image }),
+    )
     display(request, result)
   }
   async function apply() {
     if (!review) return
     if (review.team || !admin) {
       if (demo || hostedDemo) throw Error('Save team actions on your own installation.')
-      const result = await api<{ invitation?: { token: string } }>('assistant/apply', {
-        via: client || mode === 'paired' ? 'cli' : 'api',
-        confirm: true,
-        proposal: review,
-        memberId: target,
-      })
+      const result = await run(
+        http.post(ApplyResult, 'assistant/apply', {
+          via: client || mode === 'paired' ? 'cli' : 'api',
+          confirm: true,
+          proposal: review,
+          memberId: target,
+        }),
+      )
       if (result.invitation)
         setInvitation(
           new URL('/#invite=' + encodeURIComponent(result.invitation.token), location.origin).toString(),
@@ -471,7 +485,9 @@ export default function Assistant({
             code={pairKey}
             begin={() =>
               void act(async () => {
-                setPairKey((await api<{ key: string }>('assistant/client', { action: 'begin', client })).key)
+                setPairKey(
+                  (await run(http.post(AssistantClientKey, 'assistant/client', { action: 'begin', client }))).key,
+                )
               })
             }
           />
@@ -487,7 +503,9 @@ export default function Assistant({
             onSubmit={(e) => {
               e.preventDefault()
               void act(async () => {
-                await api('assistant/connection', { provider, model, key: secret })
+                await run(
+                  http.post(Ok, 'assistant/connection', { provider, model, key: secret }),
+                )
                 setSecret('')
                 await load()
                 configure(false)
@@ -542,7 +560,9 @@ export default function Assistant({
                       className="btn"
                       onClick={() =>
                         void act(async () => {
-                          await api('assistant/connection', { provider, remove: true })
+                          await run(
+                            http.post(Ok, 'assistant/connection', { provider, remove: true }),
+                          )
                           setSecret('')
                           sessionStorage.removeItem(preference)
                           await load()
@@ -640,7 +660,7 @@ export default function Assistant({
                         className="btn small"
                         onClick={() =>
                           void act(async () => {
-                            await api('assistant/client', { action: 'disconnect' })
+                            await run(http.post(Ok, 'assistant/client', { action: 'disconnect' }))
                             reset()
                             setLive(undefined)
                             sessionStorage.removeItem(preference)

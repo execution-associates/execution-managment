@@ -1,49 +1,23 @@
 import Recurring, { useRecurring } from './Recurring'
 import { useEffect, useState } from 'react'
 import { FileText, Plus, Trash2, Printer, Mail, ArrowUpRight } from 'lucide-react'
-import { type PageProps, type Deal } from '../model'
+import type { Deal, PageProps } from '../model'
 import ContactSelect from '../ContactSelect'
-import { api, Modal, Field, CopyButton } from '../ui'
+import { http, run } from '../client'
+import {
+  DealLinkPage,
+  IdResult,
+  InvoiceDetail as InvoiceDetailSchema,
+  InvoiceList as InvoiceListSchema,
+  type Invoice,
+  type InvoiceDetail as Details,
+  type InvoiceList as List,
+  type RecurringSeries as Series,
+} from '../contracts'
+import { Modal, Field, CopyButton } from '../ui'
 import './invoices.css'
 
 type Props = PageProps & { canWrite: boolean; revision: number; onChange: () => void }
-type Line = { description: string; qty: number; unit: number }
-type Invoice = {
-  id: string
-  number: number
-  issued: string | null
-  due: string
-  voided: string | null
-  total: number
-  paid: number
-  customer: string
-}
-type Details = {
-  invoice: Invoice & {
-    revision: number
-    contact_id: string
-    deal_id: string
-    issuer: string
-    email: string
-    items: Line[]
-    terms: string
-  }
-  receipts: {
-    id: string
-    cents: number
-    received: string
-    reference: string
-    stripe: string | null
-    reversed: string | null
-  }[]
-  payments: { id: string; cents: number; createdAt: string }[]
-  history: { at: string; action: string; actor: string; reason: string; revision: number }[]
-}
-type List = {
-  invoices: Invoice[]
-  count: number
-  summary: { outstanding: number; overdue: number; drafts: number; openCount: number; overdueCount: number }
-}
 const route = 'finance/invoices'
 const money = (n: number) => (n / 100).toLocaleString('en-US', { style: 'currency', currency: 'USD' })
 const amount = (s: string) => (/^\d+(\.\d{1,2})?$/.test(s) ? Math.round(Number(s) * 100) : 0)
@@ -84,7 +58,7 @@ export default function Invoices(props: Props) {
     warn('')
     const timer = setTimeout(
       () =>
-        api<List>(route + '?' + params, undefined, 'GET', controller.signal)
+        run(http.get(InvoiceListSchema, route + '?' + params, controller.signal))
           .then(
             (r) => {
               if (!controller.signal.aborted) setList(r)
@@ -241,7 +215,7 @@ function InvoiceDialog({
   onChange,
   me,
   demo,
-}: Props & { series: ReturnType<typeof useRecurring>['series']; id: string; close: () => void }) {
+}: Props & { series: Series[] | undefined; id: string; close: () => void }) {
   const [details, set] = useState<Details>(),
     [error, warn] = useState(''),
     [pending, busy] = useState(false)
@@ -260,7 +234,7 @@ function InvoiceDialog({
   const balance = i ? i.total - i.paid : 0
   const pipeline = me.role === 'admin' || me.access.includes('Pipeline')
   const fetchDetails = (signal?: AbortSignal) =>
-    api<Details>(route + '?id=' + encodeURIComponent(key), undefined, 'GET', signal)
+    run(http.get(InvoiceDetailSchema, route + '?id=' + encodeURIComponent(key), signal))
   useEffect(() => {
     if (id === 'new') return
     const controller = new AbortController()
@@ -278,11 +252,12 @@ function InvoiceDialog({
     setDealError('')
     if (!contact || !pipeline || action !== 'edit') return
     const controller = new AbortController()
-    api<{ deals: Deal[]; total: number }>(
-      'deals?limit=100&contactId=' + encodeURIComponent(contact),
-      undefined,
-      'GET',
-      controller.signal,
+    void run(
+      http.get(
+        DealLinkPage,
+        'deals?limit=100&contactId=' + encodeURIComponent(contact),
+        controller.signal,
+      ),
     ).then(
       (r) => {
         if (!controller.signal.aborted) {
@@ -321,32 +296,34 @@ function InvoiceDialog({
     busy(true)
     warn('')
     try {
-      await api(route, {
-        ...body,
+      await run(
+        http.post(IdResult, route, {
+          ...body,
         id: key,
         revision: i?.revision,
         action: action === 'edit' ? (i ? 'edit' : 'create') : action,
         ...(action === 'edit'
-          ? {
-              contactId: contact,
-              dealId: deal,
-              items: items.map((l) => ({
-                description: l.description,
-                qty: Number(l.qty),
-                unit: amount(l.price),
-              })),
-            }
-          : {}),
-        ...(action === 'receive'
-          ? {
-              stripe,
-              cents: stripe
-                ? details?.payments.find((p) => p.id === stripe)?.cents
-                : amount(String(body.amount)),
-            }
-          : {}),
-        ...(action === 'reverse' ? { receipt } : {}),
-      })
+                        ? {
+                            contactId: contact,
+                            dealId: deal,
+                            items: items.map((l) => ({
+                              description: l.description,
+                              qty: Number(l.qty),
+                              unit: amount(l.price),
+                            })),
+                          }
+                        : {}),
+                    ...(action === 'receive'
+                      ? {
+                          stripe,
+                          cents: stripe
+                            ? details?.payments.find((p) => p.id === stripe)?.cents
+                            : amount(String(body.amount)),
+                        }
+                      : {}),
+                    ...(action === 'reverse' ? { receipt } : {}),
+                  }),
+                )
       notify(
         {
           edit: 'Draft saved',
@@ -431,11 +408,14 @@ function InvoiceDialog({
                     type="button"
                     onClick={async () => {
                       try {
-                        const next = await api<{ deals: Deal[]; total: number }>(
-                          'deals?limit=100&offset=' +
-                            deals.length +
-                            '&contactId=' +
-                            encodeURIComponent(contact),
+                        const next = await run(
+                          http.get(
+                            DealLinkPage,
+                            'deals?limit=100&offset=' +
+                              deals.length +
+                              '&contactId=' +
+                              encodeURIComponent(contact),
+                          ),
                         )
                         options((prev) => (prev === deals ? [...prev, ...next.deals] : prev))
                         hasMore(deals.length + next.deals.length < next.total)

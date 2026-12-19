@@ -1,3 +1,5 @@
+import { Effect } from 'effect'
+import { attempt, query, run } from './effects'
 import { diagnosticDay, diagnosticKinds, parseSharedReport } from './diagnostics'
 import { HttpError, json, matchesSecret, readJson } from './http'
 
@@ -15,11 +17,11 @@ const acceptedDays = 3
 const reportLimit = 1_000_000
 const dayLength = 86_400_000
 
-async function receive(request: Request, env: ReceiverEnv) {
-  const report = parseSharedReport(await readJson(request, 4096))
+const receive = Effect.fn('Diagnostics.receive')(function* (request: Request, env: ReceiverEnv) {
+  const report = parseSharedReport(yield* attempt(() => readJson(request, 4096)))
   const today = diagnosticDay()
   if (!report || report.day > today || report.day < diagnosticDay(Date.now() - acceptedDays * dayLength)) {
-    throw new HttpError(400, 'Invalid report.')
+    return yield* new HttpError(400, 'Invalid report.')
   }
   const statements = diagnosticKinds.flatMap((kind) =>
     Object.entries(report.counts[kind]).map(([section, count]) =>
@@ -30,42 +32,58 @@ async function receive(request: Request, env: ReceiverEnv) {
       ).bind(report.day, kind, section, count, reportLimit),
     ),
   )
-  if (statements.length) await env.DB.batch(statements)
+  if (statements.length) yield* query(() => env.DB.batch(statements))
   return new Response(null, { status: 204, headers: { 'Cache-Control': 'no-store' } })
-}
+})
 
-async function aggregate(request: Request, env: ReceiverEnv) {
-  if (!env.READ_TOKEN || env.READ_TOKEN.length < 32) throw new HttpError(503, 'Reading is not configured.')
+const aggregate = Effect.fn('Diagnostics.aggregate')(function* (request: Request, env: ReceiverEnv) {
+  if (!env.READ_TOKEN || env.READ_TOKEN.length < 32)
+    return yield* new HttpError(503, 'Reading is not configured.')
   const [scheme, token = ''] = (request.headers.get('Authorization') ?? '').split(' ')
-  if (scheme !== 'Bearer' || !(await matchesSecret(token, env.READ_TOKEN))) {
-    throw new HttpError(401, 'Unauthorized.')
+  if (scheme !== 'Bearer' || !(yield* attempt(() => matchesSecret(token, env.READ_TOKEN)))) {
+    return yield* new HttpError(401, 'Unauthorized.')
   }
   const requested = Number(new URL(request.url).searchParams.get('days') ?? 30)
   const days = Number.isInteger(requested) && requested >= 1 && requested <= retentionDays ? requested : 30
-  const rows = await env.DB.prepare(
-    'SELECT day, kind, section, total, reports FROM usage WHERE day >= ? ORDER BY day, kind, section',
+  const rows = yield* query(() =>
+    env.DB.prepare(
+      'SELECT day, kind, section, total, reports FROM usage WHERE day >= ? ORDER BY day, kind, section',
+    )
+      .bind(diagnosticDay(Date.now() - (days - 1) * dayLength))
+      .all(),
   )
-    .bind(diagnosticDay(Date.now() - (days - 1) * dayLength))
-    .all()
   return json({ days, rows: rows.results })
-}
+})
 
 export default {
-  async fetch(request: Request, env: ReceiverEnv) {
-    try {
-      const { pathname } = new URL(request.url)
-      if (pathname === '/v1/report' && request.method === 'POST') return await receive(request, env)
-      if (pathname === '/v1/aggregate' && request.method === 'GET') return await aggregate(request, env)
-      return json({ error: 'Not found.' }, 404)
-    } catch (error) {
-      if (error instanceof HttpError) return json({ error: error.message }, error.status)
-      console.error('Diagnostics receiver failed.', error instanceof Error ? error.name : 'Unknown error')
-      return json({ error: 'The request could not be completed.' }, 500)
-    }
+  fetch(request: Request, env: ReceiverEnv) {
+    const { pathname } = new URL(request.url)
+    const handler =
+      pathname === '/v1/report' && request.method === 'POST'
+        ? receive
+        : pathname === '/v1/aggregate' && request.method === 'GET'
+          ? aggregate
+          : undefined
+    if (!handler) return Promise.resolve(json({ error: 'Not found.' }, 404))
+    return run(
+      handler(request, env).pipe(
+        Effect.catchTag('HttpError', (error) => Effect.succeed(json({ error: error.message }, error.status))),
+        Effect.catchCause(() =>
+          Effect.sync(() => {
+            console.error('Diagnostics receiver failed.')
+            return json({ error: 'The request could not be completed.' }, 500)
+          }),
+        ),
+      ),
+    )
   },
-  async scheduled(_event: unknown, env: ReceiverEnv) {
-    await env.DB.prepare('DELETE FROM usage WHERE day < ?')
-      .bind(diagnosticDay(Date.now() - retentionDays * dayLength))
-      .run()
+  scheduled(_event: unknown, env: ReceiverEnv) {
+    return run(
+      query(() =>
+        env.DB.prepare('DELETE FROM usage WHERE day < ?')
+          .bind(diagnosticDay(Date.now() - retentionDays * dayLength))
+          .run(),
+      ).pipe(Effect.asVoid),
+    )
   },
 }

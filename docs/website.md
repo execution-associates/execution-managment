@@ -46,22 +46,15 @@ Replace the example domains below with hostnames you control. Check where each d
 
 ### Cloudflare Workers
 
-Start with a running installation from the [Cloudflare deployment guide](cloudflare.md). In the existing `wrangler.jsonc`, merge the following entries into `vars` and `routes`. Keep the existing Worker name, D1 and R2 bindings, asset directory, secrets and any unrelated configuration.
+Start with a running installation from the [Cloudflare deployment guide](cloudflare.md). In the same stage's private `deploy.env`, set:
 
-```json
-{
-  "vars": {
-    "PUBLIC_URL": "https://crm.example.com",
-    "WEBSITE_ORIGIN": "https://example.com"
-  },
-  "routes": [
-    { "pattern": "crm.example.com", "custom_domain": true },
-    { "pattern": "example.com", "custom_domain": true }
-  ]
-}
+```dotenv
+APP_DOMAIN=crm.example.com
+PUBLIC_URL=https://crm.example.com
+WEBSITE_ORIGIN=https://example.com
 ```
 
-For separate hostnames, change `assets.run_worker_first` to `true` so the Worker can restrict the public hostname before serving CRM assets. This increases [requests routed through the Worker](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/). For a single host, keep the repository defaults with `/site` and `/site/*` included. Apply D1 migrations before deploying the updated Worker. Custom Domains require a Cloudflare zone you control and manage DNS records and HTTPS certificates for the Worker. Check existing records for conflicts before attaching the domains. [Cloudflare Workers Custom Domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)
+With two hosts the stack attaches the second hostname as an alias and sends all requests through the Worker so the public hostname cannot serve CRM assets. This increases [requests routed through the Worker](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/). For a single host omit `WEBSITE_ORIGIN` and use `/site`. Review `npm run cf:plan` for DNS conflicts before deploying.
 
 ### VM or Docker Compose
 

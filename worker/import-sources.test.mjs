@@ -1,3 +1,4 @@
+import * as Fx from './effects'
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
 import {mkdtempSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
@@ -16,7 +17,7 @@ let directory,env,calls,routes
 const admin={member:{role:'admin'},state:{},sessionHash:'x'}
 const json=(body,status=200,headers={})=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json',...headers}})
 function post(body,{auth=admin,headers={},method='POST',path='/api/import/source',e=env}={}){
- return importSourceRoute(new Request(origin+path,{method,headers:{'Content-Type':'application/json',...headers},body:method==='GET'?undefined:JSON.stringify(body)}),e,auth)
+ return Fx.run(importSourceRoute(new Request(origin+path,{method,headers:{'Content-Type':'application/json',...headers},body:method==='GET'?undefined:JSON.stringify(body)}),e,auth))
 }
 const failure=async(promise)=>{try{await promise}catch(error){return error}throw new Error('expected a rejection')}
 const stored=async()=>JSON.stringify(await env.DB.prepare('SELECT * FROM provider_credentials').all())
@@ -56,7 +57,7 @@ it('rejects non-admins, cross-origin calls, other methods and malformed bodies b
  expect((await failure(post({action:'status',source:'hubspot'},{path:'/api/import/other'}))).status).toBe(404)
  expect((await failure(post({action:'status',source:'salesforce'}))).status).toBe(400)
  expect((await failure(post({action:'delete',source:'hubspot'}))).status).toBe(400)
- expect((await failure(importSourceRoute(new Request(origin+'/api/import/source',{method:'POST',body:'x'}),env,admin))).status).toBe(415)
+ expect((await failure(Fx.run(importSourceRoute(new Request(origin+'/api/import/source',{method:'POST',body:'x'}),env,admin)))).status).toBe(415)
  expect(calls).toHaveLength(0)
 })
 

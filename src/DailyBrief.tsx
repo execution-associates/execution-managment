@@ -2,7 +2,9 @@ import { useState, useEffect } from 'react'
 import { useDraft, clientNames } from './use-draft'
 import { createPortal } from 'react-dom'
 import { ArrowUpRight, CalendarClock, Check } from 'lucide-react'
-import { Modal, CopyButton, api } from './ui'
+import { http, run } from './client'
+import { BriefingDeals } from './contracts'
+import { Modal, CopyButton } from './ui'
 import { has } from './dashboard'
 import type { PageProps, CalendarEvent } from './model'
 import {
@@ -55,7 +57,7 @@ export default function DailyBrief({ data, me, go, demo, save, onClose }: Props)
     warn(false)
     load(true)
     setRemote([])
-    void api<QuietDeal[]>('briefing?days=' + rule.days, undefined, 'GET', c.signal)
+    void run(http.get(BriefingDeals, 'briefing?days=' + rule.days, c.signal))
       .then((v) => {
         if (!c.signal.aborted) setRemote(v)
       })

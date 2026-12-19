@@ -1,6 +1,13 @@
 import { useEffect, useState } from 'react'
 import { FileSpreadsheet, Link2, Download } from 'lucide-react'
-import { api, CopyButton, sessionFetch } from '../ui'
+import { http, run, sendResponse } from '../client'
+import {
+  FileWriteResult,
+  Ok,
+  ReportFeedCreated,
+  ReportFeeds,
+} from '../contracts'
+import { CopyButton } from '../ui'
 import { hostedDemo } from '../AIConnections'
 import { officeHref } from '../drive'
 import { periods, type Card, type Row } from './spec'
@@ -55,7 +62,7 @@ function Connections({ card }: { card?: Card }) {
   const signature = JSON.stringify(card)
   useEffect(() => {
     const controller = new AbortController()
-    void api<{ feeds: Feed[] }>('reports/feeds', undefined, 'GET', controller.signal)
+    void run(http.get(ReportFeeds, 'reports/feeds', controller.signal))
       .then((value) => list(value.feeds))
       .catch((e) => {
         if (!controller.signal.aborted) fail(message(e))
@@ -69,12 +76,14 @@ function Connections({ card }: { card?: Card }) {
     fail('')
     try {
       if (id) {
-        await api('reports/feeds', { action: 'revoke', id })
+        await run(http.post(Ok, 'reports/feeds', { action: 'revoke', id }))
         list((current) => current.filter((f) => f.id !== id))
         if (issued?.feed.id === id) reveal(undefined)
         revoke('')
       } else {
-        const result = await api<Created>('reports/feeds', { action: 'create', card, days })
+        const result = await run(
+          http.post(ReportFeedCreated, 'reports/feeds', { action: 'create', card, days }),
+        )
         reveal(result)
         check('')
         list((current) => [result.feed, ...current])
@@ -229,9 +238,14 @@ export default function ExportPanel({
       const body = new FormData()
       body.append('file', editable(ready, page))
       body.append('shared', 'false')
-      const res = await sessionFetch('/api/files', { method: 'POST', body })
-      const stored = (await res.json()) as { file?: { id: string }; error?: string }
-      if (!res.ok || !stored.file?.id) throw Error(stored.error || 'Could not create spreadsheet.')
+      const stored = await run(
+        sendResponse(
+          FileWriteResult,
+          '/api/files',
+          { method: 'POST', body },
+          'Could not create spreadsheet.',
+        ),
+      )
       created(stored.file.id)
       await refresh()
     } catch (e) {

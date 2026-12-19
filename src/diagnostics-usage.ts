@@ -1,4 +1,6 @@
 import { useEffect } from 'react'
+import { ApiError, request, run } from './client'
+import { DiagnosticsEvent } from './contracts'
 
 // Sends two kinds of event, each carrying only a module name: a module was opened, or an
 // unhandled error happened while it was open. Error messages, stacks and URLs are never read.
@@ -16,18 +18,21 @@ export function resumeDiagnostics() {
 
 function record(kind: 'view' | 'error', section: string) {
   if (stopped) return
-  fetch('/api/diagnostics/event', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ kind, section }),
-    credentials: 'same-origin',
-    keepalive: true,
-  })
-    .then(async (response) => {
+  void run(
+    request(DiagnosticsEvent, 'diagnostics/event', {
+      method: 'POST',
+      body: { kind, section },
+      keepalive: true,
+      session: false,
+    }),
+  )
+    .then((result) => {
       // Stop for this page when recording is off, unavailable or the session has ended.
-      if (!response.ok || ((await response.json()) as { enabled?: boolean }).enabled === false) stopped = true
+      if (!result.enabled) stopped = true
     })
-    .catch(() => {})
+    .catch((reason: unknown) => {
+      if (reason instanceof ApiError && reason.status > 0) stopped = true
+    })
 }
 
 /** Counts module usage for a signed-in member. Pass `active: false` in the sample workspace. */

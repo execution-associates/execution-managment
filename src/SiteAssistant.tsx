@@ -1,9 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
+import { Effect } from 'effect'
 import { Sparkles, Undo2 } from 'lucide-react'
-import { api, Field } from './ui'
+import { http, run } from './client'
+import {
+  AssistantClientStatus,
+  AssistantStatus,
+  AssistantTurnId,
+  Ok,
+  PageAnswer as PageAnswerSchema,
+  PageAnswerResponse,
+} from './contracts'
+import { Field } from './ui'
 import { gateways, type ChatTurn, type Gateway } from './assistant'
-import { hostedDemo, type Connection, type LiveClient } from './AIConnections'
-import { pageCopy, targets, type PageAnswer } from './site-edit'
+import { hostedDemo, type Connection } from './AIConnections'
+import { pageCopy, targets } from './site-edit'
 import type { WebsiteDraft } from './website-template'
 
 const labels = { ...gateways, codex: 'Codex CLI', claude: 'Claude Code' }
@@ -48,24 +58,26 @@ export default function SiteAssistant({
   useEffect(() => {
     if (demo || connecting || hostedDemo) return
     let current = true
-    Promise.all([
-      api<{ connections: Record<Gateway, { configured: boolean }> }>('assistant'),
-      api<{ online: boolean; client: LiveClient | null }>('assistant/client'),
-    ])
-      .then(([result, cli]) => {
+    void run(
+      Effect.gen(function* () {
+        const [result, cli] = yield* Effect.all([
+          http.get(AssistantStatus, 'assistant'),
+          http.get(AssistantClientStatus, 'assistant/client'),
+        ])
         if (!current) return
         const choices: Connection[] = (Object.keys(gateways) as Gateway[]).filter(
           (p) => result.connections[p]?.configured,
         )
-        if (cli.online && cli.client) choices.unshift(cli.client)
+        if (cli.online && (cli.client === 'claude' || cli.client === 'codex'))
+          choices.unshift(cli.client)
         available(choices)
         const selected = choices.find((p) => p === sessionStorage.getItem('crm.chat.' + member)) ?? choices[0]
         choose(selected)
         update([])
-      })
-      .catch((e) => {
-        if (current) fail(e.message)
-      })
+      }),
+    ).catch((e) => {
+      if (current) fail(e instanceof Error ? e.message : 'AI connections could not be loaded.')
+    })
     return () => {
       current = false
     }
@@ -80,7 +92,10 @@ export default function SiteAssistant({
     const stop = () => {
       stopped = true
       controller.abort()
-      if (turn) void api('assistant/live', { client: provider, action: 'cancel', id: turn }).catch(() => {})
+      if (turn)
+        void run(
+          http.post(Ok, 'assistant/live', { client: provider, action: 'cancel', id: turn }),
+        ).catch(() => {})
     }
     cancel.current = stop
     fail('')
@@ -88,29 +103,41 @@ export default function SiteAssistant({
     busy(true)
     lock(true)
     try {
-      let result: PageAnswer | undefined
-      if (provider === 'codex' || provider === 'claude') {
-        turn = (await api<{ id: string }>('assistant/live', { action: 'ask', client: provider, ...context }))
-          .id
-        if (stopped) {
-          stop()
-          return
-        }
-        for (let i = 0; i < 60 && !stopped && !result; i++) {
-          await new Promise((resolve) => setTimeout(resolve, 2000))
-          if (stopped) return
-          result = (
-            await api<{ answer?: PageAnswer }>(
-              'assistant/live',
-              { action: 'poll', id: turn, client: provider },
-              'POST',
-              controller.signal,
-            )
-          ).answer
-        }
-        if (!result && !stopped)
-          throw Error('No reply in two minutes. Check that the CLI runner is still open.')
-      } else result = await api<PageAnswer>('assistant', { provider, ...context }, 'POST', controller.signal)
+      const result = await run(
+        Effect.gen(function* () {
+          if (provider === 'codex' || provider === 'claude') {
+            const asked = yield* http.post(AssistantTurnId, 'assistant/live', {
+              action: 'ask',
+              client: provider,
+              ...context,
+            })
+            turn = asked.id
+            if (stopped) return undefined
+            for (let i = 0; i < 60 && !stopped; i++) {
+              yield* Effect.sleep(2000)
+              if (stopped) return undefined
+              const polled = yield* http.post(
+                PageAnswerResponse,
+                'assistant/live',
+                { action: 'poll', id: turn, client: provider },
+                controller.signal,
+              )
+              if (polled.answer) return polled.answer
+            }
+            if (!stopped)
+              return yield* Effect.fail(
+                new Error('No reply in two minutes. Check that the CLI runner is still open.'),
+              )
+            return undefined
+          }
+          return yield* http.post(
+            PageAnswerSchema,
+            'assistant',
+            { provider, ...context },
+            controller.signal,
+          )
+        }),
+      )
       if (stopped || !active.current || !result) return
       update(
         [

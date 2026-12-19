@@ -1,3 +1,4 @@
+import { Schema } from 'effect'
 import { sendGmail } from './gmail'
 import { equalDigest, readBody, toHex } from './http'
 
@@ -47,16 +48,16 @@ export interface ProviderEnv {
 
 export type MessageProvider = 'cloudflare' | 'twilio' | 'textlink' | 'resend' | 'gmail'
 
-type FailureKind = 'permanent' | 'retry' | 'uncertain'
+const FailureKind = Schema.Literals(['permanent', 'retry', 'uncertain'])
+type FailureKind = typeof FailureKind.Type
 
-export class ProviderError extends Error {
-  constructor(
-    message: string,
-    readonly status = 502,
-    readonly kind: FailureKind = 'permanent',
-  ) {
-    super(message)
-    this.name = 'ProviderError'
+export class ProviderError extends Schema.TaggedError<ProviderError>()('ProviderError', {
+  message: Schema.String,
+  status: Schema.Int,
+  kind: FailureKind,
+}) {
+  constructor(message: string, status = 502, kind: FailureKind = 'permanent') {
+    super({ message, status, kind })
   }
 }
 

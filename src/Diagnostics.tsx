@@ -1,21 +1,16 @@
 import { useEffect, useState } from 'react'
+import type { Effect } from 'effect'
+import type { HttpClient } from 'effect/http'
 import { Activity, Download, ExternalLink, Trash2 } from 'lucide-react'
-import { CopyButton, Toggle, api } from './ui'
+import { CopyButton, Toggle } from './ui'
+import { http, run, type ClientError } from './client'
+import { DiagnosticsSummary } from './contracts'
 import { resumeDiagnostics } from './diagnostics-usage'
 import './diagnostics.css'
 
 export { useDiagnostics } from './diagnostics-usage'
 
-type Module = { section: string; views: number; errors: number; views7: number; errors7: number }
-type Summary = {
-  enabled: boolean
-  share: boolean
-  collector: string | null
-  days: number
-  modules: Module[]
-  report: Record<string, unknown>
-  shared: Record<string, unknown> | null
-}
+type Module = DiagnosticsSummary['modules'][number]
 
 // The issue form opens empty apart from this fixed text. The administrator pastes the report
 // and submits it personally, so nothing leaves the installation by following the link.
@@ -35,7 +30,7 @@ const sampleModules: Module[] = [
   ['Workflows', 17, 1, 6, 0],
 ].map(([section, views, errors, views7, errors7]) => ({ section, views, errors, views7, errors7 }) as Module)
 
-function sample(enabled: boolean, share: boolean): Summary {
+function sample(enabled: boolean, share: boolean): DiagnosticsSummary {
   const modules = enabled ? sampleModules : []
   return {
     enabled,
@@ -62,7 +57,7 @@ function sample(enabled: boolean, share: boolean): Summary {
 }
 
 export default function Diagnostics({ demo }: { demo: boolean }) {
-  const [loaded, setLoaded] = useState<Summary | null>(null)
+  const [loaded, setLoaded] = useState<DiagnosticsSummary | null>(null)
   const [preview, setPreview] = useState({ enabled: true, share: false })
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -72,7 +67,7 @@ export default function Diagnostics({ demo }: { demo: boolean }) {
   useEffect(() => {
     if (demo) return
     let current = true
-    api<Summary>('diagnostics')
+    void run(http.get(DiagnosticsSummary, 'diagnostics'))
       .then((result) => current && setLoaded(result))
       .catch((reason: Error) => current && setError(reason.message))
     return () => {
@@ -80,11 +75,13 @@ export default function Diagnostics({ demo }: { demo: boolean }) {
     }
   }, [demo])
 
-  async function change(request: () => Promise<Summary>) {
+  async function change(
+    request: Effect.Effect<DiagnosticsSummary, ClientError, HttpClient.HttpClient>,
+  ) {
     setBusy(true)
     setError('')
     try {
-      const result = await request()
+      const result = await run(request)
       setLoaded(result)
       if (result.enabled) resumeDiagnostics()
     } catch (reason) {
@@ -95,11 +92,11 @@ export default function Diagnostics({ demo }: { demo: boolean }) {
   }
   function configure(next: { enabled?: boolean; share?: boolean }) {
     if (demo) setPreview((previous) => ({ ...previous, ...next }))
-    else void change(() => api<Summary>('diagnostics/settings', next))
+    else void change(http.post(DiagnosticsSummary, 'diagnostics/settings', next))
   }
   function clear() {
     setConfirming(false)
-    if (!demo) void change(() => api<Summary>('diagnostics', undefined, 'DELETE'))
+    if (!demo) void change(http.delete(DiagnosticsSummary, 'diagnostics'))
   }
 
   if (!data) {

@@ -1,23 +1,23 @@
 import { useEffect, useState, type FormEvent } from 'react'
+import { Effect } from 'effect'
 import { BookOpen, Download, Plus, RotateCcw, X } from 'lucide-react'
-import { Modal, api } from '../ui'
+import { http, run } from '../client'
+import {
+  LedgerAccountCreated,
+  LedgerAccounts,
+  LedgerJournal,
+  LedgerSaved,
+  LedgerStatement,
+  type LedgerEntry,
+} from '../contracts'
+import { Modal } from '../ui'
 import { openingExample, readOpeningBalances } from './opening-balances'
 import './ledger.css'
 
-type Statement = Awaited<ReturnType<typeof import('../../worker/ledger').ledgerSummary>>
+type Statement = LedgerStatement
 type Account = Pick<Statement['accounts'][number], 'code' | 'name' | 'type'>
-type Entry = {
-  id: string
-  memo: string
-  source: string
-  date: string
-  actor: string
-  created_at: string
-  reversal_of: string | null
-  reversed_by: string | null
-  lines: { account: string; cents: number }[]
-}
-type Journal = { entries: Entry[]; more: boolean; through: number }
+type Entry = LedgerEntry
+type Journal = LedgerJournal
 type Props = { mode: 'journal' | 'reports'; canWrite: boolean; revision: number; onChange: () => void }
 const base = 'finance/ledger/'
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
@@ -215,12 +215,14 @@ function OpeningImport({
     setBusy(true)
     warn('')
     try {
-      const { replayed } = await api<{ replayed?: boolean }>(base + 'opening', {
-        requestId,
-        date,
-        confirmed,
-        lines: preview.lines.map(({ account, cents }) => ({ account, cents })),
-      })
+      const { replayed } = await run(
+        http.post(LedgerSaved, base + 'opening', {
+          requestId,
+          date,
+          confirmed,
+          lines: preview.lines.map(({ account, cents }) => ({ account, cents })),
+        }),
+      )
       done(date, Boolean(replayed))
     } catch (err) {
       warn((err as Error).message)
@@ -389,14 +391,21 @@ function LedgerEditor({
     save(true)
     warn('')
     try {
-      if (edit === 'account') await api(base + 'accounts', input)
-      else if (reversal) await api(base + 'reverse', { ...input, id: reversal.id, requestId })
+      if (edit === 'account')
+        await run(http.post(LedgerAccountCreated, base + 'accounts', input))
+      else if (reversal)
+        await run(http.post(LedgerSaved, base + 'reverse', { ...input, id: reversal.id, requestId }))
       else
-        await api(base + 'journal', {
-          ...input,
-          requestId,
-          lines: lines.map((l) => ({ account: l.account, cents: cents(l.debit) - cents(l.credit) })),
-        })
+        await run(
+          http.post(LedgerSaved, base + 'journal', {
+            ...input,
+            requestId,
+            lines: lines.map((l) => ({
+              account: l.account,
+              cents: cents(l.debit) - cents(l.credit),
+            })),
+          }),
+        )
       done()
     } catch (err) {
       warn((err as Error).message)
@@ -572,23 +581,28 @@ export default function Ledger({ mode, canWrite, revision, onChange }: Props) {
   const [nonce, reload] = useState(0)
   useEffect(() => {
     const ctrl = new AbortController()
-    const load = <T,>(path: string) => api<T>(base + path, undefined, 'GET', ctrl.signal)
     const params = new URLSearchParams()
     if (from) params.set('from', from)
     if (to) params.set('to', to)
     setStatus({})
     async function refresh() {
       if (report) {
-        const summary = await load<Statement>('summary?' + params)
+        const summary = await run(
+          http.get(LedgerStatement, base + 'summary?' + params, ctrl.signal),
+        )
         if (!ctrl.signal.aborted) setStatus({ summary })
       } else {
         params.set('offset', String(offset))
         params.set('account', account)
-        const [{ accounts }, journal] = await Promise.all([
-          load<{ accounts: Account[] }>('accounts'),
-          load<Journal>('journal?' + params),
-        ])
-        if (!ctrl.signal.aborted) setStatus({ accounts, journal })
+        const result = await run(
+          Effect.all({
+            accounts: http
+              .get(LedgerAccounts, base + 'accounts', ctrl.signal)
+              .pipe(Effect.map((value) => value.accounts)),
+            journal: http.get(LedgerJournal, base + 'journal?' + params, ctrl.signal),
+          }),
+        )
+        if (!ctrl.signal.aborted) setStatus(result)
       }
     }
     void refresh().catch((err) => {
@@ -612,7 +626,7 @@ export default function Ledger({ mode, canWrite, revision, onChange }: Props) {
       let lineCount = 0
       for (;;) {
         params.set('offset', String(entries.length))
-        const batch = await api<Journal>(base + 'journal?' + params)
+        const batch = await run(http.get(LedgerJournal, base + 'journal?' + params))
         lineCount += batch.entries.reduce((n, e) => n + e.lines.length, 0)
         if (lineCount > 25000)
           throw new Error('Select a shorter date range to export up to 25,000 journal lines at a time.')

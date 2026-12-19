@@ -1,35 +1,48 @@
-import { financeRole } from './finance'
-import { draftDestination } from './tiktok-destination'
-import { permissions, type PersonalTool } from '../src/mcp-policy'
-import { identifyMember, recordCall, sharedEnabled } from './member-mcp'
-import { runPersonalTool } from './personal-tools'
-import { operationsData, operationQuestion } from './operations'
-import { agentReport } from './reports'
-import { interview, staging } from '../src/cutover'
-import { contactForEmail, contactPage, dealPage } from './records'
-import { providerFields, providerGuide, type Provider } from '../src/providers'
-import type { Contact, SetupProposal, Task } from '../src/model'
-import { HttpError, isObject, json, matchesSecret, readJson, requiredText } from './http'
-import { type Env, mutateWorkspace, requireWorkspace } from './platform'
+import { Effect, Result } from 'effect'
 import { draftRules, workflowSpec } from '../src/assistant'
-import { socialPlatforms, type SocialPlatform } from '../src/social'
-import { readSlackChannel } from './slack'
-import { pairedTool } from './paired'
-import { draftLandingPage } from './site'
+import { interview, staging } from '../src/cutover'
+import { permissions, type PersonalTool } from '../src/mcp-policy'
+import type { Contact, SetupProposal, SocialPost, Task, Workspace } from '../src/model'
 import { agentBrief, catalog, operationsGuide, reportGuide } from '../src/module-catalog'
+import { providerFields, providerGuide, type Provider } from '../src/providers'
+import { socialPlatforms, type SocialPlatform } from '../src/social'
 import { voiceGuide, voiceOptions } from '../src/voice'
+import { Bindings, attempt, guard, type RequestError } from './effects'
+import { financeRole } from './finance'
+import { HttpError, json, matchesSecret, readJson, requiredText } from './http'
+import {
+  callResult,
+  decodeRpcEnvelope,
+  decodeRpcParams,
+  decodeToolArguments,
+  isMcpVersion,
+  McpProtocolError,
+  parseRpcId,
+  protocolError,
+  selectProtocolVersion,
+  type McpTool,
+} from './mcp-protocol'
+import { identifyMemberEffect, recordCallEffect, sharedEnabledEffect, type PersonalGrant } from './member-mcp'
+import { operationQuestion, operationsData } from './operations'
+import { pairedTool } from './paired'
+import { runPersonalToolEffect } from './personal-tools'
+import { requireWorkspaceEffect, writeWorkspaceEffect, type Env, type WorkspaceState } from './platform'
+import { contactForEmail, contactPage, dealPage } from './records'
+import { agentReport } from './reports'
+import { draftLandingPage } from './site'
+import { readSlackChannel } from './slack'
+import { draftDestination } from './tiktok-destination'
 
-const versions = ['2025-11-25', '2025-06-18', '2025-03-26']
 const string = { type: 'string' }
 const stringArray = { type: 'array', items: string }
 
 function tool(
   name: string,
   description: string,
-  properties: Record<string, object> = {},
-  required: string[] = [],
+  properties: Record<string, unknown> = {},
+  required: readonly string[] = [],
   scope?: string,
-) {
+): McpTool {
   return {
     name,
     description,
@@ -38,7 +51,7 @@ function tool(
   }
 }
 
-const tools = [
+const tools: McpTool[] = [
   tool(
     'module_catalog',
     'Browse available kits, extensions and their capabilities. No installation.',
@@ -268,7 +281,7 @@ const tools = [
   ),
 ]
 
-function personalDefinition(name: PersonalTool) {
+function personalDefinition(name: PersonalTool): McpTool {
   const label =
     permissions[name].label +
     (name === 'draft_workflows'
@@ -336,15 +349,16 @@ function personalDefinition(name: PersonalTool) {
     case 'draft_workflows':
     case 'operations_summary':
     case 'run_report': {
-      const schema = tools.find((t) => t.name === name)!.inputSchema
-      return tool(name, label, schema.properties, schema.required)
+      const source = tools.find((item) => item.name === name)
+      if (!source) throw new Error('Missing tool schema for ' + name)
+      return tool(name, label, source.inputSchema.properties, source.inputSchema.required)
     }
     default:
       return tool(name, label)
   }
 }
 
-function availableTools(env: Env) {
+function availableTools(env: Env): McpTool[] {
   const scopes = new Set(env.MCP_SCOPES?.split(/[\s,]+/) ?? [])
   return tools.filter((item) => !item.scope || scopes.has(item.scope))
 }
@@ -360,69 +374,100 @@ function textItems(input: unknown, label: string, maxItems: number) {
   return input.map((item) => requiredText(item, label, 200))
 }
 
-function callResult(result: unknown, isError = false) {
-  return { content: [{ type: 'text', text: JSON.stringify(result) }], ...(isError ? { isError: true } : {}) }
+function isSocialPlatform(value: unknown): value is SocialPlatform {
+  return typeof value === 'string' && Object.hasOwn(socialPlatforms, value)
 }
 
-async function runTool(env: Env, name: string, args: Record<string, unknown>, origin: string) {
+function isProvider(value: unknown): value is Provider {
+  return typeof value === 'string' && Object.hasOwn(providerFields, value)
+}
+
+const mutateWorkspaceEffect = (
+  update: (workspace: Workspace) => Effect.Effect<Partial<Workspace>, RequestError>,
+): Effect.Effect<WorkspaceState, RequestError, Bindings> =>
+  Effect.gen(function* () {
+    for (let attemptIndex = 0; attemptIndex < 4; attemptIndex++) {
+      const current = yield* requireWorkspaceEffect()
+      const patch = yield* update(current.workspace)
+      if (!Object.keys(patch).length) return current
+      const written = yield* writeWorkspaceEffect(current, { ...current.workspace, ...patch })
+      if (written) return written
+    }
+    return yield* Effect.fail(new HttpError(409, 'The workspace changed. Try again.'))
+  })
+
+const runToolEffect = Effect.fn('mcp.runTool')(function* (
+  name: string,
+  args: Record<string, unknown>,
+  origin: string,
+) {
+  const env = yield* Bindings
   if (name === 'module_catalog')
-    return callResult(catalog.map(({ id, name, summary, category }) => ({ id, name, summary, category })))
+    return catalog.map(({ id, name, summary, category }) => ({ id, name, summary, category }))
   if (name === 'module_guide') {
     const item = catalog.find((m) => m.id === args.id)
-    if (!item) throw new HttpError(400, 'Unknown module ID.')
-    return callResult({ instructions: agentBrief(item), url: origin + '/agent/modules/' + item.id })
+    if (!item) return yield* Effect.fail(new HttpError(400, 'Unknown module ID.'))
+    return { instructions: agentBrief(item), url: origin + '/agent/modules/' + item.id }
   }
-  if (name === 'draft_landing_page') return callResult(await draftLandingPage(env, args))
+  if (name === 'draft_landing_page') return yield* draftLandingPage(env, args)
   if (name === 'studio_read' || name === 'studio_reply')
-    return callResult(await pairedTool(env, args, name === 'studio_reply'))
-  if (name === 'read_slack_channel') return callResult(await readSlackChannel(env))
+    return yield* pairedTool(env, args, name === 'studio_reply')
+  if (name === 'read_slack_channel') return yield* attempt(() => readSlackChannel(env))
   if (name === 'draft_workflows') {
-    const state = await mutateWorkspace(env, (workspace) => {
-      try {
-        return { rules: [...workspace.rules, ...draftRules(args.rules, workspace)] }
-      } catch {
-        throw new HttpError(400, 'Invalid workflow draft. Check the workflow schema and fields.')
-      }
-    })
-    return callResult({
+    let added = 0
+    const state = yield* mutateWorkspaceEffect((workspace) =>
+      guard(() => {
+        try {
+          const rules = draftRules(args.rules, workspace)
+          added = rules.length
+          return { rules: [...workspace.rules, ...rules] }
+        } catch {
+          throw new HttpError(400, 'Invalid workflow draft. Check the workflow schema and fields.')
+        }
+      }),
+    )
+    return {
       status: 'paused',
-      ids: state.workspace.rules.slice(-(args.rules as unknown[]).length).map((r) => r.id),
-    })
+      ids: state.workspace.rules.slice(-added).map((r) => r.id),
+    }
   }
   if (name === 'draft_social_post') {
-    if (typeof args.platform !== 'string' || !Object.hasOwn(socialPlatforms, args.platform))
-      throw new HttpError(400, 'Select a supported platform.')
-    const post = {
+    const platform = args.platform
+    if (!isSocialPlatform(platform))
+      return yield* Effect.fail(new HttpError(400, 'Select a supported platform.'))
+    const destination = yield* attempt(() => draftDestination(env, args))
+    const text = yield* guard(() => requiredText(args.text, 'caption', 2200))
+    const post: SocialPost = {
       id: crypto.randomUUID(),
-      status: 'draft' as const,
-      platform: args.platform as SocialPlatform,
-      ...(await draftDestination(env, args)),
-      text: requiredText(args.text, 'caption', 2200),
+      status: 'draft',
+      platform,
+      ...destination,
+      text,
       scheduledAt: new Date().toISOString(),
       fileId: '',
     }
-    await mutateWorkspace(env, (workspace) => ({ posts: [...workspace.posts, post] }))
-    return callResult({ status: 'draft', id: post.id })
+    yield* mutateWorkspaceEffect((workspace) => Effect.succeed({ posts: [...workspace.posts, post] }))
+    return { status: 'draft', id: post.id }
   }
   if (name === 'integration_setup') {
     if (args.provider === 'operations')
-      return callResult({
+      return {
         url: origin + '/#Overview',
         instructions: operationsGuide,
         aggregateTool: availableTools(env).some((t) => t.name === 'operations_summary')
           ? 'operations_summary'
           : 'Requires an explicit operations:read grant.',
-      })
+      }
     if (args.provider === 'reports')
-      return callResult({
+      return {
         url: origin + '/#Overview',
         instructions: reportGuide,
         aggregateTool: availableTools(env).some((t) => t.name === 'run_report')
           ? 'run_report'
           : 'Requires a separate reports:read grant for workspace-wide totals.',
-      })
+      }
     if (args.provider === 'import')
-      return callResult({
+      return {
         url: origin + '/#Contacts',
         instructions: [
           interview,
@@ -432,15 +477,15 @@ async function runTool(env: Env, name: string, args: Record<string, unknown>, or
           'Map source IDs, contact references, custom fields and stages. Preview a sample and review duplicate and consent rules with the admin. Use the import wizard for bulk writes. Import contacts before deals.',
           'Afterward check totals, stage outcomes and representative links. Draft supported follow-ups paused for review. Do not activate messages or assume consent.',
         ],
-      })
+      }
     const voice = voiceOptions.find((p) => args.provider === 'voice-' + p)
-    if (voice) return callResult(voiceGuide(voice, origin))
-    if (typeof args.provider !== 'string' || !Object.hasOwn(providerFields, args.provider))
-      throw new HttpError(400, 'Choose an available provider.')
-    return callResult(providerGuide(args.provider as Provider, origin))
+    if (voice) return yield* guard(() => voiceGuide(voice, origin))
+    const provider = args.provider
+    if (!isProvider(provider)) return yield* Effect.fail(new HttpError(400, 'Choose an available provider.'))
+    return yield* guard(() => providerGuide(provider, origin))
   }
   if (name === 'workspace_schema')
-    return callResult({
+    return {
       records: {
         contact: [
           'id',
@@ -460,26 +505,26 @@ async function runTool(env: Env, name: string, args: Record<string, unknown>, or
         setup: ['company', 'pipeline', 'stages', 'questions'],
       },
       toolNames: availableTools(env).map((item) => item.name),
-    })
+    }
 
   if (name === 'propose_onboarding') {
-    const stages = textItems(args.stages, 'stages', 20)
-    if (!stages.length) throw new HttpError(400, 'Include at least one stage.')
-    const proposal: SetupProposal = {
-      company: requiredText(args.company, 'company', 200),
-      pipeline: requiredText(args.pipeline, 'pipeline', 150),
-      stages,
-      questions: args.questions === undefined ? [] : textItems(args.questions, 'questions', 12),
-    }
-    await mutateWorkspace(env, (workspace) => {
-      if (workspace.proposal) throw new HttpError(409, 'An onboarding proposal is already awaiting review.')
-      return { proposal }
+    const stages = yield* guard(() => textItems(args.stages, 'stages', 20))
+    if (!stages.length) return yield* Effect.fail(new HttpError(400, 'Include at least one stage.'))
+    const company = yield* guard(() => requiredText(args.company, 'company', 200))
+    const pipeline = yield* guard(() => requiredText(args.pipeline, 'pipeline', 150))
+    const questions =
+      args.questions === undefined ? [] : yield* guard(() => textItems(args.questions, 'questions', 12))
+    const proposal: SetupProposal = { company, pipeline, stages, questions }
+    yield* mutateWorkspaceEffect((workspace) => {
+      if (workspace.proposal)
+        return Effect.fail(new HttpError(409, 'An onboarding proposal is already awaiting review.'))
+      return Effect.succeed({ proposal })
     })
-    return callResult({ status: 'pending_review', proposal })
+    return { status: 'pending_review', proposal }
   }
 
   if (name === 'create_contact') {
-    const contact: Contact = {
+    const contact = yield* guard((): Contact => ({
       id: crypto.randomUUID(),
       name: requiredText(args.name, 'name', 200),
       company: optionalText(args.company, 'company'),
@@ -488,22 +533,23 @@ async function runTool(env: Env, name: string, args: Record<string, unknown>, or
       notes: optionalText(args.notes, 'notes', 3_000),
       smsConsent: false,
       emailConsent: false,
-    }
-    await mutateWorkspace(env, async (workspace) => {
-      if (
-        contact.email &&
-        (workspace.contacts.some((item) => item.email.toLowerCase() === contact.email.toLowerCase()) ||
-          (await contactForEmail(env, contact.email)))
-      ) {
-        throw new HttpError(409, 'A contact with this email address already exists.')
-      }
-      return { contacts: [...workspace.contacts, contact] }
-    })
-    return callResult(contact)
+    }))
+    yield* mutateWorkspaceEffect((workspace) =>
+      Effect.gen(function* () {
+        if (contact.email) {
+          if (workspace.contacts.some((item) => item.email.toLowerCase() === contact.email.toLowerCase()))
+            return yield* Effect.fail(new HttpError(409, 'A contact with this email address already exists.'))
+          if (yield* contactForEmail(env, contact.email))
+            return yield* Effect.fail(new HttpError(409, 'A contact with this email address already exists.'))
+        }
+        return { contacts: [...workspace.contacts, contact] }
+      }),
+    )
+    return contact
   }
 
   if (name === 'create_task') {
-    const task: Task = {
+    const task = yield* guard((): Task => ({
       id: crypto.randomUUID(),
       title: requiredText(args.title, 'title', 200),
       projectId: requiredText(args.projectId, 'project ID', 100),
@@ -511,28 +557,31 @@ async function runTool(env: Env, name: string, args: Record<string, unknown>, or
       due: optionalText(args.due, 'due date', 32),
       done: false,
       milestone: false,
-    }
-    if (task.due && !/^\d{4}-\d{2}-\d{2}$/.test(task.due)) throw new HttpError(400, 'Dates use YYYY-MM-DD.')
-    await mutateWorkspace(env, (workspace) => {
+    }))
+    if (task.due && !/^\d{4}-\d{2}-\d{2}$/.test(task.due))
+      return yield* Effect.fail(new HttpError(400, 'Dates use YYYY-MM-DD.'))
+    yield* mutateWorkspaceEffect((workspace) => {
       if (!workspace.projects.some((item) => item.id === task.projectId))
-        throw new HttpError(404, 'Project not found.')
+        return Effect.fail(new HttpError(404, 'Project not found.'))
       if (!workspace.members.some((item) => item.id === task.assigneeId && item.active))
-        throw new HttpError(404, 'Active assignee not found.')
-      return { tasks: [...workspace.tasks, task] }
+        return Effect.fail(new HttpError(404, 'Active assignee not found.'))
+      return Effect.succeed({ tasks: [...workspace.tasks, task] })
     })
-    return callResult(task)
+    return task
   }
 
-  const state = await requireWorkspace(env)
+  const state = yield* requireWorkspaceEffect()
   if (name === 'operations_summary') {
-    const q = operationQuestion({
-      topic: 'both',
-      days: args.days ?? 30,
-      quiet: args.quiet ?? 14,
-      rank: 'value',
-    })
-    const summary = await operationsData(env, state, q)
-    return callResult({
+    const q = yield* guard(() =>
+      operationQuestion({
+        topic: 'both',
+        days: args.days ?? 30,
+        quiet: args.quiet ?? 14,
+        rank: 'value',
+      }),
+    )
+    const summary = yield* operationsData(env, state, q)
+    return {
       ...summary,
       days: q.days,
       quietThreshold: q.quiet,
@@ -540,26 +589,26 @@ async function runTool(env: Env, name: string, args: Record<string, unknown>, or
         ...s,
         name: state.workspace.stages.find((t) => t.id === s.stageId)?.name,
       })),
-    })
+    }
   }
-  if (name === 'run_report') return callResult(await agentReport(env, state, args))
+  if (name === 'run_report') return yield* agentReport(env, state, args)
   const { workspace, contactCount, dealCount, embedded } = state
   const offset =
     typeof args.offset === 'number' && Number.isSafeInteger(args.offset) && args.offset > 0 ? args.offset : 0
   switch (name) {
     case 'workflow_schema':
-      return callResult(workflowSpec(workspace))
+      return yield* guard(() => workflowSpec(workspace))
     case 'list_deals': {
-      const stage = optionalText(args.stageId, 'stage ID', 100)
-      const page = embedded ? null : await dealPage(env, undefined, stage, '', offset, 100)
+      const stage = yield* guard(() => optionalText(args.stageId, 'stage ID', 100))
+      const page = embedded ? null : yield* dealPage(env, undefined, stage, '', offset, 100)
       const deals = page?.deals ?? workspace.deals.filter((item) => !stage || stage === item.stageId)
-      return callResult({
+      return {
         items: deals.slice(0, 100).map(({ id, value, stageId }) => ({ id, value, stageId })),
         total: page?.total ?? deals.length,
-      })
+      }
     }
     case 'workspace_context':
-      return callResult({
+      return {
         company: workspace.company,
         setupComplete: workspace.setupComplete,
         proposalPending: Boolean(workspace.proposal),
@@ -573,48 +622,54 @@ async function runTool(env: Env, name: string, args: Record<string, unknown>, or
           name,
           stages: workspace.stages.filter((stage) => stage.pipelineId === id).map((stage) => stage.name),
         })),
-      })
+      }
     case 'list_contacts': {
-      const query = optionalText(args.query, 'query').toLowerCase()
+      const query = yield* guard(() => optionalText(args.query, 'query').toLowerCase())
       if (!embedded) {
-        const page = await contactPage(env, query, offset, 100)
-        return callResult({ items: page.contacts, total: page.total })
+        const page = yield* contactPage(env, query, offset, 100)
+        return { items: page.contacts, total: page.total }
       }
       const contacts = workspace.contacts.filter((item) =>
         `${item.name} ${item.company}`.toLowerCase().includes(query),
       )
-      return callResult({ items: contacts.slice(0, 100), total: contacts.length })
+      return { items: contacts.slice(0, 100), total: contacts.length }
     }
     case 'list_projects':
-      return callResult({
+      return {
         projects: workspace.projects.slice(0, 100).map(({ id, name }) => ({ id, name })),
         members: workspace.members
           .filter((item) => item.active)
           .slice(0, 100)
           .map(({ id, name }) => ({ id, name })),
-      })
+      }
     case 'list_tasks': {
-      const projectId = optionalText(args.projectId, 'project ID', 100)
+      const projectId = yield* guard(() => optionalText(args.projectId, 'project ID', 100))
       const tasks = workspace.tasks.filter((item) => !projectId || item.projectId === projectId)
-      return callResult({ items: tasks.slice(0, 100), total: tasks.length })
+      return { items: tasks.slice(0, 100), total: tasks.length }
     }
     default:
-      throw new HttpError(400, 'Tool unavailable.')
+      return yield* Effect.fail(new HttpError(400, 'Tool unavailable.'))
   }
-}
+})
 
 type RpcId = string | number | null
 function rpcError(id: RpcId, code: number, message: string, status = 200) {
   return json({ jsonrpc: '2.0', id, error: { code, message } }, status)
 }
 
-export async function handleMcp(request: Request, env: Env) {
+type ToolChoice =
+  | { kind: 'personal'; descriptor: McpTool; tool: PersonalTool; grant: PersonalGrant }
+  | { kind: 'service'; descriptor: McpTool }
+
+const handleMcpProgram = Effect.fn('mcp.handle')(function* (request: Request) {
+  const env = yield* Bindings
+  const requestOrigin = new URL(request.url).origin
   const origin = request.headers.get('Origin')
-  if (origin !== null && origin !== new URL(request.url).origin && origin !== env.MCP_ORIGIN) {
+  if (origin !== null && origin !== requestOrigin && origin !== env.MCP_ORIGIN) {
     return rpcError(null, -32000, 'Origin is unavailable.', 403)
   }
   const token = request.headers.get('Authorization')?.match(/^Bearer ([^\s]+)$/i)?.[1] ?? ''
-  const personal = token.startsWith('exa_mcp_') ? await identifyMember(env, token) : null
+  const personal = token.startsWith('exa_mcp_') ? yield* identifyMemberEffect(token) : null
   if (
     !personal &&
     !token.startsWith('exa_mcp_') &&
@@ -629,56 +684,59 @@ export async function handleMcp(request: Request, env: Env) {
     !personal &&
     (token.startsWith('exa_mcp_') ||
       !env.MCP_TOKEN ||
-      !(await matchesSecret(token, env.MCP_TOKEN)) ||
-      !(await sharedEnabled(env)))
+      !(yield* attempt(() => matchesSecret(token, env.MCP_TOKEN))) ||
+      !(yield* sharedEnabledEffect))
   ) {
     return json({ error: 'MCP authentication is required.' }, 401, {
       'WWW-Authenticate': 'Bearer realm="execution-mcp"',
     })
   }
   const allowFinance =
-    personal?.grants.includes('finance_summary') && (await financeRole(env, personal.member))
-  const choices = personal
-    ? personal.grants.filter((name) => name !== 'finance_summary' || allowFinance).map(personalDefinition)
-    : availableTools(env)
+    personal !== null && personal.grants.includes('finance_summary')
+      ? yield* financeRole(personal.member)
+      : false
+  const choices: ToolChoice[] = personal
+    ? personal.grants
+        .filter((name) => name !== 'finance_summary' || allowFinance)
+        .map((name) => ({
+          kind: 'personal' as const,
+          descriptor: personalDefinition(name),
+          tool: name,
+          grant: personal,
+        }))
+    : availableTools(env).map((descriptor) => ({ kind: 'service' as const, descriptor }))
   if (request.method !== 'POST') return new Response(null, { status: 405, headers: { Allow: 'POST' } })
   const requestedVersion = request.headers.get('MCP-Protocol-Version')
-  if (requestedVersion && !versions.includes(requestedVersion))
+  if (requestedVersion && !isMcpVersion(requestedVersion))
     return rpcError(null, -32600, 'Unsupported MCP protocol version.', 400)
 
-  let message: unknown
-  try {
-    message = await readJson(request, 64_000)
-  } catch (error) {
+  const body = yield* Effect.result(attempt(() => readJson(request, 64_000)))
+  if (Result.isFailure(body)) {
+    const error = body.failure
     if (error instanceof HttpError) return rpcError(null, -32700, error.message, error.status)
-    throw error
+    return yield* Effect.fail(error)
   }
-  if (!isObject(message) || message.jsonrpc !== '2.0')
-    return rpcError(null, -32600, 'Invalid JSON-RPC message.', 400)
-  const id =
-    typeof message.id === 'string' || (typeof message.id === 'number' && Number.isSafeInteger(message.id))
-      ? message.id
-      : null
+  const envelope = yield* decodeRpcEnvelope(body.success)
+  const rawId = envelope.id
+  const id = parseRpcId(rawId)
   if (id === null) {
-    return message.id === undefined &&
-      typeof message.method === 'string' &&
-      message.method.startsWith('notifications/')
-      ? new Response(null, { status: 202 })
-      : rpcError(null, -32600, 'A request ID is required.', 400)
+    if (
+      rawId === undefined &&
+      typeof envelope.method === 'string' &&
+      envelope.method.startsWith('notifications/')
+    )
+      return new Response(null, { status: 202 })
+    return yield* Effect.fail(protocolError(null, -32600, 'A request ID is required.', 400))
   }
-  if (typeof message.method !== 'string') return rpcError(id, -32600, 'A method is required.', 400)
-  if (message.params !== undefined && !isObject(message.params))
-    return rpcError(id, -32602, 'Expected object parameters.')
-  const params = message.params ?? {}
+  if (typeof envelope.method !== 'string')
+    return yield* Effect.fail(protocolError(id, -32600, 'A method is required.', 400))
+  const params = yield* decodeRpcParams(id, envelope.params)
   const respond = (result: unknown) => json({ jsonrpc: '2.0', id, result })
-  switch (message.method) {
+  switch (envelope.method) {
     case 'initialize': {
-      const version =
-        typeof params.protocolVersion === 'string' && versions.includes(params.protocolVersion)
-          ? params.protocolVersion
-          : versions[0]
+      const protocolVersion = selectProtocolVersion(params.protocolVersion)
       return respond({
-        protocolVersion: version,
+        protocolVersion,
         capabilities: { tools: {} },
         serverInfo: { name: 'execution-managment', version: '1.0.0' },
       })
@@ -687,44 +745,54 @@ export async function handleMcp(request: Request, env: Env) {
       return respond({})
     case 'tools/list':
       return respond({
-        tools: choices.map(({ name, description, inputSchema }) => ({
-          name,
-          description,
-          inputSchema,
+        tools: choices.map(({ descriptor }) => ({
+          name: descriptor.name,
+          description: descriptor.description,
+          inputSchema: descriptor.inputSchema,
         })),
       })
     case 'tools/call': {
-      const chosen = choices.find((item) => item.name === params.name)
-      if (!chosen) return rpcError(id, -32602, 'Tool unavailable.')
-      if (params.arguments !== undefined && !isObject(params.arguments))
-        return rpcError(id, -32602, 'Expected tool arguments as an object.')
-      const args = params.arguments ?? {}
-      if (Object.keys(args).some((key) => !Object.hasOwn(chosen.inputSchema.properties, key)))
-        return rpcError(id, -32602, 'Unexpected tool argument.')
-      try {
-        if (personal) {
-          if (chosen.inputSchema.required.some((k) => !Object.hasOwn(args, k)))
-            return rpcError(id, -32602, 'Missing required tool argument.')
-          await recordCall(env, personal, chosen.name)
-          return respond(
-            callResult(
-              await runPersonalTool(
-                env,
-                personal,
-                chosen.name as PersonalTool,
-                args,
-                new URL(request.url).origin,
-              ),
-            ),
-          )
-        }
-        return respond(await runTool(env, chosen.name, args, new URL(request.url).origin))
-      } catch (error) {
-        if (error instanceof HttpError) return respond(callResult({ error: error.message }, true))
-        return rpcError(id, -32603, 'The tool failed.')
+      const chosen = choices.find((item) => item.descriptor.name === params.name)
+      if (!chosen) return yield* Effect.fail(protocolError(id, -32602, 'Tool unavailable.'))
+      const args = yield* decodeToolArguments(
+        id,
+        chosen.descriptor,
+        params.arguments,
+        chosen.kind === 'personal',
+      )
+      let execution: Effect.Effect<unknown, RequestError, Bindings>
+      if (chosen.kind === 'personal') {
+        const grant = chosen.grant
+        const personalTool = chosen.tool
+        execution = Effect.gen(function* () {
+          yield* recordCallEffect(grant, personalTool)
+          return yield* runPersonalToolEffect(grant, personalTool, args, requestOrigin)
+        })
+      } else {
+        const toolName = chosen.descriptor.name
+        execution = runToolEffect(toolName, args, requestOrigin)
       }
+      return yield* execution.pipe(
+        Effect.matchEffect({
+          onSuccess: (result) => Effect.succeed(respond(callResult(result))),
+          onFailure: (error) =>
+            error instanceof HttpError
+              ? Effect.succeed(respond(callResult({ error: error.message }, true)))
+              : Effect.fail(protocolError(id, -32603, 'The tool failed.')),
+        }),
+      )
     }
     default:
-      return rpcError(id, -32601, 'Method unavailable.')
+      return yield* Effect.fail(protocolError(id, -32601, 'Method unavailable.'))
   }
+})
+
+export function handleMcpEffect(request: Request): Effect.Effect<Response, RequestError, Bindings> {
+  return Effect.matchEffect(handleMcpProgram(request), {
+    onSuccess: (response) => Effect.succeed(response),
+    onFailure: (error) =>
+      error instanceof McpProtocolError
+        ? Effect.succeed(rpcError(error.id, error.code, error.message, error.status))
+        : Effect.fail(error),
+  })
 }

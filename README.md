@@ -121,10 +121,11 @@ The MCP client has no direct mail, payment, publish or credential tools. Keep th
 
 - [Deployment, providers and operations](DEPLOYMENT.md) covers the Worker, native VM, Compose, Gmail, Resend, SMS, Composio and Stripe.
 - `npm run dev` starts Vite with sample data by default. Use the built VM or `npm run cf:dev` for authenticated testing.
-- `npm run check` checks TypeScript. `npm test` exercises SQLite, Miniflare D1 and R2, authorization and mocked provider responses.
-- `npm run smoke` builds the production app and uses a temporary VM database. Install a matching Playwright Chromium headless shell or point `CHROME_PATH` at an existing Chromium executable. It exercises desktop and mobile navigation, a real invitation, signed fixture mail, OAuth initiation, agent proposals and a restart without connecting live accounts.
-- `npm run pilot` runs all checks, the smoke test and detailed browser scenarios covering appearance, sales, employees and integrations. It uses disposable loopback servers with generated credentials, fake contacts and provider responses. No cloud credentials are needed. If Chromium is missing, install the matching headless shell with `npx playwright-core install chromium --only-shell` or set `CHROME_PATH`. Screenshots from the smoke test stay in the ignored `test-results/` directory.
-- `src/` contains UI and shared types. `worker/` contains handlers and integrations. `vm/` implements the Node server and local storage. Numbered SQL migrations run on both databases.
+- `npm run test:cloudflare` exercises a fresh local Alchemy stage on port 8787 with mobile Chromium, D1 migrations, R2 upload/download and authenticated MCP discovery. Requires Bun and a free port; run inside the sandbox. It never deploys. Local state stays in `.alchemy/`.
+- `npm run check` typechecks the application, Alchemy stack and journeys. `npm test` builds once, runs browser and MCP journeys, then runs the API and focused suites on SQLite and Miniflare D1/R2. `npm run pilot` runs both gates. Use `npm run test:e2e -- journey` for just the browser → MCP → restart → key revocation flow, or `npm run test:api` for the API and focused tests.
+- Tests use temporary storage, generated credentials, fictional contacts and simulated providers. Use `npx playwright-core install chromium` or set `CHROME_PATH`. `npm run smoke` exercises desktop and mobile, invitations, signed fixture mail, OAuth initiation and restart; screenshots stay in `test-results/`.
+- For EXA's isolated checkout, run `scripts/sandbox.sh npm ci`, `scripts/sandbox.sh npx playwright-core install --with-deps chromium`, then `scripts/sandbox.sh npm run pilot`. No cloud credentials are needed. `scripts/sandbox.sh down` removes the sandbox.
+- `src/model.ts`, `src/protocol.ts` and `src/contracts.ts` hold the Effect schemas. React calls the API through `src/client.ts`. `worker/` implements the shared Effect application; `vm/` supplies the Node HTTP and local storage adapters. Numbered SQL migrations run on both databases. `alchemy.run.ts` describes the Cloudflare installation.
 
 ## Pilot limits
 

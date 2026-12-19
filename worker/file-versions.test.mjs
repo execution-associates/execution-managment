@@ -1,3 +1,4 @@
+import * as Fx from './effects'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -64,14 +65,14 @@ function post(file, id, revision, version) {
   return new Request(url + (id ? '/' + id + '/replace' : ''), { method: 'POST', body })
 }
 async function upload(file) {
-  return (await uploadFile(post(file), env, await auth())).json()
+  return (await Fx.run(uploadFile(post(file), env, await auth()))).json()
 }
 async function replace({ file, revision }, value, member = owner) {
-  return (await replaceFile(post(value, file.id, revision), env, await auth(member), file.id)).json()
+  return (await Fx.run(replaceFile(post(value, file.id, revision), env, await auth(member), file.id))).json()
 }
 async function read(file, member = owner) {
   return (
-    await downloadFile(new Request(url + '/' + file.id), env, await auth(member), file.id)
+    await Fx.run(downloadFile(new Request(url + '/' + file.id), env, await auth(member), file.id))
   ).arrayBuffer()
 }
 const deletion = (id, revision) =>
@@ -88,10 +89,10 @@ async function recovery(file, action, id, member = owner) {
       : {},
   )
   return (
-    await driveRoute(request, env, {
+    await Fx.run(driveRoute(request, env, {
       ...(await auth(member)),
       sessionHash: member === owner ? 'test' : 'admin',
-    })
+    }))
   ).json()
 }
 
@@ -99,28 +100,28 @@ it('allows independent tabs to save different files and protects same-size revis
   const first = await upload(doc('one'))
   const second = await upload(sheet())
   const id = first.file.id
-  const current = await downloadFile(new Request(url + '/' + id), env, await auth(), id)
+  const current = await Fx.run(downloadFile(new Request(url + '/' + id), env, await auth(), id))
   expect(current.headers.get('X-File-Version')).toEqual(first.fileVersion)
   await current.arrayBuffer()
-  const update = await replaceFile(
+  const update = await Fx.run(replaceFile(
     post(doc('two'), id, first.revision, first.fileVersion),
     env,
     await auth(),
     id,
-  )
+  ))
   const latest = await update.json()
   expect(latest.fileVersion).not.toEqual(first.fileVersion)
   await expect(
-    replaceFile(post(doc('six'), id, latest.revision, first.fileVersion), env, await auth(), id),
+    Fx.run(replaceFile(post(doc('six'), id, latest.revision, first.fileVersion), env, await auth(), id)),
   ).rejects.toMatchObject({ status: 409 })
   expect(
     (
-      await replaceFile(
+      await Fx.run(replaceFile(
         post(sheet('111'), second.file.id, second.revision, second.fileVersion),
         env,
         await auth(),
         second.file.id,
-      )
+      ))
     ).ok,
   ).toBe(true)
 })
@@ -142,19 +143,19 @@ it.each([
   const latest = await replace(updated, make('3000'))
   const stored = await env.DB.prepare('SELECT blob_id FROM workspace_files WHERE id=?').bind(id).first()
   await env.DB.prepare("INSERT INTO file_cleanup VALUES(?, '')").bind(stored.blob_id).run()
-  await pruneFiles(env)
+  await Fx.run(pruneFiles(env))
   expect((await recovery(id)).items).toHaveLength(2)
   expect(await read(latest.file)).toEqual(await make('3000').arrayBuffer())
-  await expect(deleteFile(env, await auth(), id, deletion(id, first.revision))).rejects.toMatchObject({
+  await expect(Fx.run(deleteFile(env, await auth(), id, deletion(id, first.revision)))).rejects.toMatchObject({
     status: 409,
   })
-  await expect(deleteFile(env, await auth(), id)).rejects.toMatchObject({ status: 409 })
-  await deleteFile(env, await auth(), id, deletion(id, latest.revision))
+  await expect(Fx.run(deleteFile(env, await auth(), id))).rejects.toMatchObject({ status: 409 })
+  await Fx.run(deleteFile(env, await auth(), id, deletion(id, latest.revision)))
   await expect(read(latest.file)).rejects.toMatchObject({ status: 404 })
   const trash = (await recovery()).items[0]
   expect(trash.fileId).toBe(id)
   await recovery(null, 'purge', trash.id)
-  await pruneFiles(env)
+  await Fx.run(pruneFiles(env))
   expect(await env.FILES.get('workspace/' + stored.blob_id)).toBeNull()
   expect(await usedBytes(env, owner.id)).toBe(0)
 })
@@ -204,7 +205,7 @@ it('pins the latest bytes upon send and protects historical Sent copies', async 
       fileIds: [file.file.id],
     }),
   })
-  await sendMail(request, env, await auth())
+  await Fx.run(sendMail(request, env, await auth()))
   const content = env.EMAIL.send.mock.calls[0][0].attachments[0].content
   expect(Buffer.from(content, 'base64')).toEqual(Buffer.from(await latest.arrayBuffer()))
   await expect(replace(file, doc('edited'))).rejects.toMatchObject({
@@ -215,7 +216,7 @@ it('pins the latest bytes upon send and protects historical Sent copies', async 
   await expect(replace(file, doc('edited'))).rejects.toMatchObject({ status: 409 })
   const id = file.file.id
   await expect(
-    deleteFile(env, await auth(), id, deletion(id, (await auth()).state.revision)),
+    Fx.run(deleteFile(env, await auth(), id, deletion(id, (await auth()).state.revision))),
   ).rejects.toMatchObject({ status: 409, message: expect.stringContaining('attached') })
 })
 
@@ -235,7 +236,7 @@ it('restores private copies, rejects stale receipts and keeps history owner-only
   expect(await read(copy)).toEqual(await doc('first').arrayBuffer())
   expect(await read(update.file)).toEqual(await doc('last').arrayBuffer())
   await expect(recovery(null, 'restore', receipt.id)).rejects.toMatchObject({ status: 404 })
-  await deleteFile(env, await auth(), id, deletion(id, (await auth()).state.revision))
+  await Fx.run(deleteFile(env, await auth(), id, deletion(id, (await auth()).state.revision)))
   const trash = (await recovery()).items[0]
   await expect(recovery(null, 'purge', trash.id, teammate)).rejects.toMatchObject({ status: 404 })
   const restored = (await recovery(null, 'restore', trash.id)).file
@@ -248,7 +249,7 @@ it('caps history at twenty and expires old objects without touching live files',
   for (let i = 1; i <= 22; i++) latest = await replace(latest, sheet(String(i)))
   expect((await recovery(latest.file.id)).items).toHaveLength(20)
   await env.DB.prepare('UPDATE file_recovery SET expires_at=1').run()
-  await pruneFiles(env)
+  await Fx.run(pruneFiles(env))
   expect(await usedBytes(env, owner.id)).toEqual(latest.file.size)
   expect(await read(latest.file)).toEqual(await sheet('22').arrayBuffer())
 })

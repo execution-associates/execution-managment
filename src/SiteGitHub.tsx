@@ -1,6 +1,14 @@
 import { useEffect, useState } from 'react'
 import { Github } from 'lucide-react'
-import { api, CopyButton, Field } from './ui'
+import { http, run } from './client'
+import {
+  Ok,
+  SiteGitHubCommit,
+  SiteGitHubConfig,
+  SiteGitHubRemote,
+  SiteGitHubRepo,
+} from './contracts'
+import { CopyButton, Field } from './ui'
 import { hostedDemo } from './AIConnections'
 import { pageCopy, pageFile, type PageCopy } from './site-edit'
 import type { WebsiteDraft, WebsiteSettings } from './website-template'
@@ -42,8 +50,8 @@ export default function SiteGitHub({
   const file = pageFile(page)
   useEffect(() => {
     if (!demo && !hostedDemo)
-      void api<Config>(endpoint)
-        .then(setConfig)
+      void run(http.get(SiteGitHubConfig, endpoint))
+        .then((config) => setConfig(config))
         .catch((e) => fail(e.message))
   }, [demo, endpoint])
   if (demo || hostedDemo)
@@ -54,7 +62,7 @@ export default function SiteGitHub({
     )
   const repo = config?.repo,
     branch = config?.branch
-  async function run(action: () => Promise<void>) {
+  async function execute(action: () => Promise<void>) {
     if (pending) return
     busy(true)
     lock(true)
@@ -70,11 +78,13 @@ export default function SiteGitHub({
     }
   }
   async function connect() {
-    const result = await api<Config>(endpoint, {
-      action: create ? 'create' : 'connect',
-      repo: name.trim(),
-      token,
-    })
+    const result = await run(
+      http.post(SiteGitHubRepo, endpoint, {
+        action: create ? 'create' : 'connect',
+        repo: name.trim(),
+        token,
+      }),
+    )
     secret('')
     setName(result.repo || '')
     if (create) {
@@ -85,7 +95,7 @@ export default function SiteGitHub({
     } else setConfig({ ...result, editable: true })
   }
   async function compare() {
-    const result = await api<Remote>(endpoint, { action: 'read', repo, branch })
+    const result = await run(http.post(SiteGitHubRemote, endpoint, { action: 'read', repo, branch }))
     setRemote(result)
     report(result.sha ? 'Compared with GitHub.' : 'Ready to create this page file.')
   }
@@ -93,13 +103,15 @@ export default function SiteGitHub({
     if (!remote || !settings) return
     const local = dirty || !settings.draft ? await save(false, settings) : settings
     if (!local.draft) throw Error('Save a page first.')
-    const result = await api<{ sha: string; unchanged?: boolean }>(endpoint, {
-      action: 'commit',
-      repo,
-      branch,
-      revision: local.revision,
-      sha: remote.sha,
-    })
+    const result = await run(
+      http.post(SiteGitHubCommit, endpoint, {
+        action: 'commit',
+        repo,
+        branch,
+        revision: local.revision,
+        sha: remote.sha,
+      }),
+    )
     setRemote({ sha: result.sha, copy: pageCopy(local.draft) })
     report(result.unchanged ? 'Already up to date on GitHub.' : 'Committed to GitHub.')
     if (publish) await save(true, local)
@@ -170,7 +182,7 @@ export default function SiteGitHub({
           <button
             className="btn primary"
             disabled={pending || !token || !name.trim()}
-            onClick={() => void run(connect)}
+            onClick={() => void execute(connect)}
           >
             {create ? 'Create private repository' : 'Connect GitHub'}
           </button>
@@ -203,7 +215,7 @@ export default function SiteGitHub({
             Compare before writing. A commit saves your draft to the default branch and may trigger workflows
             on GitHub.
           </p>
-          <button className="btn" disabled={pending} onClick={() => void run(compare)}>
+          <button className="btn" disabled={pending} onClick={() => void execute(compare)}>
             Compare with GitHub
           </button>
           {remote && (
@@ -248,13 +260,13 @@ export default function SiteGitHub({
                 </button>
               )}
               <div className="actions">
-                <button className="btn" disabled={pending} onClick={() => void run(() => commit(false))}>
+                <button className="btn" disabled={pending} onClick={() => void execute(() => commit(false))}>
                   Save &amp; commit
                 </button>
                 <button
                   className="btn primary"
                   disabled={pending || !canPublish}
-                  onClick={() => void run(() => commit(true))}
+                  onClick={() => void execute(() => commit(true))}
                 >
                   Commit &amp; publish
                 </button>
@@ -265,8 +277,8 @@ export default function SiteGitHub({
             className="btn small"
             disabled={pending}
             onClick={() =>
-              void run(async () => {
-                await api(endpoint, { action: 'disconnect' })
+              void execute(async () => {
+                await run(http.post(Ok, endpoint, { action: 'disconnect' }))
                 setConfig({ editable: true })
                 setRemote(undefined)
                 remember(undefined)

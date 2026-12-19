@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Download, RotateCcw, Trash2 } from 'lucide-react'
-import { Modal, api } from '../ui'
+import { http, run } from '../client'
+import { FileRestoreResult, Ok, RecoveryList } from '../contracts'
+import { Modal } from '../ui'
 import { officeHref } from '../drive'
 import type { FileEntry } from '../model'
 import './file-recovery.css'
@@ -32,11 +34,12 @@ export default function FileRecovery({
   }
   useEffect(() => {
     const controller = new AbortController()
-    api<{ items: Item[]; more: boolean }>(
-      route + (fileId ? '&file=' + encodeURIComponent(fileId) : '&page=' + page),
-      undefined,
-      'GET',
-      controller.signal,
+    void run(
+      http.get(
+        RecoveryList,
+        route + (fileId ? '&file=' + encodeURIComponent(fileId) : '&page=' + page),
+        controller.signal,
+      ),
     )
       .then(({ items, more }) => {
         if (controller.signal.aborted) return
@@ -57,8 +60,10 @@ export default function FileRecovery({
     setBusy(true)
     setRestored(undefined)
     try {
-      const result = await api<{ file?: FileEntry }>(route, { id, action })
-      setRestored(result.file)
+      if (action === 'restore') {
+        const result = await run(http.post(FileRestoreResult, route, { id, action }))
+        setRestored(result.file)
+      } else await run(http.post(Ok, route, { id, action }))
       setItems((list) => list?.filter((item) => item.id !== id))
       confirmDelete('')
       setReload((n) => n + 1)

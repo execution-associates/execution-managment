@@ -1,10 +1,11 @@
 // In-memory browser pilot. All requests are intercepted and all messages are fictional.
 import assert from 'node:assert/strict'
 import { build } from 'esbuild'
-import { chromium } from 'playwright-core'
+import { integrationStatus, launchChromium } from './pilot-lib.mjs'
 
 const mail = {
   id: 'mail-1',
+  read: false,
   memberId: 'alex',
   from: 'pat@example.org',
   to: 'alex@example.org',
@@ -61,7 +62,7 @@ const { outputFiles } = await build({
   define: { 'process.env.NODE_ENV': '"production"' },
   external: ['/coast.webp', '/mark.png'],
 })
-const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_PATH })
+const browser = await launchChromium()
 try {
   const errors = [],
     requests = [],
@@ -91,15 +92,34 @@ try {
         contentType: 'text/javascript',
         body: outputFiles.find((file) => file.path.endsWith('.js')).text,
       })
-    if (pathname === '/api/integrations') return route.fulfill({ json: { inboxSending: true } })
-    if (pathname === '/api/mail') return route.fulfill({ json: { messages: [mail], unread: 1, next: null } })
+    if (pathname === '/api/integrations')
+      return route.fulfill({ json: integrationStatus({ cloudflare: true }, { inboxSending: true }) })
+    if (pathname === '/api/mail') {
+      if (request.method() === 'POST') return route.fulfill({ json: { ok: true } })
+      if (new URL(request.url()).searchParams.has('signature'))
+        return route.fulfill({ json: { signature: '', available: true } })
+      return route.fulfill({ json: { messages: [mail], unread: 1, next: null } })
+    }
     if (pathname === '/api/files/mail-1')
       return route.fulfill({ contentType: 'application/octet-stream', body: eml })
     if (pathname === '/api/files') {
       const form = await new Response(request.postDataBuffer(), { headers: request.headers() }).formData()
       const file = form.get('file')
       uploads.push([file.name, await file.text(), form.get('shared')])
-      return route.fulfill({ json: { file: { id: 'file-' + uploads.length } } })
+      return route.fulfill({
+        json: {
+          revision: uploads.length,
+          file: {
+            id: 'file-' + uploads.length,
+            ownerId: 'alex',
+            name: file.name,
+            type: file.type,
+            size: file.size,
+            shared: false,
+            createdAt: mail.createdAt,
+          },
+        },
+      })
     }
     if (pathname === '/api/mail/send') {
       requests.push(request.postDataJSON())

@@ -1,8 +1,9 @@
 import { useRef } from 'react'
 import { Paperclip, X } from 'lucide-react'
+import { run, sendResponse } from '../client'
+import { FileWriteResult } from '../contracts'
 import { attachmentLimit, maxMailBytes, maxMailFiles } from '../mail-attachments'
 import type { FileEntry } from '../model'
-import { sessionFetch } from '../ui'
 
 export type MailFile = FileEntry | File
 
@@ -24,10 +25,14 @@ export async function storeMailFiles(files: MailFile[], uploaded: WeakMap<File, 
       const form = new FormData()
       form.append('file', file)
       form.append('shared', 'false')
-      const response = await sessionFetch('/api/files', { method: 'POST', body: form })
-      const result = (await response.json().catch(() => ({}))) as { file?: FileEntry; error?: string }
-      if (!response.ok || !result.file?.id)
-        throw new Error(result.error || 'Upload failed. Check Files before retrying.')
+      const result = await run(
+        sendResponse(
+          FileWriteResult,
+          '/api/files',
+          { method: 'POST', body: form },
+          'Upload failed. Check Files before retrying.',
+        ),
+      )
       id = result.file.id
       uploaded.set(file, id)
     }

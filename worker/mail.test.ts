@@ -1,3 +1,4 @@
+import * as Fx from './effects'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -95,7 +96,7 @@ describe('inbox sending', () => {
 
   it('limits manual Gmail to admins and sends only plain messages once', async () => {
     const data = { ...draft(), provider: 'gmail' }
-    await expect(sendMail(post(data), env, auth)).rejects.toMatchObject({ status: 403 })
+    await expect(Fx.run(sendMail(post(data), env, auth))).rejects.toMatchObject({ status: 403 })
     auth.member = admin
     sqlite.prepare('UPDATE member_sessions SET member_id=?,member_email=?').run(admin.id, admin.email)
     Object.assign(env, {
@@ -110,12 +111,12 @@ describe('inbox sending', () => {
       .mockResolvedValueOnce(Response.json({ id: 'gmail-1' }))
     vi.stubGlobal('fetch', network)
     try {
-      await expect(sendMail(post({ ...data, fileIds: ['file'] }), env, auth)).rejects.toMatchObject({
+      await expect(Fx.run(sendMail(post({ ...data, fileIds: ['file'] }), env, auth))).rejects.toMatchObject({
         status: 400,
       })
       expect(network).not.toHaveBeenCalled()
-      expect((await sendMail(post(data), env, auth)).status).toBe(200)
-      expect((await sendMail(post(data), env, auth)).status).toBe(200)
+      expect((await Fx.run(sendMail(post(data), env, auth))).status).toBe(200)
+      expect((await Fx.run(sendMail(post(data), env, auth))).status).toBe(200)
       expect(network).toHaveBeenCalledTimes(2)
       expect(network.mock.calls[1][0]).toBe('https://gmail.googleapis.com/gmail/v1/users/me/messages/send')
       expect(savedMessages()[0]).toMatchObject({ provider: 'gmail', from: 'Connected Gmail' })
@@ -126,8 +127,8 @@ describe('inbox sending', () => {
   it('uses the authorized member address, records a read Sent copy, and deduplicates replays', async () => {
     const data = draft()
     env.EMAIL_FROM = 'other-sender@example.com'
-    expect(await (await sendMail(post(data), env, auth)).json()).toEqual({ ok: true })
-    expect(await (await sendMail(post(data), env, auth)).json()).toEqual({ ok: true })
+    expect(await (await Fx.run(sendMail(post(data), env, auth))).json()).toEqual({ ok: true })
+    expect(await (await Fx.run(sendMail(post(data), env, auth))).json()).toEqual({ ok: true })
     expect(provider).toHaveBeenCalledExactlyOnceWith({
       from: member.email,
       to: data.to,
@@ -146,7 +147,7 @@ describe('inbox sending', () => {
         direction: 'sent',
       },
     ])
-    await expect(sendMail(post({ ...data, body: 'Different payload' }), env, auth)).rejects.toMatchObject({
+    await expect(Fx.run(sendMail(post({ ...data, body: 'Different payload' }), env, auth))).rejects.toMatchObject({
       status: 409,
     })
   })
@@ -180,8 +181,8 @@ describe('inbox sending', () => {
   it('sends a member file exactly once and keeps its immutable ID in Sent', async () => {
     const bytes = Buffer.alloc(70_001, 0xf6)
     const { file, get, data } = withFile(bytes)
-    await sendMail(post(data), env, auth)
-    await sendMail(post(data), env, auth)
+    await Fx.run(sendMail(post(data), env, auth))
+    await Fx.run(sendMail(post(data), env, auth))
     expect(get).toHaveBeenCalledTimes(1)
     expect(provider).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
@@ -196,7 +197,7 @@ describe('inbox sending', () => {
       }),
     )
     expect(savedMessages()[0].fileIds).toEqual([file.id])
-    await expect(sendMail(post({ ...data, fileIds: [] }), env, auth)).rejects.toMatchObject({ status: 409 })
+    await expect(Fx.run(sendMail(post({ ...data, fileIds: [] }), env, auth))).rejects.toMatchObject({ status: 409 })
   })
 
   it('accepts visible shared files over the REST transport', async () => {
@@ -206,11 +207,11 @@ describe('inbox sending', () => {
     )
     vi.stubGlobal('fetch', send)
     try {
-      await sendMail(
+      await Fx.run(sendMail(
         post(data),
         { ...env, EMAIL: undefined, CLOUDFLARE_ACCOUNT_ID: 'test', CLOUDFLARE_EMAIL_API_TOKEN: 'fixture' },
         auth,
-      )
+      ))
       expect(JSON.parse(String(send.mock.calls[0][1].body)).attachments).toEqual([
         { filename: file.name, type: file.type, disposition: 'attachment', content: 'YWJj' },
       ])
@@ -221,7 +222,7 @@ describe('inbox sending', () => {
 
   it('rejects private, duplicate, invalid, unscoped and oversized attachments before touching storage', async () => {
     const { file, get, data } = withFile()
-    await expect(sendMail(post(data), env, { ...auth, member })).rejects.toMatchObject({ status: 403 })
+    await expect(Fx.run(sendMail(post(data), env, { ...auth, member }))).rejects.toMatchObject({ status: 403 })
     for (const ids of [
       [file.id, file.id],
       ['/etc'],
@@ -230,13 +231,13 @@ describe('inbox sending', () => {
       Array.from({ length: 9 }, () => crypto.randomUUID()),
     ]) {
       const invalid = { ...data, fileIds: ids }
-      await expect(sendMail(post(invalid), env, auth)).rejects.toMatchObject({ status: 400 })
+      await expect(Fx.run(sendMail(post(invalid), env, auth))).rejects.toMatchObject({ status: 400 })
     }
     file.ownerId = admin.id
-    await expect(sendMail(post(data), env, auth)).rejects.toMatchObject({ status: 404 })
+    await expect(Fx.run(sendMail(post(data), env, auth))).rejects.toMatchObject({ status: 404 })
     file.ownerId = member.id
     file.size = 10 * 1024 ** 2 + 1
-    await expect(sendMail(post(data), env, auth)).rejects.toMatchObject({ status: 413 })
+    await expect(Fx.run(sendMail(post(data), env, auth))).rejects.toMatchObject({ status: 413 })
     expect(get).not.toHaveBeenCalled()
     expect(provider).not.toHaveBeenCalled()
   })
@@ -244,22 +245,22 @@ describe('inbox sending', () => {
   it('refuses missing blobs and workspace changes during the upload without claiming a send', async () => {
     const { data, get } = withFile()
     get.mockResolvedValueOnce(null)
-    await expect(sendMail(post(data), env, auth)).rejects.toMatchObject({ status: 404 })
+    await expect(Fx.run(sendMail(post(data), env, auth))).rejects.toMatchObject({ status: 404 })
     sqlite.exec('UPDATE workspace_state SET revision=revision+1')
-    await expect(sendMail(post(data), env, auth)).rejects.toMatchObject({ status: 409 })
+    await expect(Fx.run(sendMail(post(data), env, auth))).rejects.toMatchObject({ status: 409 })
     expect(sqlite.prepare('SELECT * FROM inbox_mail_deliveries').all()).toEqual([])
     expect(provider).not.toHaveBeenCalled()
   })
 
   it('enforces the exact sender domain, Inbox permission, and the live session before sending', async () => {
     await expect(
-      sendMail(post(draft()), { ...env, INBOX_SEND_DOMAIN: 'sub.example.com' }, auth),
+      Fx.run(sendMail(post(draft()), { ...env, INBOX_SEND_DOMAIN: 'sub.example.com' }, auth)),
     ).rejects.toMatchObject({ status: 403 })
     await expect(
-      sendMail(post(draft()), env, { ...auth, member: { ...member, access: [] } }),
+      Fx.run(sendMail(post(draft()), env, { ...auth, member: { ...member, access: [] } })),
     ).rejects.toMatchObject({ status: 403 })
     sqlite.prepare('UPDATE member_sessions SET revoked_at = ?').run(new Date().toISOString())
-    await expect(sendMail(post(draft()), env, auth)).rejects.toMatchObject({ status: 401 })
+    await expect(Fx.run(sendMail(post(draft()), env, auth))).rejects.toMatchObject({ status: 401 })
     expect(provider).not.toHaveBeenCalled()
   })
 
@@ -271,7 +272,7 @@ describe('inbox sending', () => {
       { requestId: 'request-1' },
       { body: 'a'.repeat(10_001) },
     ]) {
-      await expect(sendMail(post({ ...draft(), ...invalid }), env, auth)).rejects.toMatchObject({
+      await expect(Fx.run(sendMail(post({ ...draft(), ...invalid }), env, auth))).rejects.toMatchObject({
         status: 400,
       })
     }
@@ -281,9 +282,9 @@ describe('inbox sending', () => {
   it('never resends a request with an unknown provider outcome', async () => {
     const data = draft()
     provider.mockRejectedValueOnce(new Error('Connection lost'))
-    await expect(sendMail(post(data), env, auth)).rejects.toMatchObject({ status: 409 })
+    await expect(Fx.run(sendMail(post(data), env, auth))).rejects.toMatchObject({ status: 409 })
     vi.setSystemTime(Date.now() + 15 * 60_000)
-    await expect(sendMail(post(data), env, auth)).rejects.toMatchObject({ status: 409 })
+    await expect(Fx.run(sendMail(post(data), env, auth))).rejects.toMatchObject({ status: 409 })
     expect(provider).toHaveBeenCalledTimes(1)
     expect(savedMessages()).toEqual([])
   })
@@ -302,9 +303,9 @@ describe('inbox sending', () => {
       start()
       return completion
     })
-    const first = sendMail(post(data), env, auth)
+    const first = Fx.run(sendMail(post(data), env, auth))
     await started
-    await expect(sendMail(post(data), env, auth)).rejects.toMatchObject({ status: 409 })
+    await expect(Fx.run(sendMail(post(data), env, auth))).rejects.toMatchObject({ status: 409 })
     accept({ messageId: '<email-1@example.com>' })
     expect((await first).status).toBe(200)
     expect(provider).toHaveBeenCalledTimes(1)
@@ -316,24 +317,24 @@ describe('inbox sending', () => {
     sqlite.exec(
       "CREATE TRIGGER block_workspace_write BEFORE INSERT ON mailbox BEGIN SELECT RAISE(ABORT, 'temporary error'); END",
     )
-    await expect(sendMail(post(data), env, auth)).rejects.toMatchObject({ status: 503 })
+    await expect(Fx.run(sendMail(post(data), env, auth))).rejects.toMatchObject({ status: 503 })
     sqlite.exec('DROP TRIGGER block_workspace_write')
-    expect(await (await sendMail(post(data), env, auth)).json()).toEqual({ ok: true })
+    expect(await (await Fx.run(sendMail(post(data), env, auth))).json()).toEqual({ ok: true })
     expect(provider).toHaveBeenCalledTimes(1)
     expect(savedMessages()).toHaveLength(1)
   })
 
   it('allows only 20 unique attempts per rolling hour even when requests overlap', async () => {
-    for (let index = 0; index < 19; index++) await sendMail(post(draft()), env, auth)
+    for (let index = 0; index < 19; index++) await Fx.run(sendMail(post(draft()), env, auth))
     const outcomes = await Promise.allSettled([
-      sendMail(post(draft()), env, auth),
-      sendMail(post(draft()), env, auth),
+      Fx.run(sendMail(post(draft()), env, auth)),
+      Fx.run(sendMail(post(draft()), env, auth)),
     ])
     expect(outcomes.filter(({ status }) => status === 'fulfilled')).toHaveLength(1)
     expect(outcomes.find(({ status }) => status === 'rejected')).toMatchObject({ reason: { status: 429 } })
     expect(provider).toHaveBeenCalledTimes(20)
     vi.setSystemTime(Date.now() + 60 * 60_000)
-    expect((await sendMail(post(draft()), env, auth)).status).toBe(200)
+    expect((await Fx.run(sendMail(post(draft()), env, auth))).status).toBe(200)
     expect(provider).toHaveBeenCalledTimes(21)
   })
 })

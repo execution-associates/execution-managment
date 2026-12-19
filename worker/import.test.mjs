@@ -1,3 +1,4 @@
+import * as Fx from './effects'
 import { afterEach, beforeEach, it, expect } from 'vitest'
 import { mkdtempDisposableSync } from 'node:fs'
 import { join } from 'node:path'
@@ -45,9 +46,9 @@ afterEach(() => {
 it('limits imports to admins and checks session validity at commit', async () => {
   const rows = [{ externalId: 'c1', email: 'one@example.org' }]
   await expect(
-    importRoute(batch(rows), env, { ...auth, member: { ...auth.member, role: 'manager' } }),
+    Fx.run(importRoute(batch(rows), env, { ...auth, member: { ...auth.member, role: 'manager' } })),
   ).rejects.toMatchObject({ status: 403 })
-  await expect(importRoute(batch(rows), env, { ...auth, sessionHash: 'revoked' })).rejects.toMatchObject({
+  await expect(Fx.run(importRoute(batch(rows), env, { ...auth, sessionHash: 'revoked' }))).rejects.toMatchObject({
     status: 409,
   })
   for (const table of ['crm_contacts', 'crm_import_batches', 'crm_import_links'])
@@ -58,12 +59,12 @@ it('replays identical batches only, without duplicating or overriding existing c
     { name: 'Ada', phone: '+1 (202) 555-0101', externalId: 'c1' },
     { name: 'Alias', phone: '12025550101', externalId: 'c2' },
   ]
-  const send = async () => (await importRoute(batch(rows), env, auth)).json()
+  const send = async () => (await Fx.run(importRoute(batch(rows), env, auth))).json()
   expect(await send()).toMatchObject({ imported: 1, skipped: 1, replayed: false })
   expect(await send()).toMatchObject({ imported: 1, skipped: 1, replayed: true })
-  await expect(importRoute(batch([]), env, auth)).rejects.toMatchObject({ status: 409 })
+  await expect(Fx.run(importRoute(batch([]), env, auth))).rejects.toMatchObject({ status: 409 })
   auth.state = await requireWorkspace(env)
-  const result = await importRoute(
+  const result = await Fx.run(importRoute(
     batch(
       [
         { title: 'Renewal', contactExternalId: 'c2', pipeline: 'Unapproved', stage: 'Won' },
@@ -74,7 +75,7 @@ it('replays identical batches only, without duplicating or overriding existing c
     ),
     env,
     auth,
-  )
+  ))
   expect(await result.json()).toMatchObject({ imported: 1, invalid: 2 })
   const { workspace } = await requireWorkspace(env)
   expect(workspace.contacts[0]).toMatchObject({ name: 'Ada', emailConsent: false, smsConsent: false })
@@ -82,40 +83,40 @@ it('replays identical batches only, without duplicating or overriding existing c
   expect(workspace.stages).toMatchObject([{ name: 'Imported', outcome: 'open' }])
 })
 it('prevents cross-owner reads and changes through pages or remote record details', async () => {
-  await importRoute(batch([{ title: 'Private deal', externalId: '1' }], { entity: 'deals' }), env, auth)
+  await Fx.run(importRoute(batch([{ title: 'Private deal', externalId: '1' }], { entity: 'deals' }), env, auth))
   auth.state = await requireWorkspace(env)
   const original = auth.state.workspace.deals[0]
   const member = { ...auth.member, id: 'other', role: 'member', access: ['Pipeline'] }
   const scoped = { ...auth, member }
   const req = new Request('https://crm.example.org/api/deals?q=Private')
-  expect(await (await crmRoute(req, env, scoped, 'deals')).json()).toEqual({
+  expect(await (await Fx.run(crmRoute(req, env, scoped, 'deals'))).json()).toEqual({
     deals: [],
     contacts: [],
     total: 0,
     value: 0,
   })
-  await expect(crmRoute(req, env, scoped, 'deals', original.id)).rejects.toMatchObject({ status: 404 })
-  await expect(crmRoute(req, env, scoped, 'contacts')).rejects.toMatchObject({ status: 403 })
+  await expect(Fx.run(crmRoute(req, env, scoped, 'deals', original.id))).rejects.toMatchObject({ status: 404 })
+  await expect(Fx.run(crmRoute(req, env, scoped, 'contacts'))).rejects.toMatchObject({ status: 403 })
   const update = new Request(req.url, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ original, deal: { ...original, ownerId: member.id } }),
   })
-  await expect(crmRoute(update, env, scoped, 'deals')).rejects.toMatchObject({ status: 404 })
+  await expect(Fx.run(crmRoute(update, env, scoped, 'deals'))).rejects.toMatchObject({ status: 404 })
 })
 
 it('holds new deals outside existing source stages when the team elects to redesign', async () => {
   const stage = { name: 'Lead' },
     pipeline = { name: 'Sales', stages: [stage] }
   const deal = { title: 'One', pipeline: 'Sales', stage: 'Lead' }
-  await importRoute(batch([deal], { entity: 'deals', pipelines: [pipeline] }), env, auth)
+  await Fx.run(importRoute(batch([deal], { entity: 'deals', pipelines: [pipeline] }), env, auth))
   auth.state = await requireWorkspace(env)
   const other = { ...deal, title: 'Two' }
   const input = { entity: 'deals', runId: 'redesign', holdDeals: true }
   await expect(
-    importRoute(batch([other], { ...input, pipelines: [pipeline] }), env, auth),
+    Fx.run(importRoute(batch([other], { ...input, pipelines: [pipeline] }), env, auth)),
   ).rejects.toMatchObject({ status: 400 })
-  const result = await importRoute(batch([deal, other], input), env, auth)
+  const result = await Fx.run(importRoute(batch([deal, other], input), env, auth))
   expect(await result.json()).toMatchObject({ skipped: 1, imported: 1 })
   const { workspace } = await requireWorkspace(env)
   expect(workspace.deals[1].stageId).toBe(workspace.stages.find((s) => s.name === 'Imported').id)

@@ -1,3 +1,4 @@
+import * as Fx from './effects'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -107,7 +108,7 @@ describe('Cc, Bcc and threaded replies', () => {
   it('passes every copy and the original’s thread headers to the provider', async () => {
     const requestId = crypto.randomUUID()
     const body = { requestId, cc: ['lee@example.org'], bcc: ['boss@example.com'], replyToId: 'in-1' }
-    expect(await (await sendMail(post(body), env, auth)).json()).toEqual({ ok: true })
+    expect(await (await Fx.run(sendMail(post(body), env, auth))).json()).toEqual({ ok: true })
     expect(sendMessage).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'cloudflare', {
       id: expect.any(String),
       to: 'pat@example.net',
@@ -131,13 +132,13 @@ describe('Cc, Bcc and threaded replies', () => {
       }),
     ])
     // A replay is deduplicated; changing a copy is a different message.
-    await sendMail(post(body), env, auth)
+    await Fx.run(sendMail(post(body), env, auth))
     expect(sendMessage).toHaveBeenCalledOnce()
-    await expect(sendMail(post({ ...body, bcc: [] }), env, auth)).rejects.toMatchObject({ status: 409 })
+    await expect(Fx.run(sendMail(post({ ...body, bcc: [] }), env, auth))).rejects.toMatchObject({ status: 409 })
   })
 
   it('keeps plain sends and their stored shape unchanged', async () => {
-    await sendMail(post({ requestId: crypto.randomUUID() }), env, auth)
+    await Fx.run(sendMail(post({ requestId: crypto.randomUUID() }), env, auth))
     expect(sendMessage.mock.calls[0][2]).not.toHaveProperty('cc')
     expect(sendMessage.mock.calls[0][2]).not.toHaveProperty('headers')
     expect(sent()[0]).not.toHaveProperty('bcc')
@@ -145,7 +146,7 @@ describe('Cc, Bcc and threaded replies', () => {
 
   it('sends an unthreaded reply when the original cannot be read', async () => {
     env.FILES = { get: async () => null } as unknown as R2Bucket
-    await sendMail(post({ requestId: crypto.randomUUID(), replyToId: 'in-1' }), env, auth)
+    await Fx.run(sendMail(post({ requestId: crypto.randomUUID(), replyToId: 'in-1' }), env, auth))
     expect(sendMessage.mock.calls[0][2]).not.toHaveProperty('headers')
   })
 
@@ -156,7 +157,7 @@ describe('Cc, Bcc and threaded replies', () => {
       { cc: Array.from({ length: 21 }, (_, i) => `p${i}@example.org`) },
     ])
       await expect(
-        sendMail(post({ requestId: crypto.randomUUID(), ...body }), env, auth),
+        Fx.run(sendMail(post({ requestId: crypto.randomUUID(), ...body }), env, auth)),
       ).rejects.toMatchObject({
         status: 400,
       })

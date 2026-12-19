@@ -1,3 +1,4 @@
+import * as Fx from './effects'
 import { it, expect } from 'vitest'
 import { aggregate } from '../src/reports/aggregate'
 import { calculation, describe, presets, validateCard } from '../src/reports/spec'
@@ -118,13 +119,13 @@ it('sums amounts by payment status and keeps pending separate', () => {
 it('blocks non-admin, invalid groups and unrecognized sources before DB access', async () => {
   const env = {} as Env
   await expect(
-    reportsRoute(post({}), env, { ...auth, member: { ...auth.member, role: 'manager' } }),
+    Fx.run(reportsRoute(post({}), env, { ...auth, member: { ...auth.member, role: 'manager' } })),
   ).rejects.toMatchObject({ status: 403 })
   for (const source of ['contacts', '__proto__', 'other'])
-    await expect(reportsRoute(post({ source, group: 'status' }), env, auth)).rejects.toMatchObject({
+    await expect(Fx.run(reportsRoute(post({ source, group: 'status' }), env, auth))).rejects.toMatchObject({
       status: 400,
     })
-  expect(await (await reportsRoute(post({ source: 'contacts', group: 'total' }), env, auth)).json()).toEqual([
+  expect(await (await Fx.run(reportsRoute(post({ source: 'contacts', group: 'total' }), env, auth))).json()).toEqual([
     { label: 'Total', values: {} },
   ])
 })
@@ -135,11 +136,11 @@ it('sends the schema and request to the AI, and validates the result', async () 
   )
   vi.stubGlobal('fetch', provider)
   try {
-    const result = await assistantRoute(
+    const result = await Fx.run(assistantRoute(
       post({ provider: 'openrouter', report: true, message: 'Sales by stage' }, 'assistant'),
       env,
       { ...auth, state: { ...auth.state, workspace: { ...w, company: 'Personal private business' } } },
-    )
+    ))
     expect(await result.json()).toEqual({ report: presets[0] })
     expect(JSON.stringify(provider.mock.calls)).not.toContain('Personal private business')
   } finally {

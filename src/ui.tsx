@@ -170,32 +170,6 @@ export function CopyButton({ value, label = 'Copy' }: { value: string; label?: s
     </button>
   )
 }
-export async function sessionFetch(path: string, init: RequestInit) {
-  const response = await fetch(path, init)
-  if (response.status === 401 && path !== '/api/login') {
-    window.dispatchEvent(new Event('workspace-session-expired'))
-  }
-  return response
-}
-export async function api<T>(
-  url: string,
-  body?: unknown,
-  method = body === undefined ? 'GET' : 'POST',
-  signal?: AbortSignal,
-): Promise<T> {
-  const response = await sessionFetch('/api/' + url, {
-    method,
-    signal,
-    headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  })
-  const result = (await response.json().catch(() => ({}))) as { error?: string }
-  if (!response.ok)
-    throw new Error(
-      typeof result.error === 'string' ? result.error : 'Request failed (' + response.status + ')',
-    )
-  return result as T
-}
 export function dayKey(date: Date) {
   return [
     date.getFullYear(),

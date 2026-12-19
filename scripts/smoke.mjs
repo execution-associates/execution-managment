@@ -5,8 +5,8 @@ import { mkdir, mkdtemp, rm, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createServer } from 'node:net'
-import { chromium } from 'playwright-core'
 import assert from 'node:assert/strict'
+import { chromeArgs, chromeExecutable } from './pilot-lib.mjs'
 const tmp = await mkdtemp(join(tmpdir(), 'execution-test-'))
 const reservation = createServer().listen(0, '127.0.0.1')
 await once(reservation, 'listening')
@@ -58,8 +58,15 @@ try {
   assert.equal(setup('--worker').status, 0)
   await start()
   await mkdir('test-results', { recursive: true })
-  browser = await chromium.launch({ executablePath: process.env.CHROME_PATH, headless: true })
+  const { chromium } = await import('playwright-core')
+  browser = await chromium.launch({ executablePath: chromeExecutable(), headless: true, args: chromeArgs })
   const page = await browser.newPage({ viewport: { width: 1440, height: 920 } })
+  const localOrigin = new URL(url).origin
+  await page.route(
+    (target) =>
+      !['about:', 'data:', 'blob:', 'file:'].includes(target.protocol) && target.origin !== localOrigin,
+    (route) => route.abort('blockedbyclient'),
+  )
   const errors = []
   page.on('pageerror', (err) => errors.push(err.message))
   page.on('response', (r) => {
@@ -185,6 +192,11 @@ try {
   assert.ok((await page.request.put(url + '/api/workspace', { data: snapshot })).ok())
   const invite = await (await page.request.post(url + '/api/invites', { data: { memberId: id } })).json()
   const member = await browser.newPage({ viewport: { width: 390, height: 844 } })
+  await member.route(
+    (target) =>
+      !['about:', 'data:', 'blob:', 'file:'].includes(target.protocol) && target.origin !== localOrigin,
+    (route) => route.abort('blockedbyclient'),
+  )
   member.setDefaultTimeout(4500)
   await member.goto(url + '/#invite=' + invite.token)
   assert.equal(await member.getByLabel('Passphrase').getAttribute('minlength'), '16')

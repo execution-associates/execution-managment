@@ -1,3 +1,4 @@
+import * as Fx from './effects'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createHmac } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -210,8 +211,8 @@ it('keeps direct Cloudflare email in review even when automatic replies are on',
     contentType: 'text/plain',
     transferEncoding: '7bit',
   }
-  await storeInboundEmail(env, metadata, raw)
-  await storeInboundEmail(env, metadata, raw)
+  await Fx.run(storeInboundEmail(env, metadata, raw))
+  await Fx.run(storeInboundEmail(env, metadata, raw))
   const job = await claim()
   expect(job.messages.at(-1).content).toContain('Help me please')
   expect(await complete(job, 'Draft response')).toBe(true)
@@ -233,7 +234,7 @@ it('dispatches through OpenRouter, handles human handoff without exposing intern
   await chat('When are you open?')
   const answer = (text) => Response.json({ choices: [{ message: { content: text } }] })
   fetcher.mockResolvedValueOnce(answer('From 9 to 5.')).mockResolvedValueOnce(answer('[HANDOFF]'))
-  await dispatchSupport(env)
+  await Fx.run(dispatchSupport(env))
   expect(fetcher).toHaveBeenCalledTimes(1)
   const [url, init] = fetcher.mock.calls[0]
   expect(url).toBe('https://openrouter.ai/api/v1/chat/completions')
@@ -249,13 +250,13 @@ it('dispatches through OpenRouter, handles human handoff without exposing intern
   expect(init.body).not.toContain(visitor)
   expect((await chat()).messages.at(-1)).toMatchObject({ role: 'assistant', text: 'From 9 to 5.' })
   await chat('Can I change my account?')
-  await dispatchSupport(env)
+  await Fx.run(dispatchSupport(env))
   const handoff = await chat()
   expect(handoff.paused).toBe(true)
   expect(handoff.messages.at(-1).role).toBe('user')
   expect(JSON.stringify(handoff)).not.toContain('[HANDOFF]')
   expect((await admin()).conversations[0].messages.at(-1).role).toBe('error')
-  await dispatchSupport(env)
+  await Fx.run(dispatchSupport(env))
   expect(fetcher).toHaveBeenCalledTimes(2)
 })
 
@@ -386,19 +387,19 @@ it('isolates channel permissions and uses goals, handoff guidance and approved a
     access: { ...teamOnly, web: 'automatic', sms: 'draft' },
   })
   expect(settings.access).toEqual({ ...teamOnly, web: 'automatic', sms: 'draft' })
-  await receiveSupport(env, {
+  await Fx.run(receiveSupport(env, {
     channel: 'email',
     sender: 'info@example.org',
     externalId: '1',
     text: 'Human eyes only',
-  })
+  }))
   expect(await claim()).toBeNull()
-  await receiveSupport(env, {
+  await Fx.run(receiveSupport(env, {
     channel: 'sms',
     sender: '+12025550100',
     externalId: '2',
     text: 'When is class?',
-  })
+  }))
   const sms = await claim()
   const guidance = sms.messages[0].content
   expect(guidance).toContain(training.goal)
@@ -531,7 +532,7 @@ it('runs CLI practice in a private session without enabling any customer channel
   expect(
     (await request('/api/support', { action: 'practice-result', id: expired.id }, { cookie })).status,
   ).toBe(409)
-  await dispatchSupport(env)
+  await Fx.run(dispatchSupport(env))
   expect(await env.DB.prepare('SELECT * FROM support_practice').first()).toBeNull()
   expect(fetcher).not.toHaveBeenCalled()
 })

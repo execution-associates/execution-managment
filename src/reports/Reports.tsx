@@ -1,7 +1,9 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { ArrowUp, ArrowDown, GripVertical, Plus, RefreshCw } from 'lucide-react'
 import { useDraft, clientNames } from '../use-draft'
-import { api, CopyButton, Modal } from '../ui'
+import { http, run } from '../client'
+import { ReportRows } from '../contracts'
+import { CopyButton, Modal } from '../ui'
 import type { PageProps } from '../model'
 import {
   sources,
@@ -96,7 +98,7 @@ export default function Reports({
       try {
         result = demo
           ? aggregate(data, source, group, undefined, interval(period))
-          : await api<Row[]>('reports', { source, group, period }, 'POST', controller.signal)
+          : await run(http.post(ReportRows, 'reports', { source, group, period }, controller.signal))
       } catch (e) {
         result = message(e)
       }

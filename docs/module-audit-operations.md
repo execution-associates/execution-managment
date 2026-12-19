@@ -10,7 +10,7 @@ Reviewed the standalone CRM on 2026-12-18 against the v0.2.0 checkout and the ch
 | Invitations | A valid invite now requires a passphrase before redemption. Accepting a replacement ends previous sessions. The sample uses the same 72-hour lifetime. Overview stays checked because every active member has it. | `worker/auth.ts` in `login`, `src/Team.tsx` and `worker/platform.test.ts` |
 | AI setup | An administrator can discard a pending proposal, ask the agent for a revision and check again. Discarding leaves the company, setup status and pipelines intact. | `src/Setup.tsx` in `discardProposal`, `worker/platform.test.ts` and [AI setup](ai-setup.md) |
 | Diagnostics | Daily cleanup is tracked per database. Invalid calendar dates return a client error at the optional collector. | `worker/diagnostics.ts` in `pruneDiagnostics` and `parseSharedReport`, plus `worker/diagnostics.test.mjs` |
-| Cloudflare | The first-deployment config includes the public support chat routes alongside website, API and MCP routes. | [Cloudflare guide](cloudflare.md#5-connect-the-resources) and `wrangler.jsonc` |
+| Cloudflare | The first-deployment config includes the public support chat routes alongside website, API and MCP routes. | [Cloudflare guide](cloudflare.md#5-connect-the-resources) and `alchemy.run.ts` |
 
 ## Working paths and limits
 

@@ -1,9 +1,11 @@
-export class HttpError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message)
+import { Schema } from 'effect'
+
+export class HttpError extends Schema.TaggedError<HttpError>()('HttpError', {
+  status: Schema.Int,
+  message: Schema.String,
+}) {
+  constructor(status: number, message: string) {
+    super({ status, message })
   }
 }
 
@@ -12,6 +14,16 @@ export function json(data: unknown, status = 200, headers?: HeadersInit) {
   responseHeaders.set('Cache-Control', 'no-store')
   responseHeaders.set('X-Content-Type-Options', 'nosniff')
   return Response.json(data, { status, headers: responseHeaders })
+}
+
+/** Check a producer against the same schema the client decodes, without cloning its payload. */
+export function reply<S extends Schema.Top, A extends S['Type']>(
+  _schema: S,
+  value: A,
+  status = 200,
+  headers?: HeadersInit,
+) {
+  return json(value, status, headers)
 }
 
 export function requireSameOrigin(request: Request) {

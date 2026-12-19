@@ -1,6 +1,10 @@
-import { prepareMonthlyDrafts } from './recurring'
-import { financeRoute } from './finance'
-import { memberMcpRoute } from './member-mcp'
+import { Effect, Exit, Layer, Scope } from 'effect'
+import { FindMyWay, HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http'
+import { Bindings, Session, attempt, guard, query, run, type RequestError } from './effects'
+import { workspaceRoute } from './workspace'
+import { prepareMonthlyDraftsEffect } from './recurring'
+import { financeEffect } from './finance'
+import { memberMcpEffect } from './member-mcp'
 import { crmRoute } from './crm'
 import { updateRoute } from './update-check'
 import { importRoute } from './import'
@@ -14,7 +18,7 @@ import { supportAdmin, supportCli, dispatchSupport, receiveSupport, publicSuppor
 import { metaWebhook } from './support-channels'
 import { incomingVoice, voiceAdmin, pruneVoice } from './voice'
 import { mailboxRoute } from './mailbox'
-import { mergeScopedWorkspace, scopeWorkspace, validateWorkspace } from './access'
+import { scopeWorkspace } from './access'
 import {
   authenticate,
   changePassword,
@@ -38,11 +42,11 @@ import {
   uploadFile,
 } from './files'
 import { driveRoute } from './drive'
-import { HttpError, json, readJsonObject, requireSameOrigin } from './http'
+import { HttpError, json, requireSameOrigin } from './http'
 import { inboundRoute } from './inbound'
 import { receivesSms, twilioInbound, twilioPath } from './sms-inbound'
 import { dispatchSocialPosts, handleIntegrations, type IntegrationDependencies } from './integrations'
-import { handleMcp } from './mcp'
+import { handleMcpEffect } from './mcp'
 import { sendMail } from './mail'
 import { handleWebsite } from './site'
 import { assistantRoute } from './assistant'
@@ -58,16 +62,14 @@ import {
   type Env,
   integrationAccess,
   mutateWorkspace,
-  readWorkspace,
+  loadWorkspace,
   requireWorkspace,
-  fullSnapshot,
-  writeWorkspace,
 } from './platform'
 
 function integrationDependencies(env: Env, auth?: AuthContext): IntegrationDependencies {
   const read = async (contacts: string[] = [], deals: string[] = []) => {
     const ws = (await requireWorkspace(env)).workspace
-    await addRecords(env, ws, contacts, deals)
+    await run(addRecords(env, ws, contacts, deals))
     return ws
   }
   return {
@@ -75,7 +77,7 @@ function integrationDependencies(env: Env, auth?: AuthContext): IntegrationDepen
     readScopedWorkspace: auth
       ? async (contacts = [], deals = []) => {
           const ws = auth.state.workspace
-          await addRecords(env, ws, contacts, deals)
+          await run(addRecords(env, ws, contacts, deals))
           return scopeWorkspace(ws, auth.member)
         }
       : read,
@@ -93,239 +95,229 @@ function integrationDependencies(env: Env, auth?: AuthContext): IntegrationDepen
   }
 }
 
-async function workspaceRoute(request: Request, env: Env, auth: AuthContext) {
-  if (request.method === 'GET') return json(await fullSnapshot(env, auth.state, auth.member))
-  if (request.method !== 'PUT') throw new HttpError(405, 'Use GET or PUT.')
-  const body = await readJsonObject(request, 4_000_000)
-  if (typeof body.revision !== 'number' || !Number.isSafeInteger(body.revision) || body.revision < 0) {
-    throw new HttpError(400, 'A workspace revision is required.')
-  }
-  if (body.revision !== auth.state.revision)
-    throw new HttpError(409, 'The workspace changed. Refresh and try again.')
-  const incoming = validateWorkspace(body.workspace)
-  const base = auth.state.workspace
-  const linkIds = [
-    ...new Set(
-      incoming.projects
-        .filter(
-          (p) =>
-            p.dealId &&
-            !base.deals.some((d) => d.id === p.dealId) &&
-            !base.projects.some((old) => old.id === p.id && old.dealId === p.dealId),
-        )
-        .map((p) => p.dealId),
-    ),
-  ]
-  if (linkIds.length) {
-    const original = scopeWorkspace(
-      { ...base, contacts: [...base.contacts], deals: [...base.deals] },
-      auth.member,
-    )
-    await addRecords(env, base, [], linkIds)
-    const expanded = scopeWorkspace(base, auth.member)
-    if (
-      linkIds.some(
-        (id) => !expanded.deals.some((d) => d.id === id) && !incoming.deals.some((d) => d.id === id),
-      )
-    )
-      throw new HttpError(400, 'Choose an accessible deal for this project.')
-    incoming.deals.push(
-      ...expanded.deals.filter(
-        (d) =>
-          !original.deals.some((old) => old.id === d.id) && !incoming.deals.some((row) => row.id === d.id),
-      ),
-    )
-    incoming.contacts.push(
-      ...expanded.contacts.filter(
-        (c) =>
-          !original.contacts.some((old) => old.id === c.id) &&
-          !incoming.contacts.some((row) => row.id === c.id),
-      ),
-    )
-  }
-  const merged = mergeScopedWorkspace(auth.state.workspace, incoming, auth.member)
-  const { workspace, contactCount = 0, dealCount = 0 } = auth.state
-  if (
-    (contactCount > workspace.contacts.length || dealCount > workspace.deals.length) &&
-    (['contacts', 'deals'] as const).some((k) => {
-      const old = new Set<unknown>(workspace[k])
-      return merged[k].length !== old.size || merged[k].some((r) => !old.has(r))
-    })
-  )
-    throw new HttpError(409, 'Use the contact or deal editor to change paged records. Refresh to continue.')
-  const next = await writeWorkspace(env, auth.state, merged, {
-    sessionHash: auth.sessionHash,
-    retainSessionFor: auth.member.id,
+// Keep the Web response untouched: multipart bodies, byte ranges, cookies and SSE
+// must not be parsed and re-encoded by the routing layer.
+type Action = Effect.Effect<Response, RequestError, Bindings | Session>
+type MemberRoute = (request: Request, env: Env, auth: AuthContext) => Action
+const notFound = () => json({ error: 'Endpoint not found.' }, 404)
+const signedIn = (route: MemberRoute) =>
+  Effect.gen(function* () {
+    const incoming = yield* HttpServerRequest.HttpServerRequest
+    const request = yield* HttpServerRequest.toWeb(incoming)
+    const env = yield* Bindings
+    const auth = yield* authenticate(request, env)
+    const result = yield* Effect.provideService(route(request, env, auth), Session, auth)
+    return HttpServerResponse.raw(result)
   })
-  if (!next) throw new HttpError(409, 'The workspace changed. Refresh and try again.')
-  const member = merged.members.find((item) => item.id === auth.member.id && item.active)
-  return json(await fullSnapshot(env, next, member ?? auth.member))
-}
 
-async function api(request: Request, env: Env, pathname: string) {
+// Dynamic ids use the same restricted alphabet and length as stored records.
+const byId: MemberRoute = (request, env, auth) =>
+  Effect.gen(function* () {
+    const { pathname } = new URL(request.url)
+    const record = pathname.match(/^\/api\/(contacts|deals)(?:\/([\w.-]{1,100}))?$/)
+    if (record)
+      return yield* crmRoute(request, env, auth, record[1] === 'contacts' ? 'contacts' : 'deals', record[2])
+    const media = pathname.match(/^\/api\/social\/media\/([A-Za-z0-9_-]{43})$/)
+    if (media) return yield* socialMediaRoute(request, env, auth, media[1])
+    const replace = pathname.match(/^\/api\/files\/([\w.-]{1,100})\/replace$/)
+    if (replace && request.method === 'POST') return yield* replaceFile(request, env, auth, replace[1])
+    const file = pathname.match(/^\/api\/files\/([\w.-]{1,100})$/)
+    if (file) {
+      if (request.method === 'GET' || request.method === 'HEAD')
+        return yield* downloadFile(request, env, auth, file[1])
+      if (request.method === 'DELETE') return yield* deleteFile(env, auth, file[1], request)
+      return yield* new HttpError(405, 'Use GET, HEAD, or DELETE.')
+    }
+    const invite = pathname.match(/^\/api\/invites\/([\w.-]{1,100})$/)
+    if (invite && request.method === 'DELETE') return yield* revokeInvite(invite[1], env, auth)
+    const member = pathname.match(/^\/api\/members\/([\w.-]{1,100})\/sessions$/)
+    if (member && request.method === 'DELETE') return yield* revokeSessions(member[1], env, auth)
+    return (yield* handleIntegrations(request, env, integrationDependencies(env, auth))) ?? notFound()
+  })
+const post =
+  (route: MemberRoute): MemberRoute =>
+  (request, env, auth) =>
+    request.method === 'POST' ? route(request, env, auth) : Effect.fail(new HttpError(405, 'Use POST.'))
+const website: MemberRoute = (request, env, auth) =>
+  handleWebsite(request, env, auth).pipe(Effect.map((r) => r ?? notFound()))
+const member = (path: HttpRouter.PathInput, route: MemberRoute) => HttpRouter.add('*', path, signedIn(route))
+const routes = Layer.mergeAll(
+  member('/api/finance/*', financeEffect),
+  member('/api/mcp-access', memberMcpEffect),
+  member('/api/password', changePassword),
+  member('/api/updates', updateRoute),
+  member('/api/briefing', briefingRoute),
+  member('/api/reports/feeds', manageFeeds),
+  member('/api/reports/operations', operationsRoute),
+  member('/api/reports', reportsRoute),
+  member('/api/import', importRoute),
+  member('/api/import/source', importSourceRoute),
+  member('/api/voice', voiceAdmin),
+  member('/api/support', supportAdmin),
+  member('/api/diagnostics', diagnosticsRoute),
+  member('/api/diagnostics/*', diagnosticsRoute),
+  member('/api/website', website),
+  member('/api/website/*', website),
+  member('/api/assistant', assistantRoute),
+  member('/api/assistant/*', assistantRoute),
+  member('/api/mail', mailboxRoute),
+  member('/api/mail/count', mailboxRoute),
+  member('/api/mail/send', post(sendMail)),
+  member('/api/workspace', workspaceRoute),
+  member('/api/providers/*', credentialsRoute),
+  member('/api/social/media', post(uploadSocialMedia)),
+  member('/api/drive', driveRoute),
+  member('/api/files', (request, env, auth) =>
+    request.method === 'GET' ? listFiles(env, auth) : postOrRead(request, uploadFile, env, auth),
+  ),
+  member('/api/invites', (request, env, auth) =>
+    request.method === 'GET' ? listInvites(env, auth) : postOrRead(request, createInvite, env, auth),
+  ),
+  member('*', byId),
+)
+function postOrRead(request: Request, route: MemberRoute, env: Env, auth: AuthContext) {
+  return request.method === 'POST'
+    ? route(request, env, auth)
+    : Effect.fail(new HttpError(405, 'Use GET or POST.'))
+}
+// Only the immutable routing table is shared. Each invocation supplies fresh services.
+const dispatch = Effect.runSync(
+  HttpRouter.toHttpEffect(routes).pipe(
+    Effect.provideService(HttpRouter.RouterConfig, FindMyWay.strictConfig),
+    Effect.provideService(Scope.Scope, Effect.runSync(Scope.make())),
+  ),
+)
+
+const api = Effect.fn('CRM.api')(function* (request: Request, env: Env, pathname: string) {
   const voice = pathname.match(/^\/api\/voice\/(twilio|vonage)\/(answer|turn)$/)
   if (voice)
-    return incomingVoice(request, env, voice[1] === 'twilio' ? 'twilio' : 'vonage', voice[2] === 'answer')
-  if (pathname === '/api/support/meta')
-    return metaWebhook(request, env, (event) => receiveSupport(env, event))
-  if (pathname === '/api/support/cli') return supportCli(request, env)
-  if (pathname === '/api/inbound') return inboundRoute(request, env)
-  if (pathname === twilioPath) return twilioInbound(request, env)
-  if (pathname === '/api/stripe/webhook' || pathname === '/api/unsubscribe') {
-    return (
-      (await handleIntegrations(request, env, integrationDependencies(env))) ??
-      json({ error: 'Endpoint not found.' }, 404)
+    return yield* incomingVoice(
+      request,
+      env,
+      voice[1] === 'twilio' ? 'twilio' : 'vonage',
+      voice[2] === 'answer',
     )
-  }
-  requireSameOrigin(request)
+  if (pathname === '/api/support/meta')
+    return yield* metaWebhook(request, env, (event) => run(receiveSupport(env, event)))
+  if (pathname === '/api/support/cli') return yield* supportCli(request, env)
+  if (pathname === '/api/inbound') return yield* inboundRoute(request, env)
+  if (pathname === twilioPath) return yield* twilioInbound(request, env)
+  if (pathname === '/api/stripe/webhook' || pathname === '/api/unsubscribe')
+    return (yield* handleIntegrations(request, env, integrationDependencies(env))) ?? notFound()
+  yield* guard(() => requireSameOrigin(request))
   const feed = pathname.match(/^\/api\/report-data\/([a-f0-9-]{36})\.(csv|json)$/)
-  if (feed) return serveFeed(request, env, feed[1], feed[2])
-  if (pathname === '/api/studio-runner') return studioRunner(request, env)
+  if (feed) return yield* serveFeed(request, env, feed[1], feed[2])
+  if (pathname === '/api/studio-runner') return yield* studioRunner(request, env)
   if (pathname === '/api/health') {
-    if (request.method !== 'GET') throw new HttpError(405, 'Use GET.')
+    if (request.method !== 'GET') return yield* new HttpError(405, 'Use GET.')
     if (!env.DB || !env.FILES) return json({ ok: false }, 503)
-    await env.DB.prepare('SELECT id FROM workspace_state WHERE id = 1').first()
+    yield* query(() => env.DB.prepare('SELECT id FROM workspace_state WHERE id = 1').first())
     return json({ ok: true })
   }
-  if (pathname === '/api/login') {
-    if (request.method !== 'POST') throw new HttpError(405, 'Use POST.')
-    return login(request, env)
+  if (pathname === '/api/login' || pathname === '/api/logout') {
+    if (request.method !== 'POST') return yield* new HttpError(405, 'Use POST.')
+    return yield* pathname === '/api/login' ? login(request, env) : logout(request, env)
   }
-  if (pathname === '/api/logout') {
-    if (request.method !== 'POST') throw new HttpError(405, 'Use POST.')
-    return logout(request, env)
-  }
-
-  const auth = await authenticate(request, env)
-  if (pathname.startsWith('/api/finance/')) return financeRoute(request, env, auth)
-  if (pathname === '/api/mcp-access') return memberMcpRoute(request, env, auth)
-  if (pathname === '/api/password') return changePassword(request, env, auth)
-  if (pathname === '/api/updates') return updateRoute(request, env, auth)
-  if (pathname === '/api/briefing') return briefingRoute(request, env, auth)
-  if (pathname === '/api/reports/feeds') return manageFeeds(request, env, auth)
-  if (pathname === '/api/reports/operations') return operationsRoute(request, env, auth)
-  if (pathname === '/api/reports') return reportsRoute(request, env, auth)
-  if (pathname === '/api/import') return importRoute(request, env, auth)
-  if (pathname === '/api/import/source') return importSourceRoute(request, env, auth)
-  const record = pathname.match(/^\/api\/(contacts|deals)(?:\/([\w.-]{1,100}))?$/)
-  if (record) return crmRoute(request, env, auth, record[1] === 'contacts' ? 'contacts' : 'deals', record[2])
-  if (pathname === '/api/voice') return voiceAdmin(request, env, auth)
-  if (pathname === '/api/support') return supportAdmin(request, env, auth)
-  if (pathname === '/api/diagnostics' || pathname.startsWith('/api/diagnostics/'))
-    return diagnosticsRoute(request, env, auth)
-  if (pathname === '/api/website' || pathname.startsWith('/api/website/'))
-    return (await handleWebsite(request, env, auth)) ?? json({ error: 'Endpoint not found.' }, 404)
-  if (pathname === '/api/assistant' || pathname.startsWith('/api/assistant/'))
-    return assistantRoute(request, env, auth)
-  if (pathname === '/api/mail' || pathname === '/api/mail/count') return mailboxRoute(request, env, auth)
-  if (pathname === '/api/mail/send') {
-    if (request.method !== 'POST') throw new HttpError(405, 'Use POST.')
-    return sendMail(request, env, auth)
-  }
-  if (pathname === '/api/workspace') return workspaceRoute(request, env, auth)
-  if (pathname.startsWith('/api/providers/')) return credentialsRoute(request, env, auth)
-  if (pathname === '/api/social/media') {
-    if (request.method !== 'POST') throw new HttpError(405, 'Use POST.')
-    return uploadSocialMedia(request, env, auth)
-  }
-  const socialMedia = pathname.match(/^\/api\/social\/media\/([A-Za-z0-9_-]{43})$/)
-  if (socialMedia) return socialMediaRoute(request, env, auth, socialMedia[1])
-  if (pathname === '/api/drive') return driveRoute(request, env, auth)
-  const replace = pathname.match(/^\/api\/files\/([\w.-]{1,100})\/replace$/)
-  if (replace && request.method === 'POST') return replaceFile(request, env, auth, replace[1])
-  if (pathname === '/api/files') {
-    if (request.method === 'GET') return listFiles(env, auth)
-    if (request.method === 'POST') return uploadFile(request, env, auth)
-    throw new HttpError(405, 'Use GET or POST.')
-  }
-  const file = pathname.match(/^\/api\/files\/([\w.-]{1,100})$/)
-  if (file) {
-    if (request.method === 'GET' || request.method === 'HEAD')
-      return downloadFile(request, env, auth, file[1])
-    if (request.method === 'DELETE') return deleteFile(env, auth, file[1], request)
-    throw new HttpError(405, 'Use GET, HEAD, or DELETE.')
-  }
-  if (pathname === '/api/invites') {
-    if (request.method === 'GET') return listInvites(env, auth)
-    if (request.method === 'POST') return createInvite(request, env, auth)
-    throw new HttpError(405, 'Use GET or POST.')
-  }
-  const invite = pathname.match(/^\/api\/invites\/([\w.-]{1,100})$/)
-  if (invite && request.method === 'DELETE') return revokeInvite(invite[1], env, auth)
-  const member = pathname.match(/^\/api\/members\/([\w.-]{1,100})\/sessions$/)
-  if (member && request.method === 'DELETE') return revokeSessions(member[1], env, auth)
-  return (
-    (await handleIntegrations(request, env, integrationDependencies(env, auth))) ??
-    json({ error: 'Endpoint not found.' }, 404)
+  const response = yield* dispatch.pipe(
+    Effect.provideService(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(request)),
   )
-}
+  if (response.body._tag === 'Raw' && response.body.body instanceof Response) return response.body.body
+  return HttpServerResponse.toWeb(response)
+})
 
-export async function runScheduled(env: Env) {
-  const state = await readWorkspace(env)
-  const jobs: Promise<unknown>[] = [pruneAuth(env), pruneFiles(env), pruneStudio(env), pruneDiagnostics(env)]
+export const scheduled = Effect.gen(function* () {
+  const env = yield* Bindings
+  const state = yield* loadWorkspace()
+  const jobs: Effect.Effect<unknown, RequestError, Bindings>[] = [
+    pruneAuth(env),
+    pruneFiles(env),
+    pruneStudio(env),
+    pruneDiagnostics(env),
+  ]
   if (state)
     jobs.push(
-      prepareMonthlyDrafts(env),
+      prepareMonthlyDraftsEffect(),
       pruneVoice(env),
       dispatchSupport(env),
       dispatchAutomation(env, state.workspace, {
         readWorkspace: async (contactId, dealId) => {
           const ws = (await requireWorkspace(env)).workspace
-          await addRecords(env, ws, [contactId], dealId ? [dealId] : [])
+          await run(addRecords(env, ws, [contactId], dealId ? [dealId] : []))
           return ws
         },
-      }).then(() => undefined),
+      }),
       dispatchSocialPosts(env, state.workspace, (update) => mutateWorkspace(env, update)),
       pruneSocialMedia(env, state.workspace),
     )
-  await Promise.all(jobs)
-}
+  // A failed provider must not interrupt cleanup or leave a sibling's send claim stranded.
+  const results = yield* Effect.forEach(jobs, (job) => Effect.exit(job), { concurrency: 'unbounded' })
+  for (const result of results) if (Exit.isFailure(result)) return yield* Effect.failCause(result.cause)
+})
+
+export const serve = Effect.fn('CRM.serve')(
+  function* (request: Request) {
+    const env = yield* Bindings
+    const { pathname, origin } = new URL(request.url)
+    const publicHost = Boolean(env.WEBSITE_ORIGIN && new URL(env.WEBSITE_ORIGIN).origin === origin)
+    if (pathname === '/support' || pathname === '/support/chat') return yield* publicSupport(request, env)
+    // Public, session-free media for scheduled posts (CRM or website origin).
+    const socialMedia = pathname.match(hostedSocialMediaPath)
+    if (socialMedia) return yield* servePublicSocialMedia(request, env, socialMedia[1], socialMedia[2])
+    if (
+      publicHost ||
+      pathname === '/site' ||
+      pathname.startsWith('/site/') ||
+      pathname.startsWith('/landing/')
+    ) {
+      const clean = new Request(request)
+      clean.headers.delete('cookie')
+      clean.headers.delete('authorization')
+      return (
+        (yield* handleWebsite(clean, env, null, publicHost)) ?? new Response('Not found', { status: 404 })
+      )
+    }
+    if (pathname.startsWith('/agent/modules/')) {
+      const entry = catalog.find((item) => pathname === '/agent/modules/' + item.id)
+      if (!entry || !['GET', 'HEAD'].includes(request.method))
+        return new Response('Not found', { status: 404 })
+      return new Response(request.method === 'HEAD' ? null : agentBrief(entry), {
+        headers: {
+          'Content-Type': 'text/plain; charset=utf-8',
+          'X-Content-Type-Options': 'nosniff',
+          'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
+        },
+      })
+    }
+    if (pathname === '/mcp') return yield* handleMcpEffect(request)
+    if (pathname === '/api' || pathname.startsWith('/api/')) return yield* api(request, env, pathname)
+    return env.ASSETS
+      ? yield* attempt(() => env.ASSETS!.fetch(request))
+      : new Response('Not found', { status: 404 })
+  },
+  Effect.scoped,
+  Effect.catchTag('HttpError', (error) => Effect.succeed(json({ error: error.message }, error.status))),
+  Effect.catchTag('DatabaseError', () =>
+    Effect.sync(() => {
+      console.error('CRM database unavailable.')
+      return json({ error: 'Database temporarily unavailable.' }, 503, { 'Retry-After': '1' })
+    }),
+  ),
+  Effect.catchCause(() =>
+    Effect.sync(() => {
+      console.error('Worker request failed.')
+      return json({ error: 'The request could not be completed.' }, 500)
+    }),
+  ),
+)
 
 export default {
-  async fetch(request: Request, env: Env, _context?: ExecutionContext) {
-    const { pathname, origin } = new URL(request.url)
-    try {
-      const publicHost = Boolean(env.WEBSITE_ORIGIN && new URL(env.WEBSITE_ORIGIN).origin === origin)
-      if (pathname === '/support' || pathname === '/support/chat') return await publicSupport(request, env)
-      // Public, session-free media for scheduled posts (CRM or website origin).
-      const socialMedia = pathname.match(hostedSocialMediaPath)
-      if (socialMedia) return await servePublicSocialMedia(request, env, socialMedia[1], socialMedia[2])
-      if (
-        publicHost ||
-        pathname === '/site' ||
-        pathname.startsWith('/site/') ||
-        pathname.startsWith('/landing/')
-      ) {
-        const clean = new Request(request)
-        clean.headers.delete('cookie')
-        clean.headers.delete('authorization')
-        return (
-          (await handleWebsite(clean, env, null, publicHost)) ?? new Response('Not found', { status: 404 })
-        )
-      }
-      if (pathname.startsWith('/agent/modules/')) {
-        const entry = catalog.find((item) => pathname === '/agent/modules/' + item.id)
-        if (!entry || !['GET', 'HEAD'].includes(request.method))
-          return new Response('Not found', { status: 404 })
-        return new Response(request.method === 'HEAD' ? null : agentBrief(entry), {
-          headers: {
-            'Content-Type': 'text/plain; charset=utf-8',
-            'X-Content-Type-Options': 'nosniff',
-            'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'",
-          },
-        })
-      }
-      if (pathname === '/mcp') return await handleMcp(request, env)
-      if (pathname === '/api' || pathname.startsWith('/api/')) return await api(request, env, pathname)
-      return env.ASSETS ? await env.ASSETS.fetch(request) : new Response('Not found', { status: 404 })
-    } catch (error) {
-      if (error instanceof HttpError) return json({ error: error.message }, error.status)
-      console.error('Worker request failed.', error instanceof Error ? error.name : 'Unknown error')
-      return json({ error: 'The request could not be completed.' }, 500)
-    }
+  fetch(request: Request, env: Env, _context?: ExecutionContext) {
+    return run(Effect.provideService(serve(request), Bindings, env))
   },
-  email: receiveEmail,
-  async scheduled(_event, env) {
-    await runScheduled(env)
+  email(message: ForwardableEmailMessage, env: Env) {
+    return run(receiveEmail(message, env))
+  },
+  scheduled(_event: ScheduledController, env: Env) {
+    return run(Effect.provideService(scheduled, Bindings, env))
   },
 } satisfies ExportedHandler<Env>

@@ -1,4 +1,5 @@
 import { loadCheckpoint } from './import-csv'
+import { Effect } from 'effect'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDown,
@@ -12,7 +13,18 @@ import {
   Upload,
 } from 'lucide-react'
 import { newId, type Contact, type Deal, type Stage } from './model'
-import { api, Avatar, Field, FormActions, Modal, PageHeader, Toggle, money } from './ui'
+import { encodeBody, http, run } from './client'
+import {
+  ContactDetail as ContactDetailSchema,
+  ContactPage as ContactPageSchema,
+  ContactSaved,
+  ContactWrite,
+  DealDetail as DealDetailSchema,
+  DealPage as DealPageSchema,
+  DealSaved,
+  DealWrite,
+} from './protocol'
+import { Avatar, Field, FormActions, Modal, PageHeader, Toggle, money } from './ui'
 import ContactActivity from './ContactActivity'
 import ContactSelect from './ContactSelect'
 import {
@@ -29,10 +41,8 @@ import {
   tagList,
   upsertById,
   type ContactDetail,
-  type ContactPage,
   type CrmContact,
   type CrmProps,
-  type DealPage,
   type FieldRow,
 } from './crm-data'
 import './crm.css'
@@ -102,7 +112,9 @@ export function ContactEditor({
   useEffect(() => {
     if (!item || demo) return
     const controller = new AbortController()
-    api<ContactDetail>('contacts/' + encodeURIComponent(item.id), undefined, 'GET', controller.signal).then(
+    void run(
+      http.get(ContactDetailSchema, 'contacts/' + encodeURIComponent(item.id), controller.signal),
+    ).then(
       (detail) => {
         setRemote(detail)
         if (detail.contact && !dirty.current) {
@@ -135,11 +147,16 @@ export function ContactEditor({
     }
     setBusy(true)
     try {
-      const result = await api<{ contact?: CrmContact }>(
-        'contacts',
-        original.current ? { contact: next, original: original.current } : { contact: next },
+      const result = await run(
+        Effect.gen(function* () {
+          const body = yield* encodeBody(
+            ContactWrite,
+            original.current ? { contact: next, original: original.current } : { contact: next },
+          )
+          return yield* http.post(ContactSaved, 'contacts', body)
+        }),
       )
-      saved?.(result.contact ?? next)
+      saved?.(result.contact)
       await props.refresh()
       props.notify('Contact saved')
       close()
@@ -290,11 +307,8 @@ export function Contacts(props: CrmProps & { openId?: string; openImport?: () =>
   useEffect(() => {
     if (!openId || demo || data.contacts.some((c) => c.id === openId)) return
     const controller = new AbortController()
-    api<{ contact?: CrmContact }>(
-      'contacts/' + encodeURIComponent(openId),
-      undefined,
-      'GET',
-      controller.signal,
+    void run(
+      http.get(ContactDetailSchema, 'contacts/' + encodeURIComponent(openId), controller.signal),
     ).then(
       (r) => r.contact && set(r.contact),
       (e) => {
@@ -312,7 +326,7 @@ export function Contacts(props: CrmProps & { openId?: string; openImport?: () =>
     }
     const controller = new AbortController()
     setRemote({ q: debounced, rows: [], next: 0, total: 0, loading: true, error: '' })
-    api<ContactPage>(contactsUrl(debounced, 0), undefined, 'GET', controller.signal).then(
+    void run(http.get(ContactPageSchema, contactsUrl(debounced, 0), controller.signal)).then(
       (page) =>
         setRemote({
           q: debounced,
@@ -350,16 +364,22 @@ export function Contacts(props: CrmProps & { openId?: string; openImport?: () =>
     ])
     let { rows, next, total } = base
     try {
-      for (let attempt = 0; attempt < SKIP_PAGES; attempt++) {
-        const page = await api<ContactPage>(contactsUrl(term, next))
-        const fresh = page.contacts.filter((c) => !seen.has(c.id))
-        fresh.forEach((c) => seen.add(c.id))
-        rows = [...rows, ...fresh]
-        next += page.contacts.length
-        total = page.total
-        if (fresh.length || !page.contacts.length || next >= total) break
-      }
-      if (current.current === base.q) setRemote({ q: base.q, rows, next, total, loading: false, error: '' })
+      const loaded = await run(
+        Effect.gen(function* () {
+          for (let attempt = 0; attempt < SKIP_PAGES; attempt++) {
+            const page = yield* http.get(ContactPageSchema, contactsUrl(term, next))
+            const fresh = page.contacts.filter((c) => !seen.has(c.id))
+            fresh.forEach((c) => seen.add(c.id))
+            rows = [...rows, ...fresh]
+            next += page.contacts.length
+            total = page.total
+            if (fresh.length || !page.contacts.length || next >= total) break
+          }
+          return { rows, next, total }
+        }),
+      )
+      if (current.current === base.q)
+        setRemote({ q: base.q, ...loaded, loading: false, error: '' })
     } catch (e) {
       if (current.current === base.q)
         setRemote({ ...base, rows, next, total, loading: false, error: errorText(e, 'Unable to load more.') })
@@ -556,11 +576,16 @@ export function DealEditor({
     }
     setBusy(true)
     try {
-      const result = await api<{ deal?: Deal }>(
-        'deals',
-        item ? { deal: next, original: item } : { deal: next },
+      const result = await run(
+        Effect.gen(function* () {
+          const body = yield* encodeBody(
+            DealWrite,
+            item ? { deal: next, original: item } : { deal: next },
+          )
+          return yield* http.post(DealSaved, 'deals', body)
+        }),
       )
-      saved?.(result.deal ?? next)
+      saved?.(result.deal)
       await props.refresh()
       props.notify('Deal saved')
       close()
@@ -821,17 +846,14 @@ export function Pipeline(props: CrmProps & { openId?: string }) {
   useEffect(() => {
     if (!openId || demo || item || data.stages.some((s) => s.id === openId)) return
     const controller = new AbortController()
-    api<{ deal?: Deal; contact?: Contact }>(
-      'deals/' + encodeURIComponent(openId),
-      undefined,
-      'GET',
-      controller.signal,
+    void run(
+      http.get(DealDetailSchema, 'deals/' + encodeURIComponent(openId), controller.signal),
     ).then(
       (r) => {
-        if (!r.deal) return
-        const stage = data.stages.find((s) => s.id === r.deal!.stageId)
+        const deal = r.deal
+        const stage = data.stages.find((s) => s.id === deal.stageId)
         if (stage) select(stage.pipelineId)
-        setDeal({ item: r.deal, contact: r.contact })
+        setDeal({ item: deal, contact: r.contact })
       },
       (e) => {
         if (!controller.signal.aborted) props.notify(errorText(e, 'That deal is no longer available.'))
@@ -857,7 +879,7 @@ export function Pipeline(props: CrmProps & { openId?: string }) {
       ...Object.fromEntries(ids.map((sid) => [sid, { ...blank, loading: true }])),
     }))
     for (const sid of ids)
-      api<DealPage>(dealsUrl(sid, debounced, 0), undefined, 'GET', controller.signal).then(
+      void run(http.get(DealPageSchema, dealsUrl(sid, debounced, 0), controller.signal)).then(
         (page) => {
           setLanes((l) => ({
             ...l,
@@ -901,22 +923,37 @@ export function Pipeline(props: CrmProps & { openId?: string }) {
     const seen = new Set<string>([...localByStage(stage.id).map((d) => d.id), ...base.deals.map((d) => d.id)])
     let { deals, next, total, value } = base
     try {
-      // Page 1 usually repeats the snapshot's recent deals, so keep going until something new arrives.
-      for (let attempt = 0; attempt < SKIP_PAGES; attempt++) {
-        const page = await api<DealPage>(dealsUrl(stage.id, term, next))
-        addContacts(page.contacts)
-        const fresh = page.deals.filter((d) => !seen.has(d.id))
-        fresh.forEach((d) => seen.add(d.id))
-        deals = [...deals, ...fresh]
-        next += page.deals.length
-        total = page.total
-        value = page.value
-        if (fresh.length || !page.deals.length || next >= total) break
-      }
+      const loaded = await run(
+        Effect.gen(function* () {
+          const contacts: Contact[] = []
+          // Page 1 usually repeats the snapshot's recent deals, so keep going until something new arrives.
+          for (let attempt = 0; attempt < SKIP_PAGES; attempt++) {
+            const page = yield* http.get(DealPageSchema, dealsUrl(stage.id, term, next))
+            contacts.push(...page.contacts)
+            const fresh = page.deals.filter((d) => !seen.has(d.id))
+            fresh.forEach((d) => seen.add(d.id))
+            deals = [...deals, ...fresh]
+            next += page.deals.length
+            total = page.total
+            value = page.value
+            if (fresh.length || !page.deals.length || next >= total) break
+          }
+          return { deals, next, total, value, contacts }
+        }),
+      )
+      addContacts(loaded.contacts)
       if (current.current === base.q)
         setLanes((l) => ({
           ...l,
-          [stage.id]: { q: base.q, deals, next, total, value, loading: false, error: '' },
+          [stage.id]: {
+            q: base.q,
+            deals: loaded.deals,
+            next: loaded.next,
+            total: loaded.total,
+            value: loaded.value,
+            loading: false,
+            error: '',
+          },
         }))
     } catch (e) {
       if (current.current === base.q)
@@ -951,7 +988,12 @@ export function Pipeline(props: CrmProps & { openId?: string }) {
       return
     }
     try {
-      await api('deals', { deal: next, original: d })
+      await run(
+        Effect.gen(function* () {
+          const body = yield* encodeBody(DealWrite, { deal: next, original: d })
+          return yield* http.post(DealSaved, 'deals', body)
+        }),
+      )
       dropRemote(d.id)
       await props.refresh()
       props.notify('Moved to ' + stage.name)

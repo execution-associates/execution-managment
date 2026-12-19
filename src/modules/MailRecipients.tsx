@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { Contact } from '../model'
-import { api } from '../ui'
+import { http, run } from '../client'
+import { ContactPage } from '../protocol'
 import { splitAddresses } from '../mail-compose'
 import './mail.css'
 
@@ -36,19 +37,11 @@ export function useContactSearch(query: string, demo: boolean, loaded: Contact[]
     }
     const controller = new AbortController()
     const timer = setTimeout(() => {
-      api<{ contacts?: Contact[] }>(
-        'contacts?' + new URLSearchParams({ q }),
-        undefined,
-        'GET',
-        controller.signal,
+      void run(
+        http.get(ContactPage, 'contacts?' + new URLSearchParams({ q }), controller.signal),
       )
         .then((result) => {
           if (controller.signal.aborted) return
-          if (!Array.isArray(result.contacts)) {
-            remote.current = false
-            setFound(localMatches(loaded, q))
-            return
-          }
           setFound(result.contacts.filter((item) => item.email).slice(0, suggestionLimit))
         })
         .catch(() => {
@@ -73,14 +66,9 @@ export function useContactMatch(address: string | undefined, demo: boolean, load
   useEffect(() => {
     if (demo || !key || local) return
     const controller = new AbortController()
-    api<{ contacts?: Contact[] }>(
-      'contacts?' + new URLSearchParams({ q: key }),
-      undefined,
-      'GET',
-      controller.signal,
-    )
+    void run(http.get(ContactPage, 'contacts?' + new URLSearchParams({ q: key }), controller.signal))
       .then((result) => {
-        if (controller.signal.aborted || !Array.isArray(result.contacts)) return
+        if (controller.signal.aborted) return
         setRemote({
           key,
           contact: result.contacts.find((item) => item.email?.trim().toLowerCase() === key),

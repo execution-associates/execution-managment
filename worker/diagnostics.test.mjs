@@ -1,3 +1,4 @@
+import * as Fx from './effects'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -20,7 +21,7 @@ const member = { member: { role: 'member' } }
 const day = (offset) => diagnosticDay(Date.now() + offset * 86_400_000)
 
 async function call(path, body, auth = admin, method = body ? 'POST' : 'GET') {
-  const response = await diagnosticsRoute(
+  const response = await Fx.run(diagnosticsRoute(
     new Request(origin + '/api/diagnostics' + path, {
       method,
       headers: body ? { 'Content-Type': 'application/json' } : {},
@@ -28,7 +29,7 @@ async function call(path, body, auth = admin, method = body ? 'POST' : 'GET') {
     }),
     env,
     auth,
-  )
+  ))
   return response.json()
 }
 const seed = (date, kind, section, count) =>
@@ -99,21 +100,21 @@ it('shares nothing until an administrator opts in, then one rounded completed da
 
   vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-03-10T12:00:00Z') })
   await seed('2026-03-09', 'view', 'Inbox', 37)
-  await pruneDiagnostics(env)
+  await Fx.run(pruneDiagnostics(env))
   expect(fetch).not.toHaveBeenCalled()
 
   expect((await call('/settings', { share: true })).share).toBe(true)
   await seed('2026-03-10', 'view', 'Inbox', 400)
   vi.setSystemTime(Date.parse('2026-03-11T00:05:00Z'))
-  await pruneDiagnostics(env)
+  await Fx.run(pruneDiagnostics(env))
   expect(fetch).not.toHaveBeenCalled() // the opt-in day itself is never sent
 
   await seed('2026-03-11', 'view', 'Pipeline', 37)
   await seed('2026-03-11', 'error', 'Pipeline', 3)
   await seed('2026-01-01', 'view', 'Files', 9)
   vi.setSystemTime(Date.parse('2026-03-12T00:05:00Z'))
-  await pruneDiagnostics(env)
-  await pruneDiagnostics(env)
+  await Fx.run(pruneDiagnostics(env))
+  await Fx.run(pruneDiagnostics(env))
   expect(fetch).toHaveBeenCalledTimes(1)
   const [url, init] = fetch.mock.calls[0]
   expect(String(url)).toBe(env.DIAGNOSTICS_URL)
@@ -135,8 +136,8 @@ it('prunes each workspace when multiple databases use the same scheduler', async
   const other = { DB: openDatabase(join(directory, 'other')) }
   try {
     await seed(day(-60), 'view', 'Inbox', 1)
-    await pruneDiagnostics(other)
-    await pruneDiagnostics(env)
+    await Fx.run(pruneDiagnostics(other))
+    await Fx.run(pruneDiagnostics(env))
     expect((await env.DB.prepare('SELECT COUNT(*) AS n FROM diagnostics_counts').first()).n).toBe(0)
   } finally {
     other.DB.close()

@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Mic, Phone, Sparkles } from 'lucide-react'
-import { api, Field, CopyButton } from './ui'
+import { http, run } from './client'
+import { VoiceCheckResult, VoiceInfo as VoiceInfoSchema } from './contracts'
+import { Field, CopyButton } from './ui'
 import { hostedDemo } from './AIConnections'
 import { voiceNames, voiceGuide, voiceOptions, type VoiceInfo, type VoiceOption } from './voice'
 
@@ -43,7 +45,7 @@ export default function VoiceSetup({ demo, ask, webEnabled, chatbot }: Props) {
   useEffect(() => {
     if (disabled) return
     let current = true
-    api<VoiceInfo>('voice')
+    void run(http.get(VoiceInfoSchema, 'voice'))
       .then((value) => {
         if (current) {
           show(value)
@@ -71,17 +73,19 @@ export default function VoiceSetup({ demo, ask, webEnabled, chatbot }: Props) {
     fail('')
     try {
       if (action === 'check') {
-        report((await api<{ report: string }>('voice', { action })).report)
+        report((await run(http.post(VoiceCheckResult, 'voice', { action }))).report)
         return
       }
-      const result = await api<VoiceInfo>('voice', {
-        action,
-        ...(action === 'save'
-          ? { number, account, secret, transfer, daily: Number(daily), contactActivity, provider: choice }
-          : action === 'enable'
-            ? { provider: choice, number, transfer, daily: Number(daily), contactActivity }
-            : {}),
-      })
+      const result = await run(
+        http.post(VoiceInfoSchema, 'voice', {
+          action,
+          ...(action === 'save'
+            ? { number, account, secret, transfer, daily: Number(daily), contactActivity, provider: choice }
+            : action === 'enable'
+              ? { provider: choice, number, transfer, daily: Number(daily), contactActivity }
+              : {}),
+        }),
+      )
       show(result)
       pick(choice, result.saved)
       report(

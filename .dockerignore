@@ -5,6 +5,8 @@ build
 .env*
 .dev.vars*
 .wrangler
+.alchemy
+deploy.env*
 data
 *.sqlite*
 test-results

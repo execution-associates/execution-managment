@@ -1,3 +1,4 @@
+import * as Fx from './effects'
 import { describe as suggest, agingCard } from '../src/reports/spec'
 import { it, expect, afterEach, beforeEach, describe } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -196,7 +197,7 @@ describe('Opt-in stage timing', () => {
   })
   it('deletes visits with a deal, blocks non-admin access and requires confirmation to erase', async () => {
     await expect(
-      operationsRoute(new Request(origin), env, { member: { role: 'manager' } }),
+      Fx.run(operationsRoute(new Request(origin), env, { member: { role: 'manager' } })),
     ).rejects.toMatchObject({ status: 403 })
     await action('start')
     expect((await call('/api/reports/operations', { action: 'erase' })).status).toBe(400)

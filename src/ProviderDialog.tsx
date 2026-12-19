@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import type { PageProps } from './model'
-import { api, CopyButton, Field, Modal } from './ui'
+import { http, run } from './client'
+import {
+  IntegrationStatus,
+  Ok,
+  StorageStatus as StorageStatusSchema,
+  UrlResult,
+} from './contracts'
+import { CopyButton, Field, Modal } from './ui'
 import {
   publisherPrices,
   type Publisher,
@@ -57,7 +64,7 @@ export function useIntegrationStatus(enabled: boolean) {
   useEffect(() => {
     if (!enabled) return
     let current = true
-    void api<Status>('integrations')
+    void run(http.get(IntegrationStatus, 'integrations'))
       .then((result) => {
         if (current) setStatus(result)
       })
@@ -91,8 +98,8 @@ export function ProviderDialog({ provider, me, demo, notify, initialVault, onClo
   const [error, setError] = useState('')
   useEffect(() => {
     if (demo || me.role !== 'admin' || initialVault) return
-    void api<StorageStatus>('providers/status')
-      .then(setVault)
+    void run(http.get(StorageStatusSchema, 'providers/status'))
+      .then((result) => setVault(result))
       .catch((e) => setError(e.message))
   }, [demo, me.role, initialVault])
   if (me.role !== 'admin') return null
@@ -101,12 +108,12 @@ export function ProviderDialog({ provider, me, demo, notify, initialVault, onClo
     setBusy(true)
     setError('')
     try {
-      await api('providers/configure', { provider, ...values })
+      await run(http.post(Ok, 'providers/configure', { provider, ...values }))
       onSaved?.()
       if (provider !== 'google' || values.remove) onClose()
       else {
         form.current?.reset()
-        setVault(await api<StorageStatus>('providers/status'))
+        setVault(await run(http.get(StorageStatusSchema, 'providers/status')))
       }
       notify(values.remove ? 'Saved credentials removed' : 'Credentials saved')
     } catch (e) {
@@ -219,7 +226,7 @@ export function ProviderDialog({ provider, me, demo, notify, initialVault, onClo
               disabled={busy}
               onClick={async () => {
                 try {
-                  const result = await api<{ url: string }>('providers/google/connect', {})
+                  const result = await run(http.post(UrlResult, 'providers/google/connect', {}))
                   location.assign(result.url)
                 } catch (e) {
                   setError((e as Error).message)

@@ -13,7 +13,9 @@ import {
   ArrowRight,
 } from 'lucide-react'
 import type { PageProps } from '../model'
-import { api, PageHeader, CopyButton } from '../ui'
+import { http, run } from '../client'
+import { FinanceSummary } from '../contracts'
+import { PageHeader, CopyButton } from '../ui'
 import { Payments } from '../Settings'
 import { roles, canManage, financeEligible, type FinanceRole } from './access'
 import type { FinanceControl } from './useFinance'
@@ -33,30 +35,6 @@ const tabs = {
   access: ['Access', UsersRound],
 } as const
 type Tab = keyof typeof tabs
-type Summary = {
-  started: boolean
-  books: {
-    from: string
-    to: string
-    income: number
-    expenses: number
-    profit: number
-    cash: number
-    cashIn: number
-    cashOut: number
-    receivables: number
-  }
-  invoices: {
-    outstanding: number
-    overdue: number
-    overdueCount: number
-    openCount: number
-    drafts: number
-    dueSoon: number
-    aging: Record<string, number>
-  }
-  banking: { unmatchedCount: number; matchedCount: number; expenseCount: number }
-}
 const usd = (v: number) => (v / 100).toLocaleString('en-US', { style: 'currency', currency: 'USD' })
 const prompt =
   'Use my personal CRM MCP finance_summary tool for this month and the prior month. If it is unavailable, explain how an admin can grant it. Show cash movement, income and expenses, then flag overdue invoices and unmatched bank records. Treat invoice and bank totals as current only. All amounts are USD cents. Explain what you cannot tell from the data. Do not infer missing records, send messages or make changes.'
@@ -70,7 +48,7 @@ function Overview({
   role: FinanceRole
 }) {
   const [range, period] = useState('month')
-  const [data, set] = useState<Summary>()
+  const [data, set] = useState<FinanceSummary>()
   const [error, fail] = useState('')
   const today = new Date().toISOString().slice(0, 10)
   const from =
@@ -79,11 +57,12 @@ function Overview({
     const cancel = new AbortController()
     set(undefined)
     fail('')
-    void api<Summary>(
-      'finance/summary?to=' + today + (from ? '&from=' + from : ''),
-      undefined,
-      'GET',
-      cancel.signal,
+    void run(
+      http.get(
+        FinanceSummary,
+        'finance/summary?to=' + today + (from ? '&from=' + from : ''),
+        cancel.signal,
+      ),
     )
       .then((v) => {
         if (!cancel.signal.aborted) set(v)

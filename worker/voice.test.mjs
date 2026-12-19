@@ -1,3 +1,4 @@
+import * as Fx from './effects'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createHmac, createHash } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -141,7 +142,7 @@ it('records only opt-in call metadata for one exact phone match and expires it',
   const row = await env.DB.prepare('SELECT * FROM crm_activity').first()
   expect(row).toMatchObject({ contact_id: 'ada', kind: 'call', text: 'Inbound call via Twilio' })
   await env.DB.prepare("UPDATE crm_activity SET at='2020-01-01'").run()
-  await pruneVoice(env)
+  await Fx.run(pruneVoice(env))
   expect(await env.DB.prepare('SELECT * FROM crm_activity').first()).toBeNull()
 })
 it('discloses AI, handles one speech turn, rejects retries, enforces daily limit and routes zero to a person', async () => {
@@ -159,7 +160,7 @@ it('discloses AI, handles one speech turn, rejects retries, enforces daily limit
   expect(row.history).toBe('[]')
   expect(JSON.stringify(row)).not.toContain('+12025550102')
   await env.DB.prepare('UPDATE voice_calls SET started=0').run()
-  await pruneVoice(env)
+  await Fx.run(pruneVoice(env))
   expect(await env.DB.prepare('SELECT * FROM voice_calls').first()).toBeNull()
 })
 it('offers a human when the model is down', async () => {

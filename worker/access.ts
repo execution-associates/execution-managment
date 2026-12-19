@@ -1,29 +1,16 @@
-import { agentKeys, canToggleDraft } from '../src/agent-permissions'
+import { Result, Schema } from 'effect'
+import { canToggleDraft } from '../src/agent-permissions'
 import { flowGroupOf, workflowConditionProblem } from '../src/workflow-conditions'
-import type { Member, Section, Workspace } from '../src/model'
+import { collections, type Member, Section, Workspace } from '../src/model'
 import {
   isChatWorkflowProvider,
   validateWorkflowDraft,
   validatesMinimumAmount,
-  workflowTriggers,
 } from '../src/workflow-template'
 import { HttpError, isObject } from './http'
 
 export const adminId = 'administrator'
-export const sections = [
-  'Overview',
-  'Pipeline',
-  'Contacts',
-  'Projects',
-  'Inbox',
-  'Calendar',
-  'Social',
-  'Files',
-  'Workflows',
-  'Payments',
-  'Team',
-  'Settings',
-] as const satisfies readonly Section[]
+export const sections = Section.literals
 
 export function canAccess(member: Member, section: Section) {
   return (
@@ -34,185 +21,18 @@ export function canAccess(member: Member, section: Section) {
   )
 }
 
-const text = (value: unknown) => typeof value === 'string' && value.length <= 50_000
-const identifier = (value: unknown) => typeof value === 'string' && /^[\w.-]{1,100}$/.test(value)
-const bool = (value: unknown) => typeof value === 'boolean'
-const number = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 0
-const option =
-  (...choices: readonly string[]) =>
-  (value: unknown) =>
-    typeof value === 'string' && choices.includes(value)
-const list = (item: Check) => (value: unknown) =>
-  Array.isArray(value) && value.length <= 10_000 && value.every(item)
-const optional = (item: Check) => (value: unknown) => value === undefined || item(value)
-
-type Check = (value: unknown) => boolean
-function shape(fields: Record<string, Check>): Check {
-  return (value) =>
-    isObject(value) &&
-    Object.keys(value).every((key) => Object.hasOwn(fields, key)) &&
-    Object.entries(fields).every(([key, check]) => check(value[key]))
-}
-
-const collections = {
-  members: shape({
-    id: identifier,
-    name: text,
-    email: text,
-    role: option('admin', 'manager', 'member'),
-    access: list(option(...sections)),
-    agentAccess: optional(list(option(...agentKeys))),
-    quotaGB: number,
-    active: bool,
-  }),
-  contacts: shape({
-    tags: optional(text),
-    customFields: optional(
-      (value) =>
-        isObject(value) &&
-        Object.keys(value).length <= 200 &&
-        Object.entries(value).every(
-          ([k, v]) => k.length <= 200 && !['__proto__', 'prototype', 'constructor'].includes(k) && text(v),
-        ),
-    ),
-    id: identifier,
-    name: text,
-    company: text,
-    email: text,
-    phone: text,
-    smsConsent: bool,
-    emailConsent: bool,
-    notes: text,
-  }),
-  pipelines: shape({ id: identifier, name: text }),
-  stages: shape({
-    id: identifier,
-    name: text,
-    pipelineId: text,
-    color: text,
-    outcome: option('open', 'won', 'lost'),
-  }),
-  deals: shape({
-    id: identifier,
-    title: text,
-    contactId: text,
-    stageId: text,
-    value: number,
-    ownerId: text,
-    updatedAt: text,
-    notes: text,
-  }),
-  projects: shape({ id: identifier, name: text, dealId: text, ownerId: text, due: text, description: text }),
-  tasks: shape({
-    id: identifier,
-    title: text,
-    projectId: text,
-    assigneeId: text,
-    due: text,
-    done: bool,
-    milestone: bool,
-  }),
-  events: shape({
-    id: identifier,
-    title: text,
-    start: text,
-    end: text,
-    memberId: identifier,
-    shared: bool,
-    notes: text,
-  }),
-  posts: shape({
-    id: identifier,
-    text,
-    platform: option('LinkedIn', 'Instagram', 'Facebook', 'TikTok', 'X', 'Google Business Profile'),
-    scheduledAt: text,
-    status: option('draft', 'scheduled', 'publishing', 'published', 'failed', 'review'),
-    fileId: text,
-    provider: optional(
-      option('zernio', 'composio', 'adaptlypost', 'robinreach', 'facebook', 'instagram', 'linkedin', 'x'),
-    ),
-    accountId: optional(identifier),
-    mediaUrl: optional(text),
-    mediaApproved: optional(bool),
-    tiktok: optional(
-      shape({
-        privacyLevel: text,
-        allowComment: bool,
-        allowDuet: bool,
-        allowStitch: bool,
-        contentPreviewConfirmed: bool,
-        expressConsentGiven: bool,
-        acceptProviderDefaults: optional(bool),
-        commercialContentType: option('none', 'brand_organic', 'brand_content'),
-        videoMadeWithAi: bool,
-      }),
-    ),
-    url: optional(text),
-    error: optional(text),
-  }),
-  files: shape({
-    id: identifier,
-    name: text,
-    size: number,
-    type: text,
-    ownerId: identifier,
-    shared: bool,
-    createdAt: text,
-  }),
-  messages: shape({
-    id: identifier,
-    memberId: identifier,
-    from: text,
-    to: text,
-    subject: text,
-    body: text,
-    createdAt: text,
-    read: bool,
-    fileIds: list(identifier),
-    direction: optional(option('sent')),
-  }),
-  rules: shape({
-    draftedBy: optional(identifier),
-    excludeStage: optional(bool),
-    otherwise: optional(bool),
-    replyMode: optional(option('on-reply', 'unless-reply')),
-    replyMemberId: optional(identifier),
-    id: identifier,
-    name: text,
-    trigger: option(...Object.keys(workflowTriggers)),
-    stageId: text,
-    minimumAmount: optional(number),
-    channel: option('email', 'sms', 'chat'),
-    provider: option('cloudflare', 'twilio', 'textlink', 'resend', 'gmail', 'slack', 'mattermost'),
-    subject: text,
-    body: text,
-    delayMinutes: number,
-    enabled: bool,
-  }),
-  payments: shape({
-    id: identifier,
-    dealId: text,
-    contactId: optional(identifier),
-    amount: number,
-    status: option('pending', 'paid', 'failed'),
-    url: text,
-    createdAt: text,
-  }),
-}
-
 type Collection = keyof typeof collections
 type Row = Workspace[Collection][number]
 const collectionKeys = Object.keys(collections) as Collection[]
-const workspaceShape = shape({
-  company: text,
-  setupComplete: bool,
-  proposal: optional(shape({ company: text, pipeline: text, stages: list(text), questions: list(text) })),
-  ...Object.fromEntries(collectionKeys.map((key) => [key, list(collections[key])])),
-})
+const decodeWorkspace = Schema.decodeUnknownResult(Workspace, { onExcessProperty: 'error' })
 
-export function validateWorkspace(value: unknown): Workspace {
-  if (!workspaceShape(value)) throw new HttpError(400, 'The workspace contains invalid fields.')
-  const workspace = value as Workspace
+// Keep object identity: recordWrites and the paged-workspace guard compare unchanged rows by reference.
+function workspaceShape(value: unknown): value is Workspace {
+  return Result.isSuccess(decodeWorkspace(value))
+}
+
+export function validateWorkspace(workspace: unknown): Workspace {
+  if (!workspaceShape(workspace)) throw new HttpError(400, 'The workspace contains invalid fields.')
   for (const key of collectionKeys) {
     const ids = new Set(workspace[key].map((row) => row.id))
     if (ids.size !== workspace[key].length) throw new HttpError(400, `Duplicate ${key} IDs are unavailable.`)

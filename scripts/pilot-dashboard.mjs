@@ -1,7 +1,7 @@
 // Headless Overview pilot with synthetic data and all requests intercepted.
 import assert from 'node:assert/strict'
 import { build } from 'esbuild'
-import { chromium } from 'playwright-core'
+import { integrationStatus, launchChromium } from './pilot-lib.mjs'
 
 const source = [
   "import {createRoot} from 'react-dom/client'",
@@ -37,7 +37,7 @@ const { outputFiles } = await build({
   define: { 'process.env.NODE_ENV': '"production"' },
   external: ['/*.webp', '/*.png'],
 })
-const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_PATH })
+const browser = await launchChromium()
 try {
   const page = await browser.newPage()
   page.setDefaultTimeout(4500)
@@ -73,13 +73,57 @@ try {
       if (failed && pathname === '/api/voice')
         return route.fulfill({ status: 503, json: { error: 'unavailable' } })
       const responses = {
-        '/api/mail': { messages: [] },
+        '/api/mail': { messages: [], unread: 0, next: null },
         '/api/assistant/client': { client: 'codex', online: false },
-        '/api/assistant': { connections: { sample: { configured: true } } },
-        '/api/voice': { prepared: true, saved: { provider: 'vonage', account: 'SENSITIVE', enabled: true } },
-        '/api/integrations': { configured: { resend: true }, automationEnabled: false },
-        '/api/providers/status': { oauth: false, client: true, stored: ['SENSITIVE'] },
-        '/api/outbox': { items: [{ status: 'failed', updatedAt: Date.now(), subject: 'SENSITIVE' }] },
+        '/api/assistant': {
+          editable: true,
+          pair: false,
+          connections: {
+            openrouter: { configured: true, model: 'test', saved: true },
+            cheaperinference: { configured: false, model: '', saved: false },
+          },
+        },
+        '/api/voice': {
+          prepared: true,
+          editable: true,
+          origin,
+          engine: 'manual',
+          calls: 0,
+          transfers: 0,
+          saved: {
+            provider: 'vonage',
+            account: 'SENSITIVE',
+            enabled: true,
+            number: '',
+            transfer: '',
+            daily: 5,
+          },
+        },
+        '/api/integrations': integrationStatus({ resend: true }),
+        '/api/providers/status': {
+          editable: true,
+          binding: false,
+          oauth: false,
+          client: true,
+          stored: ['SENSITIVE'],
+        },
+        '/api/outbox': {
+          items: [
+            {
+              id: 'failed-1',
+              ruleId: 'test',
+              ruleName: 'Test',
+              status: 'failed',
+              provider: 'resend',
+              recipient: 'person@example.org',
+              subject: 'SENSITIVE',
+              updatedAt: Date.now(),
+              dueAt: Date.now(),
+              attempts: 1,
+              error: 'SENSITIVE',
+            },
+          ],
+        },
       }
       if (responses[pathname]) return route.fulfill({ json: responses[pathname] })
     }

@@ -54,11 +54,9 @@ Storage is bounded: one row per day, kind and module, each row stops after 1,000
 
 To deploy it in your own Cloudflare account:
 
-1. Create a database with `npx wrangler d1 create execution-diagnostics`. Put its ID and your hostname in `diagnostics/wrangler.jsonc`.
-2. Apply the schema with `npx wrangler d1 migrations apply DB --remote --config diagnostics/wrangler.jsonc`.
-3. Set a random read token of at least 32 characters with `npx wrangler secret put READ_TOKEN --config diagnostics/wrangler.jsonc`.
-4. Deploy with `npx wrangler deploy --config diagnostics/wrangler.jsonc`.
-5. Add a Cloudflare rate limiting rule for `/v1/report`, since anyone can post to it. Leave Worker logs off, as the supplied configuration does, so that caller addresses are not retained.
-6. Set `DIAGNOSTICS_URL` on each CRM installation that should be able to opt in.
+1. Set `DIAGNOSTICS_HOST` to the collector hostname and `READ_TOKEN` to an independent random secret of at least 32 characters in private `deploy.env`.
+2. Review `npm run cf:plan`. The stack creates the separate diagnostics Worker, its D1 database, migrations, daily cleanup and hostname. After approving the plan, run `npm run cf:deploy`.
+3. Add a Cloudflare rate limiting rule for `/v1/report`, since anyone can post to it. Leave Worker logs off so caller addresses are not retained.
+4. Set `DIAGNOSTICS_URL` on each CRM installation that should be able to opt in.
 
 Read the totals with `curl -H "Authorization: Bearer $READ_TOKEN" "https://diagnostics.example.org/v1/aggregate?days=30"`.

@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { MessagesSquare } from 'lucide-react'
+import { http, run } from '../client'
+import { MailThread as MailThreadSchema } from '../contracts'
 import type { Message } from '../model'
-import { api } from '../ui'
 import { threadKey } from '../mail-compose'
 import './mail.css'
 
@@ -31,9 +32,9 @@ export function useConversation(
   useEffect(() => {
     if (demo || !id || workflow) return
     let active = true
-    api<{ messages?: Message[] }>('mail?' + new URLSearchParams({ thread: id }))
+    void run(http.get(MailThreadSchema, 'mail?' + new URLSearchParams({ thread: id })))
       .then((result) => {
-        if (active && Array.isArray(result.messages)) setFetched({ id, messages: result.messages })
+        if (active) setFetched({ id, messages: result.messages })
       })
       .catch(() => {})
     return () => {

@@ -1,3 +1,4 @@
+import * as Fx from './effects'
 import { readdirSync, readFileSync } from 'node:fs'
 import { createHmac } from 'node:crypto'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
@@ -134,19 +135,19 @@ describe('workflow queue', () => {
   })
 
   it('queues each event and rule once, waits for the delay, and sends one message across concurrent dispatches', async () => {
-    expect(await enqueueAutomation(env, workspace, event)).toBe(1)
-    expect(await enqueueAutomation(env, workspace, event)).toBe(0)
-    expect(await dispatchAutomation(env, workspace)).toMatchObject({ accepted: 0 })
+    expect(await Fx.run(enqueueAutomation(env, workspace, event))).toBe(1)
+    expect(await Fx.run(enqueueAutomation(env, workspace, event))).toBe(0)
+    expect(await Fx.run(dispatchAutomation(env, workspace))).toMatchObject({ accepted: 0 })
     expect(send).not.toHaveBeenCalled()
     vi.setSystemTime(Date.now() + 120_000)
-    await Promise.all([dispatchAutomation(env, workspace), dispatchAutomation(env, workspace)])
+    await Promise.all([Fx.run(dispatchAutomation(env, workspace)), Fx.run(dispatchAutomation(env, workspace))])
     expect(send).toHaveBeenCalledExactlyOnceWith({
       from: 'crm@example.com',
       to: 'ada@example.com',
       subject: 'Hello Ada',
       text: 'Welcome, Ada Lovelace.',
     })
-    expect(await listAutomationOutbox(env)).toMatchObject([
+    expect(await Fx.run(listAutomationOutbox(env))).toMatchObject([
       { status: 'accepted', providerId: 'email-123', attempts: 1 },
     ])
   })
@@ -181,29 +182,29 @@ describe('workflow queue', () => {
 
     it('uses new incoming mail for the correct inbox, channel and sender and wakes the step once', async () => {
       await incoming('old')
-      await enqueueAutomation(env, workspace, event)
+      await Fx.run(enqueueAutomation(env, workspace, event))
       await incoming('old')
       await incoming('other-address', 'elsewhere@example.com')
       await incoming('other-inbox', 'ada@example.com', 'other')
       await incoming('other-channel', '+14155550135', inbox.id, 'sms')
-      expect(await dispatchAutomation(env, workspace)).toMatchObject({ accepted: 0, skipped: 0 })
-      expect(await listAutomationOutbox(env, { includeChat: false })).toEqual([])
+      expect(await Fx.run(dispatchAutomation(env, workspace))).toMatchObject({ accepted: 0, skipped: 0 })
+      expect(await Fx.run(listAutomationOutbox(env, { includeChat: false }))).toEqual([])
       vi.setSystemTime(Date.now() + 10_000)
       await incoming('right')
       sqlite.exec('DELETE FROM mailbox')
       const load = vi.fn(async () => workspace)
-      expect(await dispatchAutomation(env, workspace, { readWorkspace: load })).toMatchObject({ accepted: 1 })
+      expect(await Fx.run(dispatchAutomation(env, workspace, { readWorkspace: load }))).toMatchObject({ accepted: 1 })
       expect(load).toHaveBeenCalledWith('contact-1', '')
       await incoming('another')
-      await dispatchAutomation(env, workspace)
+      await Fx.run(dispatchAutomation(env, workspace))
       expect(send).toHaveBeenCalledTimes(1)
-      expect((await listAutomationOutbox(env))[0]).not.toHaveProperty('replyReceived')
+      expect((await Fx.run(listAutomationOutbox(env)))[0]).not.toHaveProperty('replyReceived')
     })
     it('expires a wait even when the next scheduler tick is late', async () => {
-      await enqueueAutomation(env, workspace, event)
+      await Fx.run(enqueueAutomation(env, workspace, event))
       vi.setSystemTime(Date.now() + 121_000)
       await incoming('late')
-      expect(await dispatchAutomation(env, workspace)).toMatchObject({ skipped: 1 })
+      expect(await Fx.run(dispatchAutomation(env, workspace))).toMatchObject({ skipped: 1 })
       expect(send).not.toHaveBeenCalled()
     })
     it('stops each selected follow-up and leaves ordinary steps unchanged', async () => {
@@ -212,30 +213,30 @@ describe('workflow queue', () => {
         { ...workspace.rules[0], id: 'later', delayMinutes: 3 },
         { ...testWorkspace().rules[0], id: 'plain' },
       )
-      await enqueueAutomation(env, workspace, event)
+      await Fx.run(enqueueAutomation(env, workspace, event))
       await incoming('response')
       vi.setSystemTime(Date.now() + 180_000)
-      expect(await dispatchAutomation(env, workspace)).toMatchObject({ accepted: 1 })
-      const items = await listAutomationOutbox(env)
+      expect(await Fx.run(dispatchAutomation(env, workspace))).toMatchObject({ accepted: 1 })
+      const items = await Fx.run(listAutomationOutbox(env))
       expect(items.filter((row) => row.status === 'skipped')).toHaveLength(2)
       expect(items.find((row) => row.status === 'accepted')?.ruleId).toBe('plain')
     })
     it('sends the follow-up after no reply and refuses it when the inbox becomes unavailable', async () => {
       workspace.rules[0].replyMode = 'unless-reply'
-      await enqueueAutomation(env, workspace, event)
+      await Fx.run(enqueueAutomation(env, workspace, event))
       vi.setSystemTime(Date.now() + 120_000)
-      expect(await dispatchAutomation(env, workspace)).toMatchObject({ accepted: 1 })
-      await enqueueAutomation(env, workspace, { ...event, id: 'second' })
+      expect(await Fx.run(dispatchAutomation(env, workspace))).toMatchObject({ accepted: 1 })
+      await Fx.run(enqueueAutomation(env, workspace, { ...event, id: 'second' }))
       workspace.members[0].active = false
       vi.setSystemTime(Date.now() + 120_000)
-      expect(await dispatchAutomation(env, workspace)).toMatchObject({ skipped: 1 })
+      expect(await Fx.run(dispatchAutomation(env, workspace))).toMatchObject({ skipped: 1 })
     })
     it('handles inbound SMS, preserving consent checks at send time', async () => {
       Object.assign(workspace.rules[0], { channel: 'sms', provider: 'twilio' })
-      await enqueueAutomation(env, workspace, event)
+      await Fx.run(enqueueAutomation(env, workspace, event))
       await incoming('text', '+14155550135', inbox.id, 'sms')
       workspace.contacts[0].smsConsent = false
-      expect(await dispatchAutomation(env, workspace)).toMatchObject({ skipped: 1 })
+      expect(await Fx.run(dispatchAutomation(env, workspace))).toMatchObject({ skipped: 1 })
     })
     it('protects sibling filters of an inbox flow from manager edits', () => {
       const rule = workspace.rules[0]
@@ -284,56 +285,56 @@ describe('workflow queue', () => {
       }
       workspace.deals = [deal]
       const trigger: AutomationEvent = { ...event, trigger: 'deal.created', dealId: 'd1' }
-      expect(await enqueueAutomation(env, workspace, trigger)).toBe(1)
-      expect(await listAutomationOutbox(env)).toMatchObject([{ ruleId: base.id }])
+      expect(await Fx.run(enqueueAutomation(env, workspace, trigger))).toBe(1)
+      expect(await Fx.run(listAutomationOutbox(env))).toMatchObject([{ ruleId: base.id }])
       base.enabled = false
-      expect(await enqueueAutomation(env, workspace, { ...trigger, id: 'paused' })).toBe(0)
+      expect(await Fx.run(enqueueAutomation(env, workspace, { ...trigger, id: 'paused' }))).toBe(0)
       base.enabled = true
       deal.stageId = 'lost'
-      expect(await enqueueAutomation(env, workspace, { ...trigger, id: 'fallback' })).toBe(1)
+      expect(await Fx.run(enqueueAutomation(env, workspace, { ...trigger, id: 'fallback' }))).toBe(1)
       vi.setSystemTime(Date.now() + 120_000)
-      expect(await dispatchAutomation(env, workspace)).toMatchObject({ accepted: 1, skipped: 1 })
-      expect((await listAutomationOutbox(env)).find((row) => row.status === 'accepted')?.ruleId).toBe(
+      expect(await Fx.run(dispatchAutomation(env, workspace))).toMatchObject({ accepted: 1, skipped: 1 })
+      expect((await Fx.run(listAutomationOutbox(env))).find((row) => row.status === 'accepted')?.ruleId).toBe(
         workspace.rules[1].id,
       )
     })
   })
 
   it('skips address-level opt-outs before dispatch, including opt-outs saved after enqueue', async () => {
-    await enqueueAutomation(env, workspace, event)
-    await recordAutomationOptOut(env, 'email', '  ADA@EXAMPLE.COM ')
+    await Fx.run(enqueueAutomation(env, workspace, event))
+    await Fx.run(recordAutomationOptOut(env, 'email', '  ADA@EXAMPLE.COM '))
     vi.setSystemTime(Date.now() + 120_000)
-    expect(await dispatchAutomation(env, workspace)).toMatchObject({ skipped: 1 })
+    expect(await Fx.run(dispatchAutomation(env, workspace))).toMatchObject({ skipped: 1 })
     expect(send).not.toHaveBeenCalled()
-    expect(await listAutomationOutbox(env)).toMatchObject([{ status: 'skipped' }])
+    expect(await Fx.run(listAutomationOutbox(env))).toMatchObject([{ status: 'skipped' }])
   })
 
   it('queues a retry on explicit rate-limit rejection without repeating unknown outcomes', async () => {
     send
       .mockRejectedValueOnce({ code: 'E_RATE_LIMIT_EXCEEDED' })
       .mockRejectedValueOnce(new Error('connection lost'))
-    await enqueueAutomation(env, workspace, event)
+    await Fx.run(enqueueAutomation(env, workspace, event))
     vi.setSystemTime(Date.now() + 120_000)
-    expect(await dispatchAutomation(env, workspace)).toMatchObject({ retried: 1 })
-    expect(await dispatchAutomation(env, workspace)).toMatchObject({ accepted: 0, uncertain: 0 })
+    expect(await Fx.run(dispatchAutomation(env, workspace))).toMatchObject({ retried: 1 })
+    expect(await Fx.run(dispatchAutomation(env, workspace))).toMatchObject({ accepted: 0, uncertain: 0 })
     vi.setSystemTime(Date.now() + 60_000)
-    expect(await dispatchAutomation(env, workspace)).toMatchObject({ uncertain: 1 })
+    expect(await Fx.run(dispatchAutomation(env, workspace))).toMatchObject({ uncertain: 1 })
     vi.setSystemTime(Date.now() + 3_600_000)
-    await dispatchAutomation(env, workspace)
+    await Fx.run(dispatchAutomation(env, workspace))
     expect(send).toHaveBeenCalledTimes(2)
-    expect(await listAutomationOutbox(env)).toMatchObject([{ status: 'uncertain', attempts: 2 }])
+    expect(await Fx.run(listAutomationOutbox(env))).toMatchObject([{ status: 'uncertain', attempts: 2 }])
   })
 
   it('suppresses sends recorded while disabled and guards jobs against stale workspace writes', async () => {
-    await env.DB.batch(await prepareAutomationStatements(env, workspace, event, 'could-not-write'))
-    expect(await listAutomationOutbox(env)).toEqual([])
+    await env.DB.batch(await Fx.run(prepareAutomationStatements(env, workspace, event, 'could-not-write')))
+    expect(await Fx.run(listAutomationOutbox(env))).toEqual([])
     env.AUTOMATION_SEND_ENABLED = 'false'
-    await enqueueAutomation(env, workspace, event)
+    await Fx.run(enqueueAutomation(env, workspace, event))
     env.AUTOMATION_SEND_ENABLED = 'true'
     vi.setSystemTime(Date.now() + 120_000)
-    await dispatchAutomation(env, workspace)
+    await Fx.run(dispatchAutomation(env, workspace))
     expect(send).not.toHaveBeenCalled()
-    expect(await listAutomationOutbox(env)).toMatchObject([
+    expect(await Fx.run(listAutomationOutbox(env))).toMatchObject([
       { status: 'skipped', error: 'Workflow delivery is disabled.' },
     ])
   })
@@ -392,8 +393,8 @@ describe('workflow queue', () => {
     const fetchWebhook = vi.fn<typeof fetch>().mockImplementation(async () => new Response('ok'))
     vi.stubGlobal('fetch', fetchWebhook)
     const created = await mutateWorkspace(env as Env, () => ({ deals: [deal] }))
-    expect(await listAutomationOutbox(env)).toHaveLength(3)
-    expect(await dispatchAutomation(env, created.workspace)).toMatchObject({ accepted: 1 })
+    expect(await Fx.run(listAutomationOutbox(env))).toHaveLength(3)
+    expect(await Fx.run(dispatchAutomation(env, created.workspace))).toMatchObject({ accepted: 1 })
     expect(fetchWebhook).toHaveBeenCalledTimes(1)
     expect(fetchWebhook.mock.calls[0][0].toString()).toBe(slackHook)
     expect(fetchWebhook.mock.calls[0][1]).toMatchObject({ method: 'POST', redirect: 'manual' })
@@ -403,7 +404,7 @@ describe('workflow queue', () => {
     expect(send).not.toHaveBeenCalled()
 
     vi.setSystemTime(Date.now() + 60_000)
-    expect(await dispatchAutomation(env, created.workspace)).toMatchObject({ accepted: 1 })
+    expect(await Fx.run(dispatchAutomation(env, created.workspace))).toMatchObject({ accepted: 1 })
     expect(fetchWebhook.mock.calls[1][0].toString()).toBe(mattermostHook)
     expect(JSON.parse(String(fetchWebhook.mock.calls[1][1]?.body))).toEqual({
       text: 'deal-1 has value 450.00 USD in Qualified.',
@@ -411,13 +412,13 @@ describe('workflow queue', () => {
 
     vi.setSystemTime(Date.now() + 60_000)
     const revoked = { ...created.workspace, contacts: [{ ...contact, emailConsent: false }] }
-    expect(await dispatchAutomation(env, revoked)).toMatchObject({ skipped: 1 })
+    expect(await Fx.run(dispatchAutomation(env, revoked))).toMatchObject({ skipped: 1 })
     expect(send).not.toHaveBeenCalled()
-    expect((await listAutomationOutbox(env, { includeChat: false }))[0]).toMatchObject({
+    expect((await Fx.run(listAutomationOutbox(env, { includeChat: false })))[0]).toMatchObject({
       ruleId: 'rule-1',
       status: 'skipped',
     })
-    expect(JSON.stringify(await listAutomationOutbox(env))).not.toContain('NOT_A_REAL_SECRET')
+    expect(JSON.stringify(await Fx.run(listAutomationOutbox(env)))).not.toContain('NOT_A_REAL_SECRET')
   })
 
   it('honors a chat rate limit and stops retrying after an ambiguous provider response', async () => {
@@ -428,17 +429,17 @@ describe('workflow queue', () => {
       .mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'Retry-After': '120' } }))
       .mockResolvedValueOnce(new Response('internal error with sensitive information', { status: 500 }))
     vi.stubGlobal('fetch', fetchWebhook)
-    await enqueueAutomation(env, workspace, event)
-    expect(await dispatchAutomation(env, workspace)).toMatchObject({ retried: 1 })
+    await Fx.run(enqueueAutomation(env, workspace, event))
+    expect(await Fx.run(dispatchAutomation(env, workspace))).toMatchObject({ retried: 1 })
     vi.setSystemTime(Date.now() + 60_000)
-    await dispatchAutomation(env, workspace)
+    await Fx.run(dispatchAutomation(env, workspace))
     expect(fetchWebhook).toHaveBeenCalledTimes(1)
     vi.setSystemTime(Date.now() + 60_000)
-    expect(await dispatchAutomation(env, workspace)).toMatchObject({ uncertain: 1 })
+    expect(await Fx.run(dispatchAutomation(env, workspace))).toMatchObject({ uncertain: 1 })
     vi.setSystemTime(Date.now() + 600_000)
-    await dispatchAutomation(env, workspace)
+    await Fx.run(dispatchAutomation(env, workspace))
     expect(fetchWebhook).toHaveBeenCalledTimes(2)
-    const [delivery] = await listAutomationOutbox(env)
+    const [delivery] = await Fx.run(listAutomationOutbox(env))
     expect(delivery).toMatchObject({ status: 'uncertain', attempts: 2 })
     expect(delivery.error).not.toContain('sensitive information')
   })
@@ -448,15 +449,15 @@ describe('workflow queue', () => {
     env.AUTOMATION_SLACK_WEBHOOK_URL = slackHook
     const fetchWebhook = vi.fn<typeof fetch>()
     vi.stubGlobal('fetch', fetchWebhook)
-    await enqueueAutomation(env, workspace, event)
+    await Fx.run(enqueueAutomation(env, workspace, event))
     env.AUTOMATION_SLACK_WEBHOOK_URL = slackHook + '_ROTATED'
-    expect(await dispatchAutomation(env, workspace)).toMatchObject({ skipped: 1 })
+    expect(await Fx.run(dispatchAutomation(env, workspace))).toMatchObject({ skipped: 1 })
 
     workspace.rules = [{ ...slackRule, provider: 'mattermost' }]
     env.AUTOMATION_MATTERMOST_WEBHOOK_URL = mattermostHook
     env.AUTOMATION_MATTERMOST_ORIGIN = 'https://different.example.com'
-    await enqueueAutomation(env, workspace, { ...event, id: 'new-contact' })
-    expect(await dispatchAutomation(env, workspace)).toMatchObject({ failed: 1 })
+    await Fx.run(enqueueAutomation(env, workspace, { ...event, id: 'new-contact' }))
+    expect(await Fx.run(dispatchAutomation(env, workspace))).toMatchObject({ failed: 1 })
     expect(fetchWebhook).not.toHaveBeenCalled()
   })
 
@@ -503,11 +504,11 @@ describe('workflow queue', () => {
       canAccess: () => true,
       isAdmin: true,
     }
-    const status = await handleIntegrations(
+    const status = await Fx.run(handleIntegrations(
       new Request('https://crm.example.com/api/integrations'),
       env,
       deps,
-    )
+    ))
     const availability = await status?.json()
     expect(availability).toMatchObject({ workflowChat: { slack: true, mattermost: false } })
     expect(JSON.stringify(availability)).not.toContain('NOT_A_REAL_SECRET')
@@ -517,13 +518,13 @@ describe('workflow queue', () => {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ rule: slackRule }),
       })
-    const preview = await handleIntegrations(request(), env, deps)
+    const preview = await Fx.run(handleIntegrations(request(), env, deps))
     expect(await preview?.json()).toMatchObject({
       eligible: true,
       body: 'A contact was created.',
       recipient: 'Configured channel',
     })
-    await expect(handleIntegrations(request(), env, { ...deps, isAdmin: false })).rejects.toMatchObject({
+    await expect(Fx.run(handleIntegrations(request(), env, { ...deps, isAdmin: false }))).rejects.toMatchObject({
       status: 403,
     })
     expect(fetchWebhook).not.toHaveBeenCalled()
@@ -547,7 +548,7 @@ describe('workflow queue', () => {
       applyMigration(legacy, '0006_workflow_chat.sql')
       applyMigration(legacy, '0018_workflow_deal_recheck.sql')
       applyMigration(legacy, '0024_workflow_conditions.sql')
-      expect(await listAutomationOutbox({ ...env, DB: d1ForTest(legacy) })).toMatchObject([
+      expect(await Fx.run(listAutomationOutbox({ ...env, DB: d1ForTest(legacy) }))).toMatchObject([
         { id: 'legacy', channel: 'sms', status: 'accepted', attempts: 2, providerId: 'previous-provider-id' },
       ])
     } finally {
@@ -604,7 +605,7 @@ describe('workflow queue', () => {
     it('sends the follow-up while the deal is still in the stage', async () => {
       await move('proposal')
       vi.setSystemTime(Date.now() + 3 * day)
-      expect(await dispatchAutomation(env, workspace, { readWorkspace: state })).toMatchObject({
+      expect(await Fx.run(dispatchAutomation(env, workspace, { readWorkspace: state }))).toMatchObject({
         accepted: 1,
       })
       expect(send).toHaveBeenCalledOnce()
@@ -615,9 +616,9 @@ describe('workflow queue', () => {
       vi.setSystemTime(Date.now() + day)
       await move('won')
       vi.setSystemTime(Date.now() + 2 * day)
-      expect(await dispatchAutomation(env, workspace, { readWorkspace: state })).toMatchObject({ skipped: 1 })
+      expect(await Fx.run(dispatchAutomation(env, workspace, { readWorkspace: state }))).toMatchObject({ skipped: 1 })
       expect(send).not.toHaveBeenCalled()
-      expect(await listAutomationOutbox(env)).toMatchObject([
+      expect(await Fx.run(listAutomationOutbox(env))).toMatchObject([
         { status: 'skipped', error: 'The deal left the workflow stage or changed before delivery.' },
       ])
     })
@@ -627,9 +628,9 @@ describe('workflow queue', () => {
       vi.setSystemTime(Date.now() + day)
       await move(null)
       vi.setSystemTime(Date.now() + 2 * day)
-      expect(await dispatchAutomation(env, workspace, { readWorkspace: state })).toMatchObject({ skipped: 1 })
+      expect(await Fx.run(dispatchAutomation(env, workspace, { readWorkspace: state }))).toMatchObject({ skipped: 1 })
       expect(send).not.toHaveBeenCalled()
-      expect(await listAutomationOutbox(env)).toMatchObject([
+      expect(await Fx.run(listAutomationOutbox(env))).toMatchObject([
         { status: 'skipped', error: 'The deal was deleted before delivery.' },
       ])
     })
@@ -640,7 +641,7 @@ describe('workflow queue', () => {
         rules: current.rules.map((rule) => ({ ...rule, stageId: 'won' })),
       }))
       vi.setSystemTime(Date.now() + 3 * day)
-      expect(await dispatchAutomation(env, workspace, { readWorkspace: state })).toMatchObject({ skipped: 1 })
+      expect(await Fx.run(dispatchAutomation(env, workspace, { readWorkspace: state }))).toMatchObject({ skipped: 1 })
       expect(send).not.toHaveBeenCalled()
     })
 
@@ -650,12 +651,12 @@ describe('workflow queue', () => {
       await move('won')
       await move('proposal')
       vi.setSystemTime(Date.now() + 2 * day)
-      expect(await dispatchAutomation(env, workspace, { readWorkspace: state })).toMatchObject({
+      expect(await Fx.run(dispatchAutomation(env, workspace, { readWorkspace: state }))).toMatchObject({
         accepted: 0,
         skipped: 1,
       })
       vi.setSystemTime(Date.now() + day)
-      expect(await dispatchAutomation(env, workspace, { readWorkspace: state })).toMatchObject({
+      expect(await Fx.run(dispatchAutomation(env, workspace, { readWorkspace: state }))).toMatchObject({
         accepted: 1,
       })
       expect(send).toHaveBeenCalledOnce()
@@ -679,25 +680,25 @@ describe('workflow queue', () => {
           deal_id: null,
         },
       )
-      expect(await dispatchAutomation(env, workspace, { readWorkspace: state })).toMatchObject({ skipped: 2 })
+      expect(await Fx.run(dispatchAutomation(env, workspace, { readWorkspace: state }))).toMatchObject({ skipped: 2 })
       await move('proposal')
       sqlite.exec("DELETE FROM automation_outbox WHERE id != 'legacy-moved'")
       sqlite.exec("UPDATE automation_outbox SET status = 'queued'")
-      expect(await dispatchAutomation(env, workspace, { readWorkspace: state })).toMatchObject({
+      expect(await Fx.run(dispatchAutomation(env, workspace, { readWorkspace: state }))).toMatchObject({
         accepted: 1,
       })
     })
   })
 
   it('rechecks consent using the latest workspace before sending', async () => {
-    await enqueueAutomation(env, workspace, event)
+    await Fx.run(enqueueAutomation(env, workspace, event))
     vi.setSystemTime(Date.now() + 120_000)
     const afterRevocation = {
       ...workspace,
       contacts: workspace.contacts.map((contact) => ({ ...contact, emailConsent: false })),
     }
     expect(
-      await dispatchAutomation(env, workspace, { readWorkspace: async () => afterRevocation }),
+      await Fx.run(dispatchAutomation(env, workspace, { readWorkspace: async () => afterRevocation })),
     ).toMatchObject({ skipped: 1 })
     expect(send).not.toHaveBeenCalled()
   })
@@ -705,17 +706,17 @@ describe('workflow queue', () => {
   it('offers a signed unsubscribe link and records the opt-out on confirmation', async () => {
     env.AUTOMATION_PUBLIC_URL = 'https://crm.example.com'
     env.AUTOMATION_UNSUBSCRIBE_SECRET = 'test-only-signing-secret'
-    await enqueueAutomation(env, workspace, event)
+    await Fx.run(enqueueAutomation(env, workspace, event))
     vi.setSystemTime(Date.now() + 120_000)
-    await dispatchAutomation(env, workspace)
+    await Fx.run(dispatchAutomation(env, workspace))
     const url = new URL(send.mock.calls[0][0].headers!['List-Unsubscribe'].slice(1, -1))
     const token = url.searchParams.get('token')!
-    expect(await acceptAutomationUnsubscribe(env, token, false)).toBe(true)
-    expect(await acceptAutomationUnsubscribe(env, token + 'a', true)).toBe(false)
-    expect(await acceptAutomationUnsubscribe(env, token, true)).toBe(true)
-    await enqueueAutomation(env, workspace, { ...event, id: 'second-event' })
+    expect(await Fx.run(acceptAutomationUnsubscribe(env, token, false))).toBe(true)
+    expect(await Fx.run(acceptAutomationUnsubscribe(env, token + 'a', true))).toBe(false)
+    expect(await Fx.run(acceptAutomationUnsubscribe(env, token, true))).toBe(true)
+    await Fx.run(enqueueAutomation(env, workspace, { ...event, id: 'second-event' }))
     vi.setSystemTime(Date.now() + 120_000)
-    expect(await dispatchAutomation(env, workspace)).toMatchObject({ skipped: 1 })
+    expect(await Fx.run(dispatchAutomation(env, workspace))).toMatchObject({ skipped: 1 })
     expect(send).toHaveBeenCalledTimes(1)
   })
 
@@ -781,9 +782,9 @@ describe('workflow queue', () => {
         body: payload,
         headers: { 'Stripe-Signature': `t=${timestamp},v1=${mac}` },
       })
-    expect((await handleIntegrations(request(), platformEnv, deps))?.ok).toBe(true)
-    expect((await handleIntegrations(request(), platformEnv, deps))?.ok).toBe(true)
-    expect(await listAutomationOutbox(env)).toMatchObject([
+    expect((await Fx.run(handleIntegrations(request(), platformEnv, deps)))?.ok).toBe(true)
+    expect((await Fx.run(handleIntegrations(request(), platformEnv, deps)))?.ok).toBe(true)
+    expect(await Fx.run(listAutomationOutbox(env))).toMatchObject([
       { recipient: 'ada@example.com', eventId: 'stripe:cs_test_123' },
     ])
     expect((await load()).payments).toMatchObject([{ status: 'paid', contactId: original.id }])
@@ -844,7 +845,7 @@ describe('workflow queue', () => {
       const mac = createHmac('sha256', platformEnv.STRIPE_WEBHOOK_SECRET!)
         .update(`${timestamp}.${payload}`)
         .digest('hex')
-      return handleIntegrations(
+      return Fx.run(handleIntegrations(
         new Request('https://crm.example.com/api/stripe/webhook', {
           method: 'POST',
           body: payload,
@@ -852,7 +853,7 @@ describe('workflow queue', () => {
         }),
         platformEnv,
         deps,
-      )
+      ))
     }
     const status = async (id: string) => (await load()).payments.find((item) => item.id === id)?.status
     expect((await send('checkout.session.expired', 'cs_test_expired', 'unpaid'))?.ok).toBe(true)
@@ -891,7 +892,7 @@ describe('workflow queue', () => {
     const platformEnv = { ...env, SOCIAL_PUBLISH_ENABLED: 'true' } as Env
     const load = async () => (await requireWorkspace(platformEnv)).workspace
     const update = (handler: Parameters<typeof mutateWorkspace>[1]) => mutateWorkspace(platformEnv, handler)
-    await dispatchSocialPosts(platformEnv, await load(), update)
+    await Fx.run(dispatchSocialPosts(platformEnv, await load(), update))
     expect((await load()).posts).toMatchObject([{ status: 'failed' }])
     await update(({ posts: [post] }) => ({
       posts: [{ ...post, text: 'Revised recap', status: 'scheduled', scheduledAt: new Date().toISOString() }],
@@ -911,8 +912,8 @@ describe('workflow queue', () => {
     vi.stubGlobal('fetch', publish)
     const scheduled = await load()
     await Promise.all([
-      dispatchSocialPosts(platformEnv, scheduled, update),
-      dispatchSocialPosts(platformEnv, scheduled, update),
+      Fx.run(dispatchSocialPosts(platformEnv, scheduled, update)),
+      Fx.run(dispatchSocialPosts(platformEnv, scheduled, update)),
     ])
     expect(publish).toHaveBeenCalledTimes(1)
     expect((await load()).posts).toMatchObject([
@@ -1010,12 +1011,12 @@ describe('workflow queue', () => {
       })
       vi.stubGlobal('fetch', fetchMock)
       const before = await load()
-      await dispatchSocialPosts(platformEnv, before, update)
+      await Fx.run(dispatchSocialPosts(platformEnv, before, update))
       expect(fetchMock).not.toHaveBeenCalled()
       platformEnv.SOCIAL_PUBLISH_ENABLED = 'true'
       await Promise.all([
-        dispatchSocialPosts(platformEnv, before, update),
-        dispatchSocialPosts(platformEnv, before, update),
+        Fx.run(dispatchSocialPosts(platformEnv, before, update)),
+        Fx.run(dispatchSocialPosts(platformEnv, before, update)),
       ])
       expect(submissions).toEqual([
         {
@@ -1037,11 +1038,11 @@ describe('workflow queue', () => {
       expect((await load()).posts[0].status).toBe('publishing')
       platformEnv.SOCIAL_PUBLISH_ENABLED = 'false'
       vi.setSystemTime(Date.now() + 60_000)
-      await dispatchSocialPosts(platformEnv, await load(), update)
+      await Fx.run(dispatchSocialPosts(platformEnv, await load(), update))
       expect((await load()).posts[0].status).toBe('publishing')
       jobStatus = 'succeeded'
       vi.setSystemTime(Date.now() + 60_000)
-      await dispatchSocialPosts(platformEnv, await load(), update)
+      await Fx.run(dispatchSocialPosts(platformEnv, await load(), update))
       expect((await load()).posts[0]).toMatchObject({
         status: 'published',
         url: `https://www.${network}.com/example-post`,
@@ -1085,7 +1086,7 @@ describe('workflow queue', () => {
     expect(() => mergeScopedWorkspace(workspace, { ...workspace, posts: [] }, admin)).toThrow()
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
-    await dispatchSocialPosts(crm, workspace, (handler) => mutateWorkspace(crm, handler))
+    await Fx.run(dispatchSocialPosts(crm, workspace, (handler) => mutateWorkspace(crm, handler)))
     const current = (await requireWorkspace(crm)).workspace
     expect(current.posts[0].status).toBe('review')
     expect(fetchMock).not.toHaveBeenCalled()
@@ -1126,11 +1127,11 @@ describe('workflow queue', () => {
       throw new Error('Connection dropped after sending')
     })
     vi.stubGlobal('fetch', fetchMock)
-    await dispatchSocialPosts(platformEnv, await load(), update)
+    await Fx.run(dispatchSocialPosts(platformEnv, await load(), update))
     expect((await load()).posts.map(({ status }) => status)).toEqual(['failed', 'failed', 'review'])
     expect(fetchMock).toHaveBeenCalledTimes(3)
     vi.setSystemTime(Date.now() + 60_000)
-    await dispatchSocialPosts(platformEnv, await load(), update)
+    await Fx.run(dispatchSocialPosts(platformEnv, await load(), update))
     expect(fetchMock).toHaveBeenCalledTimes(3)
   })
 })

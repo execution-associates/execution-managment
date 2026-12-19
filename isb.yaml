@@ -1,0 +1,16 @@
+name: ${SANDBOX_NAME}
+services:
+  dev:
+    container_name: ${SANDBOX_NAME}
+    image: dev-base
+    cpus: 8
+    mem_limit: 12g
+    idmap: auto
+    labels: { owner: "${SANDBOX_NAME}" }
+    volumes:
+      - .:/home/dev/src
+      - ./.git:/home/dev/src/.git:ro
+    ready: [running, default_route, { user_exists: dev }]
+    user: dev
+    working_dir: /home/dev/src
+    command: ["sleep", "infinity"]

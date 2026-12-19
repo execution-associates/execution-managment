@@ -1,5 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { api, Modal } from '../ui'
+import { http, run } from '../client'
+import { MailSignature, Ok } from '../contracts'
+import { Modal } from '../ui'
 import { cleanSignature, maxSignatureLength, signatureDelimiter } from '../mail-compose'
 
 const demoKey = (memberId: string) => 'execution-mail-signature:' + memberId
@@ -19,12 +21,12 @@ export function useSignature(demo: boolean, memberId: string) {
       setState({ signature, available: true, loaded: true })
       return
     }
-    api<{ signature?: unknown; available?: unknown }>('mail?signature=1')
+    void run(http.get(MailSignature, 'mail?signature=1'))
       .then((result) => {
         if (!active) return
         setState({
-          signature: cleanSignature(result.signature ?? '') ?? '',
-          available: result.available !== false,
+          signature: cleanSignature(result.signature) ?? '',
+          available: result.available,
           loaded: true,
         })
       })
@@ -41,7 +43,7 @@ export function useSignature(demo: boolean, memberId: string) {
     if (signature === null)
       throw new Error(`Use plain text of up to ${maxSignatureLength.toLocaleString()} characters.`)
     if (demo) localStorage.setItem(demoKey(memberId), signature)
-    else await api('mail', { signature })
+    else await run(http.post(Ok, 'mail', { signature }))
     setState({ signature, available: true, loaded: true })
     return signature
   }

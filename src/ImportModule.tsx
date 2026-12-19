@@ -1,5 +1,6 @@
 import { CutoverPlan, PlanReview, TransitionNotice } from './CutoverPlan'
 import { blankPlan, chatBrief, hasAnswers, holdDeals, planBrief, preferences, type Plan } from './cutover'
+import type { Schema } from 'effect'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
@@ -19,7 +20,14 @@ import {
   Unplug,
   Upload,
 } from 'lucide-react'
-import { api, CopyButton, Modal } from './ui'
+import { http, run } from './client'
+import {
+  ImportBatchResult,
+  ImportPipelines,
+  ImportSourcePage,
+  ImportSourceStatus,
+} from './contracts'
+import { CopyButton, Modal } from './ui'
 import {
   analyzeCsv,
   apiSystems,
@@ -321,14 +329,18 @@ export default function ImportModule({ onClose, refresh, ask, demo }: Props) {
 
   // ----------------------------------------------------------------- API
 
-  async function sourceCall<T>(body: Record<string, unknown>, signal?: AbortSignal) {
-    return api<T>('import/source', { source: apiSource, ...body }, 'POST', signal)
+  function sourceCall<S extends Schema.Decoder<unknown>>(
+    schema: S,
+    body: Record<string, unknown>,
+    signal?: AbortSignal,
+  ) {
+    return run(http.post(schema, 'import/source', { source: apiSource, ...body }, signal))
   }
   useEffect(() => {
     if (step !== 'data' || method !== 'api' || demo) return
     let live = true
     setConnected(undefined)
-    sourceCall<{ connected: boolean; locationId?: string }>({ action: 'status' })
+    sourceCall(ImportSourceStatus, { action: 'status' })
       .then((r) => live && setConnected(r))
       .catch((e) => live && (setConnected({ connected: false }), setError(e.message)))
     return () => {
@@ -340,7 +352,7 @@ export default function ImportModule({ onClose, refresh, ask, demo }: Props) {
     setBusy('connect')
     setError('')
     try {
-      const r = await sourceCall<{ connected: boolean; locationId?: string }>({
+      const r = await sourceCall(ImportSourceStatus, {
         action: 'connect',
         key: key.trim(),
         ...(apiSource === 'highlevel' ? { locationId: locationId.trim() } : {}),
@@ -358,7 +370,7 @@ export default function ImportModule({ onClose, refresh, ask, demo }: Props) {
     setBusy('disconnect')
     setError('')
     try {
-      await sourceCall({ action: 'disconnect' })
+      await sourceCall(ImportSourceStatus, { action: 'disconnect' })
       setConnected({ connected: false })
       setApiPreview({})
       setApiPipelines([])
@@ -374,12 +386,12 @@ export default function ImportModule({ onClose, refresh, ask, demo }: Props) {
     try {
       const next: Partial<Record<Entity, Record<string, string>[]>> = {}
       for (const entity of entities) {
-        const page = await sourceCall<{ rows: Record<string, string>[] }>({ action: 'page', entity })
+        const page = await sourceCall(ImportSourcePage, { action: 'page', entity })
         next[entity] = (page.rows || []).slice(0, 5)
       }
       setApiPreview(next)
       if (wanted.deals) {
-        const r = await sourceCall<{ pipelines: PipelinePlan[] }>({ action: 'pipelines' })
+        const r = await sourceCall(ImportPipelines, { action: 'pipelines' })
         setApiPipelines(r.pipelines || [])
       } else setApiPipelines([])
       go('map')
@@ -573,7 +585,7 @@ export default function ImportModule({ onClose, refresh, ask, demo }: Props) {
     if (entity === 'deals' && held) body.holdDeals = true
     if (p.batch === 0 && entity === 'deals' && createStages && pipelines.length) body.pipelines = pipelines
     const result = await withRetry(
-      () => api<BatchResult>('import', body, 'POST', signal),
+      () => run(http.post(ImportBatchResult, 'import', body, signal)),
       signal,
       (n, e) =>
         setRetryNote(
@@ -657,11 +669,7 @@ export default function ImportModule({ onClose, refresh, ask, demo }: Props) {
       const cursor = p.cursor
       const pageBatch = p.pageBatch ?? p.batch
       const page = await withRetry(
-        () =>
-          sourceCall<{ rows: Record<string, string>[]; next?: string }>(
-            { action: 'page', entity, cursor },
-            signal,
-          ),
+        () => sourceCall(ImportSourcePage, { action: 'page', entity, cursor }, signal),
         signal,
         (n, e) => setRetryNote(`Retrying ${name} page (attempt ${n + 1}): ${e.message}`),
       )

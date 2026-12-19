@@ -67,8 +67,10 @@ function validateHost(root, target, env) {
   if (target === 'cloudflare') {
     if (!env.CLOUDFLARE_ACCOUNT_ID || !env.CLOUDFLARE_API_TOKEN)
       throw new Error('Cloudflare updates require a scoped API token and account ID.')
-    if (!/"database_id"\s*:\s*"[\da-f-]{36}"/i.test(readFileSync(join(root, 'wrangler.jsonc'), 'utf8')))
-      throw new Error('Configure the D1 database ID first.')
+    accessSync(join(root, 'alchemy.run.ts'), constants.R_OK)
+    accessSync(join(root, 'deploy.env'), constants.R_OK)
+    if (env.CRM_UPDATE_STAGE !== 'prod')
+      throw new Error('Confirm an existing Alchemy prod installation with CRM_UPDATE_STAGE=prod first.')
   } else if (env.CRM_UPDATE_SERVICE && !/^[a-zA-Z0-9][\w.-]*\.service$/.test(env.CRM_UPDATE_SERVICE)) {
     throw new Error('Use a systemd user service name ending in .service.')
   }
@@ -148,7 +150,7 @@ export async function run(
   if (!compatible) throw new Error('Only newer releases in the installed major version are eligible.')
   const { backup, health } = validateHost(root, target, env)
   const compose = target === 'vm' && !env.CRM_UPDATE_SERVICE
-  const config = target === 'cloudflare' ? 'wrangler.jsonc' : compose ? 'compose.yaml' : null
+  const config = target === 'cloudflare' ? 'alchemy.run.ts' : compose ? 'compose.yaml' : null
   function guardCheckout() {
     if (
       git('remote', 'get-url', 'origin') !== source ||
@@ -157,7 +159,7 @@ export async function run(
     )
       throw new Error('Expected an unchanged official HTTPS checkout on main.')
     const changes = git('status', '--porcelain=v1', '--untracked-files=normal')
-    if (changes && !(config && changes === ' M ' + config))
+    if (changes && !(compose && changes === ' M ' + config))
       throw new Error('Local edits or untracked files detected. Review the release manually.')
   }
   guardCheckout()
@@ -177,7 +179,7 @@ export async function run(
       throw new Error('The release tag changed. Inspect it manually.')
     if (git('merge-base', current, commit) !== current)
       throw new Error('History diverged. Merge your customizations manually.')
-    if (config && git('diff', '--name-only', current, commit, '--', config))
+    if (config && git('diff', '--name-only', current, commit, '--', config, ...(compose ? [] : ['infra/'])))
       throw new Error('The release changed ' + config + '. Reconcile configuration manually.')
     runHost(backup, target, current, commit)
     guardCheckout()

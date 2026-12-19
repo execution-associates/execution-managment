@@ -1,3 +1,4 @@
+import * as Fx from './effects'
 import { afterEach, expect, it, vi } from 'vitest'
 import { sendGmail } from './gmail'
 import { emailPreview } from './files'
@@ -8,13 +9,13 @@ it('uses real From and Reply-To addresses instead of the bounce envelope for rep
     'From: Alex <alex@example.org>\r\nReply-To: hello@example.org\r\nSubject: Intro\r\n\r\nWelcome',
   )
   expect(
-    await emailPreview(raw.buffer, {
+    await Fx.run(emailPreview(raw.buffer, {
       sender: 'bounce@cf-bounce.example.org',
       recipient: 'you@example.org',
       subject: 'Intro',
       contentType: 'text/plain',
       transferEncoding: '',
-    }),
+    })),
   ).toMatchObject({ from: 'alex@example.org', replyTo: 'hello@example.org', body: 'Welcome' })
 })
 it('turns multipart mail into a text-only preview', async () => {
@@ -35,13 +36,13 @@ it('turns multipart mail into a text-only preview', async () => {
       '',
     ].join('\r\n'),
   )
-  const result = await emailPreview(raw.buffer, {
+  const result = await Fx.run(emailPreview(raw.buffer, {
     sender: 'a@example.com',
     recipient: 'b@example.org',
     contentType: 'multipart/alternative',
     transferEncoding: '',
     subject: 'fallback',
-  })
+  }))
   expect(result).toEqual({ subject: 'Hello', body: 'Original content' })
 })
 it('prefers OAuth and sends a properly encoded Gmail message using a refreshed access token', async () => {

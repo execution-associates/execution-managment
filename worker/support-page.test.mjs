@@ -1,3 +1,4 @@
+import * as Fx from './effects'
 import { chromium } from 'playwright-core'
 import { expect, it } from 'vitest'
 import { chatPage } from './support-page'
@@ -16,7 +17,7 @@ it('honors the saved chat setting for manual support without an AI or phone serv
     automatic: false,
   }
   const DB = { prepare: () => ({ first: async () => ({ config: JSON.stringify(config), revision: 1 }) }) }
-  const load = () => publicSupport(new Request('https://site.example/support'), { DB })
+  const load = () => Fx.run(publicSupport(new Request('https://site.example/support'), { DB }))
   expect(await (await load()).text()).not.toContain('Tap to speak')
   config.webSpeech = true
   expect(await (await load()).text()).toContain('Tap to speak')

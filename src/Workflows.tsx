@@ -18,7 +18,9 @@ import {
 } from 'lucide-react'
 import { newId, type ChatWorkflowProvider, type ContactChannel, type PageProps, type Rule } from './model'
 import type { Status } from './providers'
-import { api, Field, FormActions, Modal, PageHeader, Toggle } from './ui'
+import { http, run } from './client'
+import { AutomationPreview, IntegrationStatus, Ok, OutboxItems } from './contracts'
+import { Field, FormActions, Modal, PageHeader, Toggle } from './ui'
 import {
   channelProviders,
   isChatWorkflowProvider,
@@ -172,14 +174,16 @@ function RuleEditor({
         return
       }
       setPreview(
-        await api<Preview>('automation/preview', {
-          rule: rule.excludeStage ? { ...rule, stageId: '' } : rule,
-          contactId: chat ? undefined : contactId,
-          dealId: deal?.id,
-          projectId: values.projectId,
-          projectName: values.projectName,
-          amount: values.amount,
-        }),
+        await run(
+          http.post(AutomationPreview, 'automation/preview', {
+            rule: rule.excludeStage ? { ...rule, stageId: '' } : rule,
+            contactId: chat ? undefined : contactId,
+            dealId: deal?.id,
+            projectId: values.projectId,
+            projectName: values.projectName,
+            amount: values.amount,
+          }),
+        ),
       )
     } catch (error) {
       setError(error instanceof Error ? error.message : 'Preview could not be rendered.')
@@ -554,7 +558,7 @@ function OptOutEditor({ demo, close, notify }: Pick<PageProps, 'demo' | 'notify'
           JSON.stringify([...new Set([...demoOptOuts(), `${channel}:${normalized}`])]),
         )
       } else {
-        await api('automation/opt-out', { channel, recipient: normalized })
+        await run(http.post(Ok, 'automation/opt-out', { channel, recipient: normalized }))
       }
       notify('Opt-out recorded')
       close()
@@ -656,10 +660,10 @@ export default function Workflows(
     setReadError('')
     const result =
       tab === 'rules'
-        ? api<WorkflowStatus>('integrations').then((value) => {
+        ? run(http.get(IntegrationStatus, 'integrations')).then((value) => {
             if (current) setStatus(value)
           })
-        : api<{ items: Delivery[] }>('outbox').then((value) => {
+        : run(http.get(OutboxItems, 'outbox')).then((value) => {
             if (current) setItems(value.items)
           })
     void result

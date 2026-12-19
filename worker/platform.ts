@@ -1,3 +1,5 @@
+import { Effect } from 'effect'
+import { attempt, Bindings, guard, query, run } from './effects'
 import { emptyWorkspace, type Member, type Section, type Snapshot, type Workspace } from '../src/model'
 import { adminId, canAccess, scopeWorkspace, sections, validateWorkspace } from './access'
 import { type AutomationEnv, type AutomationEvent, prepareAutomationStatements } from './automation'
@@ -58,17 +60,18 @@ export interface AuthContext {
   sessionHash: string
 }
 
-export async function readWorkspace(env: Env): Promise<WorkspaceState | null> {
-  return loadState(env)
-}
+export const loadWorkspace = Effect.fn('Workspace.load')(function* () {
+  return yield* loadState(yield* Bindings)
+})
 
-export async function requireWorkspace(env: Env) {
-  const state = await readWorkspace(env)
-  if (!state) throw new HttpError(409, 'Sign in as the administrator to initialize the workspace.')
+export const requireWorkspaceEffect = Effect.fn('Workspace.require')(function* () {
+  const state = yield* loadWorkspace()
+  if (!state) return yield* new HttpError(409, 'Sign in as the administrator to initialize the workspace.')
   return state
-}
+})
 
-export async function initializeWorkspace(env: Env) {
+export const initializeWorkspaceEffect = Effect.fn('Workspace.initialize')(function* () {
+  const env = yield* Bindings
   const initial = emptyWorkspace()
   initial.members.push({
     id: adminId,
@@ -79,20 +82,26 @@ export async function initializeWorkspace(env: Env) {
     quotaGB: 5,
     active: true,
   })
-  await env.DB.prepare(
-    `INSERT INTO workspace_state (id, document, revision, last_write, updated_at)
+  yield* query(() =>
+    env.DB.prepare(
+      `INSERT INTO workspace_state (id, document, revision, last_write, updated_at)
     VALUES (1, ?, 0, ?, ?) ON CONFLICT(id) DO NOTHING`,
+    )
+      .bind(JSON.stringify(initial), crypto.randomUUID(), new Date().toISOString())
+      .run(),
   )
-    .bind(JSON.stringify(initial), crypto.randomUUID(), new Date().toISOString())
-    .run()
-  return requireWorkspace(env)
-}
+  return yield* requireWorkspaceEffect()
+})
 
-export async function fullSnapshot(env: Env, state: WorkspaceState, member: Member): Promise<Snapshot> {
+export const fullSnapshotEffect = Effect.fn('Workspace.snapshot')(function* (
+  state: WorkspaceState,
+  member: Member,
+) {
   const base = snapshot(state, member)
-  if (!state.embedded && canAccess(member, 'Pipeline')) base.dealTotals = await totals(env, member)
+  if (!state.embedded && canAccess(member, 'Pipeline'))
+    base.dealTotals = yield* totals(yield* Bindings, member)
   return base
-}
+})
 export function snapshot(state: WorkspaceState, member: Member): Snapshot {
   return {
     ...(canAccess(member, 'Contacts')
@@ -249,30 +258,33 @@ function memberChanges(
   return writes
 }
 
-export async function writeWorkspace(
-  env: Env,
+interface WriteOptions {
+  sessionHash?: string
+  internalNotificationsOnly?: boolean
+  // Internal deal-review projects must never start customer or team workflows.
+  skipProjectTriggers?: boolean
+  retainSessionFor?: string
+  // Trusted server-side SQL only. Bind all data through params.
+  condition?: { sql: string; params: (string | number)[] }
+  writes?: (writeId: string) => D1PreparedStatement[]
+}
+
+export const writeWorkspaceEffect = Effect.fn('Workspace.write')(function* (
   current: WorkspaceState,
   workspace: Workspace,
-  options: {
-    sessionHash?: string
-    internalNotificationsOnly?: boolean
-    // Internal deal-review projects must never start customer or team workflows.
-    skipProjectTriggers?: boolean
-    retainSessionFor?: string
-    // Trusted server-side SQL only. Bind all data through params.
-    condition?: { sql: string; params: (string | number)[] }
-    writes?: (writeId: string) => D1PreparedStatement[]
-  } = {},
-): Promise<WorkspaceState | null> {
-  validateWorkspace(workspace)
+  options: WriteOptions = {},
+) {
+  const env = yield* Bindings
+  yield* guard(() => validateWorkspace(workspace))
   const document = JSON.stringify({ ...workspace, contacts: [], deals: [] })
   const documentSize = new TextEncoder().encode(document).byteLength
   if (options.internalNotificationsOnly && documentSize > 1_200_000)
-    throw new HttpError(
+    return yield* new HttpError(
       503,
       'Online inquiries are temporarily unavailable. Please contact the business directly.',
     )
-  if (documentSize > 1_500_000) throw new HttpError(413, 'The workspace exceeds its document size limit.')
+  if (documentSize > 1_500_000)
+    return yield* new HttpError(413, 'The workspace exceeds its document size limit.')
   const now = new Date().toISOString()
   const writeId = crypto.randomUUID()
   const params = [document, writeId, now, current.revision]
@@ -296,19 +308,21 @@ export async function writeWorkspace(
     : workspace
   for (const event of triggeredEvents(current.workspace, workspace, writeId)) {
     if (options.skipProjectTriggers && event.trigger === 'project.created') continue
-    automation.push(...(await prepareAutomationStatements(env, automationWorkspace, event, writeId)))
+    automation.push(...(yield* prepareAutomationStatements(env, automationWorkspace, event, writeId)))
   }
   const retained =
     options.sessionHash && options.retainSessionFor
       ? { memberId: options.retainSessionFor, hash: options.sessionHash }
       : undefined
   const additional = [
-    ...(await recordWrites(env, current, workspace, now, writeId)),
+    ...(yield* recordWrites(env, current, workspace, now, writeId)),
     ...automation,
     ...memberChanges(env, current.workspace.members, workspace.members, writeId, now, retained),
     ...(options.writes?.(writeId) ?? []),
   ]
-  const result = additional.length ? (await env.DB.batch([write, ...additional]))[0] : await write.run()
+  const result = additional.length
+    ? (yield* query(() => env.DB.batch([write, ...additional])))[0]
+    : yield* query(() => write.run())
   return result.meta.changes === 1
     ? {
         workspace,
@@ -323,21 +337,35 @@ export async function writeWorkspace(
           current.workspace.deals.length,
       }
     : null
-}
+})
 
-export async function mutateWorkspace(
-  env: Env,
-  update: (workspace: Workspace) => Partial<Workspace> | Promise<Partial<Workspace>>,
-): Promise<WorkspaceState> {
-  for (let attempt = 0; attempt < 4; attempt++) {
-    const current = await requireWorkspace(env)
-    const patch = await update(current.workspace)
+type Update = (workspace: Workspace) => Partial<Workspace> | Promise<Partial<Workspace>>
+
+export const mutateWorkspaceEffect = Effect.fn('Workspace.mutate')(function* (update: Update) {
+  for (let retry = 0; retry < 4; retry++) {
+    const current = yield* requireWorkspaceEffect()
+    const patch = yield* attempt(async () => update(current.workspace))
     if (!Object.keys(patch).length) return current
-    const written = await writeWorkspace(env, current, { ...current.workspace, ...patch })
+    const written = yield* writeWorkspaceEffect(current, { ...current.workspace, ...patch })
     if (written) return written
   }
-  throw new HttpError(409, 'The workspace changed. Try again.')
-}
+  return yield* new HttpError(409, 'The workspace changed. Try again.')
+})
+
+// JS storage fixtures and host callbacks use the same programs as authenticated routes.
+export const readWorkspace = (env: Env) => run(Effect.provideService(loadWorkspace(), Bindings, env))
+export const requireWorkspace = (env: Env) =>
+  run(Effect.provideService(requireWorkspaceEffect(), Bindings, env))
+export const initializeWorkspace = (env: Env) =>
+  run(Effect.provideService(initializeWorkspaceEffect(), Bindings, env))
+export const writeWorkspace = (
+  env: Env,
+  current: WorkspaceState,
+  workspace: Workspace,
+  options?: WriteOptions,
+) => run(Effect.provideService(writeWorkspaceEffect(current, workspace, options), Bindings, env))
+export const mutateWorkspace = (env: Env, update: Update) =>
+  run(Effect.provideService(mutateWorkspaceEffect(update), Bindings, env))
 
 export function integrationAccess(member?: Member) {
   return (section: Section) => member !== undefined && canAccess(member, section)

@@ -1,3 +1,4 @@
+import * as Fx from './effects'
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
@@ -54,7 +55,16 @@ describe('Report feed access', () => {
     expect(text).not.toContain('token_hash')
     await env.DB.prepare("INSERT INTO crm_contacts (id,data,updated) VALUES('new',?,?)")
       .bind(
-        JSON.stringify({ id: 'new', name: 'Private', email: 'private@example.org' }),
+        JSON.stringify({
+          id: 'new',
+          name: 'Private',
+          email: 'private@example.org',
+          company: '',
+          phone: '',
+          notes: '',
+          emailConsent: false,
+          smsConsent: false,
+        }),
         new Date().toISOString(),
       )
       .run()
@@ -69,9 +79,9 @@ describe('Report feed access', () => {
     ).toBe(401)
   })
   it('requires current admin ownership and denies other roles and unsafe definitions', async () => {
-    await expect(manageFeeds(new Request(origin), env, { member: { role: 'member' } })).rejects.toMatchObject(
-      { status: 403 },
-    )
+    await expect(
+      Fx.run(manageFeeds(new Request(origin), env, { member: { role: 'member' } })),
+    ).rejects.toMatchObject({ status: 403 })
     const { feed, token } = await create()
     await env.DB.prepare("UPDATE report_feeds SET owner_id='former' WHERE id=?").bind(feed.id).run()
     expect(

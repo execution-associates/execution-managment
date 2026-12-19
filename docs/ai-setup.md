@@ -23,7 +23,7 @@ Paste one prompt into your desktop agent. Use a session that can access your loc
 ```text
 Help me install Execution Managment from
 https://github.com/execution-associates/execution-managment on my Cloudflare
-account. Read README.md, DEPLOYMENT.md, package.json and wrangler.jsonc. Ask which
+account. Read README.md, DEPLOYMENT.md, package.json and alchemy.run.ts. Ask which
 computer and operating system I use. Work one step at a time and tell me how to
 recognize success.
 
@@ -87,7 +87,7 @@ You can also choose **Start blank**. Return through **Settings → General → O
 
 Use this route **instead of step 3** if you want an assistant to send a proposal directly to the CRM. You can also use it later to propose a new pipeline. The CRM uses Model Context Protocol (MCP) to expose a small set of tools.
 
-1. Confirm that the host has an independent, random `MCP_TOKEN` of at least 32 characters. On Cloudflare, use `npx wrangler secret put MCP_TOKEN` from the configured project folder if the secret is missing. On a VM, the setup script generated it in the private `.env` file. Use the same value in the client. Keep `ADMIN_TOKEN` and `CREDENTIALS_KEY` separate.
+1. Confirm that the host has an independent, random `MCP_TOKEN` of at least 32 characters. If missing, set it privately in `deploy.env` on Cloudflare or `.env` on a VM and apply it during an authorized deployment. Use the same value in the client. Keep `ADMIN_TOKEN` and `CREDENTIALS_KEY` separate.
 2. Leave `MCP_SCOPES` empty. The default tools can read setup details, counts and pipeline names, explain integrations and submit a proposal. [Extra permissions](../README.md#connect-a-preferred-ai-assistant) apply across the workspace. Everyone using a shared credential has the same access.
 3. Select **Use my AI agent** on first run or **Settings → AI agents → Advanced MCP access and onboarding** later. Copy the address ending in `/mcp`. Verify the hostname before entering a credential.
 

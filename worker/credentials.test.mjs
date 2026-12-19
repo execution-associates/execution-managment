@@ -1,3 +1,4 @@
+import * as Fx from './effects'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -67,11 +68,11 @@ it('exchanges a one-use PKCE code, keeps the refresh token encrypted and permits
   )
   const stored = await env.DB.prepare('SELECT * FROM provider_credentials').all()
   expect(JSON.stringify(stored)).not.toContain(refresh)
-  expect((await withCredentials(env)).GMAIL_REFRESH_TOKEN).toBe(refresh)
+  expect((await Fx.run(withCredentials(env))).GMAIL_REFRESH_TOKEN).toBe(refresh)
   expect((await (await api('providers/status')).json()).oauth).toBe(true)
   expect((await (await api('integrations')).json()).configured.gmail).toBe(true)
   await api('providers/configure', { provider: 'google', remove: true })
-  expect((await withCredentials(env)).GMAIL_REFRESH_TOKEN).toBeUndefined()
+  expect((await Fx.run(withCredentials(env))).GMAIL_REFRESH_TOKEN).toBeUndefined()
 })
 it('rejects a callback after the authorizing admin logs out', async () => {
   const { cookie, callback } = await connect()

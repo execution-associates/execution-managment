@@ -2,9 +2,12 @@ node_modules/
 dist/
 build/
 .wrangler/
+.alchemy/
 .cloudflare/
 .dev.vars*
 .env*
+deploy.env
+deploy.env.*
 !.env.example
 data/
 *.sqlite*

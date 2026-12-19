@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import type { SocialPost, TikTokSettings } from '../model'
+import { Effect, Option, Schema } from 'effect'
+import { Failure } from '../protocol'
 import {
   hostedSocialMediaId,
   isSocialPlatform,
@@ -10,9 +12,11 @@ import {
   type SocialAccount,
   tiktokVisibility,
   type TikTokOptions,
+  SocialUpload,
   type UploadedSocialMedia,
 } from '../social'
-import { api } from '../ui'
+import { ApiError, AbortedError, http, run } from '../client'
+import { TikTokOptions as TikTokOptionsSchema } from '../contracts'
 import { names } from '../providers'
 
 function accountKey(account: SocialAccount) {
@@ -41,7 +45,10 @@ const demoTikTokOptions: TikTokOptions = {
 }
 
 function uploadMedia(request: XMLHttpRequest, file: File, progress: (fraction: number) => void) {
-  return new Promise<UploadedSocialMedia>((resolve, reject) => {
+  // XHR exposes upload progress, unlike fetch. Keep cancellation in the same error
+  // channel as the HTTP client, and abort the transport on fiber interruption.
+  return Effect.callback<UploadedSocialMedia, ApiError | AbortedError>((resume) => {
+    const fail = (message: string) => resume(Effect.fail(new ApiError({ message, status: request.status })))
     request.open('POST', '/api/social/media')
     request.setRequestHeader('Content-Type', file.type)
     request.setRequestHeader('X-File-Name', encodeURIComponent(file.name))
@@ -49,16 +56,17 @@ function uploadMedia(request: XMLHttpRequest, file: File, progress: (fraction: n
     request.upload.onprogress = (event) => {
       if (event.lengthComputable) progress(event.loaded / event.total)
     }
-    request.onerror = () =>
-      reject(new Error('The upload was interrupted. Check your connection and try again.'))
-    request.onabort = () => reject(new Error('Upload canceled.'))
+    request.onerror = () => fail('The upload was interrupted. Check your connection and try again.')
+    request.onabort = () => resume(Effect.fail(new AbortedError({ message: 'Upload canceled.' })))
     request.onload = () => {
-      const body = request.response as { media?: UploadedSocialMedia; error?: string } | null
       if (request.status === 401) window.dispatchEvent(new Event('workspace-session-expired'))
-      if (request.status === 201 && body?.media) resolve(body.media)
-      else reject(new Error(body?.error || 'Upload failed (' + request.status + ')'))
+      const body = Schema.decodeUnknownOption(SocialUpload)(request.response)
+      if (request.status === 201 && Option.isSome(body)) return resume(Effect.succeed(body.value.media))
+      const error = Schema.decodeUnknownOption(Failure)(request.response)
+      fail(Option.isSome(error) ? error.value.error : `Upload failed (${request.status})`)
     }
     request.send(file)
+    return Effect.sync(() => request.abort())
   })
 }
 
@@ -150,7 +158,7 @@ export function SocialComposer({
     setTikTok(null)
     setOptionsError('')
     const query = new URLSearchParams({ accountId: tikTokId, mediaType })
-    void api<TikTokOptions>('integrations/social/tiktok-options?' + query)
+    void run(http.get(TikTokOptionsSchema, 'integrations/social/tiktok-options?' + query))
       .then((result) => {
         if (active) setTikTok(result)
       })
@@ -208,7 +216,9 @@ export function SocialComposer({
     setUploading(true)
     setUpload({ name: file.name, progress: 0 })
     try {
-      const media = await uploadMedia(request, file, (progress) => setUpload({ name: file.name, progress }))
+      const media = await Effect.runPromise(
+        uploadMedia(request, file, (progress) => setUpload({ name: file.name, progress })),
+      )
       if (pending.current !== request) return
       resetPreview()
       setUploadedName(media.name)

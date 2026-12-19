@@ -1,3 +1,4 @@
+import * as Fx from './effects'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -170,7 +171,7 @@ it('requires opt-in scopes and a live request, accepts only one reply and enforc
   await api('logout', {})
   expect((await rpc('studio_read', { code })).status).toBe('no_pending_request')
   await env.DB.prepare('UPDATE studio_turns SET expires_at=0').run()
-  await pruneStudio(env)
+  await Fx.run(pruneStudio(env))
   expect(await env.DB.prepare('SELECT * FROM studio_turns').first()).toBeNull()
 })
 it('blocks a demoted admin from prompting or continuing a paired conversation', async () => {

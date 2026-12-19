@@ -88,7 +88,7 @@ This channel follows [official releases](https://github.com/execution-associates
 
 ## Prepare the deployment host once
 
-1. Use a dedicated, persistent Linux checkout on `main` with origin `https://github.com/execution-associates/execution-managment.git`. Keep your private files ignored. The updater rejects forks, divergent history, local edits and untracked files. It permits one unstaged deployment config change in `wrangler.jsonc` for Cloudflare or `compose.yaml` for Compose. An upstream change to the relevant config pauses the upgrade for manual reconciliation. If your agent modifies the product source, schedule `check` and have it review and merge upstream changes in a separate branch.
+1. Use a dedicated, persistent Linux checkout on `main` with origin `https://github.com/execution-associates/execution-managment.git`. Keep your private files ignored. The updater rejects forks, divergent history, local edits and untracked files, except one unstaged `compose.yaml` change for Compose. Upstream changes to `alchemy.run.ts` or `infra/` pause Cloudflare upgrades for manual review. If your agent modifies the product source, schedule `check` and have it review and merge upstream changes in a separate branch.
 2. Set `CRM_UPDATE_ORIGIN` to the exact HTTPS CRM origin. The updater requires an unauthenticated `/api/health` response with `{"ok":true}` and follows no redirects. This confirms availability only. Verify the deployed version and test sign-in, files and key workflows separately.
 3. Set `CRM_UPDATE_BACKUP` to the absolute path of an executable backup script outside the checkout. It receives three arguments in order, the target (`vm` or `cloudflare`), previous commit SHA and candidate commit SHA. It runs before the checkout advances. Exit zero only after a verified snapshot. A missing or failing hook blocks the upgrade. For VM snapshots, pause writes, preserve the full SQLite data directory or volume including sidecars and blobs, then resume service even on error. For Cloudflare, coordinate backups of D1 and R2. Protect credentials, encryption keys and deployment configuration separately. Test a restore before enabling unattended updates. See the [operations guide](../DEPLOYMENT.md).
 4. Use a dedicated deployment account with the necessary permissions. Keep secrets in the host's private scheduler environment. The updater does not read CRM settings or load the app's .env file. Don't run the updater as root. Schedule a maintenance window and arrange alerts for failures. Test on an isolated installation first.
@@ -108,7 +108,7 @@ node scripts/release-update.mjs apply vm
 
 ### Cloudflare
 
-Follow the [Cloudflare guide](cloudflare.md) first. Use a trusted deployment machine with npm and the installation's existing Wrangler configuration, including the D1 UUID. Supply `CLOUDFLARE_ACCOUNT_ID` and a scoped `CLOUDFLARE_API_TOKEN` through the runner's secret store. Confirm the account, Worker, routes, R2 bucket and database manually. Use a persistent checkout that tracks what this runner has actually deployed. Avoid tasks that start by cloning the latest main branch each time.
+Follow the [Cloudflare guide](cloudflare.md) first. Use a trusted deployment machine with npm, Bun and the installation's existing private `deploy.env`. Supply `CLOUDFLARE_ACCOUNT_ID` and a scoped `CLOUDFLARE_API_TOKEN` through the runner's secret store. Confirm the account, Worker, routes, R2 bucket and database manually. Set `CRM_UPDATE_STAGE=prod` in the runner environment **only after** verifying this is the existing Alchemy `prod` installation. Never use unattended updates to cut over from Wrangler. Use a persistent checkout that tracks what this runner has actually deployed.
 
 ```sh
 export CRM_UPDATE_ORIGIN=https://crm.example.org
@@ -116,7 +116,7 @@ export CRM_UPDATE_BACKUP=/opt/backups/snapshot-cloudflare
 node scripts/release-update.mjs apply cloudflare
 ```
 
-After backup and fast-forward, the updater runs `npm ci`, typechecks and calls the project's `npm run cf:deploy`. This builds the web app, applies remote D1 migrations and deploys using the repository's Wrangler dependency. Worker cron cannot perform this job.
+After backup and fast-forward, the updater runs `npm ci`, typechecks and calls `npm run cf:deploy`. This builds the web app, applies D1 migrations and deploys the Alchemy stack. Worker cron cannot perform this job.
 
 ## Opt in to a schedule
 

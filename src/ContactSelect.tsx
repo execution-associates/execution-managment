@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import { type Contact, type Workspace } from './model'
-import { contactMatches, contactsUrl, mergeById, type ContactPage, type CrmContact } from './crm-data'
-import { api, Field } from './ui'
+import { contactMatches, contactsUrl, mergeById, type CrmContact } from './crm-data'
+import { ContactDetail, ContactPage } from './protocol'
+import { http, run } from './client'
+import { Field } from './ui'
 import './crm.css'
 
 // Workspaces with fewer contacts than this carry every contact in the snapshot, so a dropdown is enough.
@@ -58,7 +60,7 @@ export default function ContactSelect({
     }
     const controller = new AbortController()
     setRemote({ q: term, rows: [], total: 0, loading: true, error: '' })
-    api<ContactPage>(contactsUrl(term, 0), undefined, 'GET', controller.signal).then(
+    void run(http.get(ContactPage, contactsUrl(term, 0), controller.signal)).then(
       (page) => setRemote({ q: term, rows: page.contacts, total: page.total, loading: false, error: '' }),
       (e) => {
         if (!controller.signal.aborted)
@@ -79,7 +81,7 @@ export default function ContactSelect({
     const current = remote
     setRemote({ ...current, loading: true, error: '' })
     try {
-      const page = await api<ContactPage>(contactsUrl(current.q, current.rows.length))
+      const page = await run(http.get(ContactPage, contactsUrl(current.q, current.rows.length)))
       setRemote((now) =>
         now && now.q === current.q
           ? { ...now, rows: mergeById(now.rows, page.contacts), total: page.total, loading: false }
@@ -110,11 +112,8 @@ export default function ContactSelect({
   useEffect(() => {
     if (!value || selected || demo) return
     const controller = new AbortController()
-    api<{ contact?: CrmContact }>(
-      'contacts/' + encodeURIComponent(value),
-      undefined,
-      'GET',
-      controller.signal,
+    void run(
+      http.get(ContactDetail, 'contacts/' + encodeURIComponent(value), controller.signal),
     ).then(
       (result) => result.contact && setFetched(result.contact),
       () => undefined,

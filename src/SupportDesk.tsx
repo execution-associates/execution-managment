@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Bot, Globe, Inbox, Mail, MessageCircle, MessageSquare, Send } from 'lucide-react'
-import { CopyButton, Field, Modal, api } from './ui'
+import { http, run } from './client'
+import { SupportDesk as SupportDeskSchema } from './contracts'
+import { CopyButton, Field, Modal } from './ui'
 import { gateways } from './assistant'
 import { teamAccess, type SupportSettings as Settings, type SupportAccess } from './support-policy'
 import SupportTraining from './SupportTraining'
@@ -129,7 +131,7 @@ export default function SupportDesk({
     async function refresh() {
       try {
         if (document.visibilityState === 'visible') {
-          const next = await api<Desk>('support')
+          const next = await run(http.get(SupportDeskSchema, 'support'))
           if (active) {
             setDesk(next)
             warn('')
@@ -164,7 +166,9 @@ export default function SupportDesk({
     fail('')
     report('')
     try {
-      const result = demo ? preview(desk, change) : await api<Desk>('support', change)
+      const result = demo
+        ? preview(desk, change)
+        : await run(http.post(SupportDeskSchema, 'support', change))
       setDesk(result)
       warn('')
       if (change.action === 'settings') {

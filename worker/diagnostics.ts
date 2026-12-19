@@ -1,5 +1,8 @@
+import * as Contracts from '../src/contracts'
+import { Effect, Result } from 'effect'
+import * as Fx from './effects'
 import { sections } from './access'
-import { HttpError, json, readJsonObject } from './http'
+import { HttpError, reply, readJsonObject } from './http'
 import type { AuthContext, Env } from './platform'
 
 // Optional diagnostics. Everything stored or sent is a count keyed by UTC day, one of two kinds
@@ -83,98 +86,124 @@ export function parseSharedReport(value: unknown): { day: string; counts: Diagno
   return { day: value.day, counts }
 }
 
-export async function diagnosticsRoute(request: Request, env: Env, auth: AuthContext) {
-  const { pathname } = new URL(request.url)
-  const config = env as DiagnosticsEnv
-  if (pathname === '/api/diagnostics/event') {
-    if (request.method !== 'POST') throw new HttpError(405, 'Use POST.')
-    const input = await readJsonObject(request, 256)
-    const kind = diagnosticKinds.find((value) => value === input.kind)
-    const section = diagnosticSections.find((value) => value === input.section)
-    if (!kind || !section) throw new HttpError(400, 'Unknown diagnostic event.')
-    const { enabled } = await settings(env)
-    if (enabled) {
-      await env.DB.prepare(
-        `INSERT INTO diagnostics_counts (day, kind, section, count) VALUES (?, ?, ?, 1)
+export function diagnosticsRoute(request: Request, env: Env, auth: AuthContext) {
+  return Effect.gen(function* () {
+    const { pathname } = new URL(request.url)
+    const config = env as DiagnosticsEnv
+    if (pathname === '/api/diagnostics/event') {
+      if (request.method !== 'POST') return yield* new HttpError(405, 'Use POST.')
+      const input = yield* Fx.wait(readJsonObject(request, 256))
+      const kind = diagnosticKinds.find((value) => value === input.kind)
+      const section = diagnosticSections.find((value) => value === input.section)
+      if (!kind || !section) return yield* new HttpError(400, 'Unknown diagnostic event.')
+      const { enabled } = yield* settings(env)
+      if (enabled) {
+        yield* Fx.query(() =>
+          env.DB.prepare(
+            `INSERT INTO diagnostics_counts (day, kind, section, count) VALUES (?, ?, ?, 1)
         ON CONFLICT(day, kind, section) DO UPDATE SET count = count + 1 WHERE count < ?`,
-      )
-        .bind(diagnosticDay(), kind, section, dailyLimit)
-        .run()
+          )
+            .bind(diagnosticDay(), kind, section, dailyLimit)
+            .run(),
+        )
+      }
+      return reply(Contracts.DiagnosticsEvent, { enabled: Boolean(enabled) })
     }
-    return json({ enabled: Boolean(enabled) })
-  }
 
-  if (auth.member.role !== 'admin') throw new HttpError(403, 'Administrator access is required.')
-  if (pathname === '/api/diagnostics') {
-    if (request.method === 'DELETE') {
-      await env.DB.prepare('DELETE FROM diagnostics_counts').run()
-      return json(await summary(config))
+    if (auth.member.role !== 'admin') return yield* new HttpError(403, 'Administrator access is required.')
+    if (pathname === '/api/diagnostics') {
+      if (request.method === 'DELETE') {
+        yield* Fx.query(() => env.DB.prepare('DELETE FROM diagnostics_counts').run())
+        return reply(Contracts.DiagnosticsSummary, yield* summary(config))
+      }
+      if (request.method !== 'GET') return yield* new HttpError(405, 'Use GET or DELETE.')
+      return reply(Contracts.DiagnosticsSummary, yield* summary(config))
     }
-    if (request.method !== 'GET') throw new HttpError(405, 'Use GET or DELETE.')
-    return json(await summary(config))
-  }
-  if (pathname === '/api/diagnostics/settings') {
-    if (request.method !== 'POST') throw new HttpError(405, 'Use POST.')
-    const input = await readJsonObject(request, 256)
-    const current = await settings(env)
-    const enabled = typeof input.enabled === 'boolean' ? input.enabled : Boolean(current.enabled)
-    const share = enabled && (typeof input.share === 'boolean' ? input.share : Boolean(current.share))
-    if (share && !collectorUrl(config.DIAGNOSTICS_URL)) {
-      throw new HttpError(400, 'Set DIAGNOSTICS_URL to an HTTPS collector you operate before sharing.')
-    }
-    // Opting in skips the current day, so nothing recorded before the opt-in is ever sent.
-    await env.DB.prepare(
-      `INSERT INTO diagnostics_settings (id, enabled, share, last_shared_day) VALUES (1, ?1, ?2, ?3)
+    if (pathname === '/api/diagnostics/settings') {
+      if (request.method !== 'POST') return yield* new HttpError(405, 'Use POST.')
+      const input = yield* Fx.wait(readJsonObject(request, 256))
+      const current = yield* settings(env)
+      const enabled = typeof input.enabled === 'boolean' ? input.enabled : Boolean(current.enabled)
+      const share = enabled && (typeof input.share === 'boolean' ? input.share : Boolean(current.share))
+      if (share && !collectorUrl(config.DIAGNOSTICS_URL)) {
+        return yield* new HttpError(
+          400,
+          'Set DIAGNOSTICS_URL to an HTTPS collector you operate before sharing.',
+        )
+      }
+      // Opting in skips the current day, so nothing recorded before the opt-in is ever sent.
+      yield* Fx.query(() =>
+        env.DB.prepare(
+          `INSERT INTO diagnostics_settings (id, enabled, share, last_shared_day) VALUES (1, ?1, ?2, ?3)
       ON CONFLICT(id) DO UPDATE SET enabled = ?1, share = ?2,
         last_shared_day = CASE WHEN ?2 = 1 AND share = 0 THEN ?3 ELSE last_shared_day END`,
-    )
-      .bind(enabled ? 1 : 0, share ? 1 : 0, diagnosticDay(Date.now() + dayLength))
-      .run()
-    return json(await summary(config))
-  }
-  throw new HttpError(404, 'Not found.')
+        )
+          .bind(enabled ? 1 : 0, share ? 1 : 0, diagnosticDay(Date.now() + dayLength))
+          .run(),
+      )
+      return reply(Contracts.DiagnosticsSummary, yield* summary(config))
+    }
+    return yield* new HttpError(404, 'Not found.')
+  })
 }
 
 /** Daily housekeeping for the host cron. After the first call of a UTC day it returns at once. */
-export async function pruneDiagnostics(env: Env): Promise<void> {
-  const today = diagnosticDay()
-  if (prunedDays.get(env.DB) === today) return
-  try {
-    await env.DB.prepare('DELETE FROM diagnostics_counts WHERE day < ?')
-      .bind(diagnosticDay(Date.now() - retentionDays * dayLength))
-      .run()
-    await shareCompletedDay(env as DiagnosticsEnv, today)
-    prunedDays.set(env.DB, today)
-  } catch (error) {
-    console.error('Diagnostics housekeeping failed.', error instanceof Error ? error.name : 'Unknown error')
-  }
+export function pruneDiagnostics(env: Env): Effect.Effect<void, Fx.RequestError> {
+  return Effect.gen(function* () {
+    const today = diagnosticDay()
+    if (prunedDays.get(env.DB) === today) return
+    const cleanupResult = yield* Effect.result(
+      Effect.gen(function* () {
+        yield* Fx.query(() =>
+          env.DB.prepare('DELETE FROM diagnostics_counts WHERE day < ?')
+            .bind(diagnosticDay(Date.now() - retentionDays * dayLength))
+            .run(),
+        )
+        yield* shareCompletedDay(env as DiagnosticsEnv, today)
+        prunedDays.set(env.DB, today)
+      }),
+    )
+    if (Result.isFailure(cleanupResult)) {
+      const error = cleanupResult.failure
+
+      console.error('Diagnostics housekeeping failed.', error instanceof Error ? error.name : 'Unknown error')
+    }
+  })
 }
 
-async function shareCompletedDay(env: DiagnosticsEnv, today: string) {
-  const url = collectorUrl(env.DIAGNOSTICS_URL)
-  if (!url) return
-  const day = diagnosticDay(Date.now() - dayLength)
-  // Claim the day first: a failed delivery is dropped, never retried or queued.
-  const claim = await env.DB.prepare(
-    `UPDATE diagnostics_settings SET last_shared_day = ?
+function shareCompletedDay(env: DiagnosticsEnv, today: string) {
+  return Effect.gen(function* () {
+    const url = collectorUrl(env.DIAGNOSTICS_URL)
+    if (!url) return
+    const day = diagnosticDay(Date.now() - dayLength)
+    // Claim the day first: a failed delivery is dropped, never retried or queued.
+    const claim = yield* Fx.query(() =>
+      env.DB.prepare(
+        `UPDATE diagnostics_settings SET last_shared_day = ?
     WHERE id = 1 AND enabled = 1 AND share = 1 AND (last_shared_day IS NULL OR last_shared_day < ?)`,
-  )
-    .bind(today, today)
-    .run()
-  if (!claim.meta.changes) return
-  const rows = await env.DB.prepare('SELECT day, kind, section, count FROM diagnostics_counts WHERE day = ?')
-    .bind(day)
-    .all<Row>()
-  const body = sharedReport(day, rows.results)
-  if (!body) return
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-    redirect: 'error',
-    signal: AbortSignal.timeout(5000),
+      )
+        .bind(today, today)
+        .run(),
+    )
+    if (!claim.meta.changes) return
+    const rows = yield* Fx.query(() =>
+      env.DB.prepare('SELECT day, kind, section, count FROM diagnostics_counts WHERE day = ?')
+        .bind(day)
+        .all<Row>(),
+    )
+    const body = sharedReport(day, rows.results)
+    if (!body) return
+    const response = yield* Fx.wait(
+      fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        redirect: 'error',
+        signal: AbortSignal.timeout(5000),
+      }),
+    )
+    yield* Fx.wait(response.body?.cancel())
   })
-  await response.body?.cancel()
 }
 
 function sharedReport(day: string, rows: Row[]) {
@@ -190,69 +219,82 @@ function sharedReport(day: string, rows: Row[]) {
   return any ? { v: diagnosticSchema, day, counts } : null
 }
 
-async function settings(env: Env): Promise<Settings> {
-  const row = await env.DB.prepare(
-    'SELECT enabled, share, last_shared_day FROM diagnostics_settings WHERE id = 1',
-  ).first<Settings>()
-  return row ?? { enabled: 1, share: 0, last_shared_day: null }
+function settings(env: Env): Effect.Effect<Settings, Fx.RequestError> {
+  return Effect.gen(function* () {
+    const row = yield* Fx.query(() =>
+      env.DB.prepare(
+        'SELECT enabled, share, last_shared_day FROM diagnostics_settings WHERE id = 1',
+      ).first<Settings>(),
+    )
+    return row ?? { enabled: 1, share: 0, last_shared_day: null }
+  })
 }
 
-async function summary(env: DiagnosticsEnv) {
-  const now = Date.now()
-  const today = diagnosticDay(now)
-  const week = diagnosticDay(now - 6 * dayLength)
-  const [current, rows] = await Promise.all([
-    settings(env),
-    env.DB.prepare('SELECT day, kind, section, count FROM diagnostics_counts WHERE day >= ? ORDER BY day')
-      .bind(diagnosticDay(now - (reportDays - 1) * dayLength))
-      .all<Row>(),
-  ])
-  const modules = diagnosticSections.map((section) => ({
-    section,
-    views: 0,
-    errors: 0,
-    views7: 0,
-    errors7: 0,
-  }))
-  const latest = rows.results.findLast((row) => row.day < today)?.day
-  for (const row of rows.results) {
-    const entry = modules.find((value) => value.section === row.section)
-    if (!entry) continue
-    if (row.kind === 'view') {
-      entry.views += row.count
-      if (row.day >= week) entry.views7 += row.count
-    } else if (row.kind === 'error') {
-      entry.errors += row.count
-      if (row.day >= week) entry.errors7 += row.count
+function summary(env: DiagnosticsEnv) {
+  return Effect.gen(function* () {
+    const now = Date.now()
+    const today = diagnosticDay(now)
+    const week = diagnosticDay(now - 6 * dayLength)
+    const [current, rows] = yield* Effect.all(
+      [
+        settings(env),
+        Fx.query(() =>
+          env.DB.prepare(
+            'SELECT day, kind, section, count FROM diagnostics_counts WHERE day >= ? ORDER BY day',
+          )
+            .bind(diagnosticDay(now - (reportDays - 1) * dayLength))
+            .all<Row>(),
+        ),
+      ],
+      { concurrency: 2 },
+    )
+    const modules = diagnosticSections.map((section) => ({
+      section,
+      views: 0,
+      errors: 0,
+      views7: 0,
+      errors7: 0,
+    }))
+    const latest = rows.results.findLast((row) => row.day < today)?.day
+    for (const row of rows.results) {
+      const entry = modules.find((value) => value.section === row.section)
+      if (!entry) continue
+      if (row.kind === 'view') {
+        entry.views += row.count
+        if (row.day >= week) entry.views7 += row.count
+      } else if (row.kind === 'error') {
+        entry.errors += row.count
+        if (row.day >= week) entry.errors7 += row.count
+      }
     }
-  }
-  const url = collectorUrl(env.DIAGNOSTICS_URL)
-  return {
-    enabled: Boolean(current.enabled),
-    share: Boolean(current.enabled && current.share && url),
-    collector: url?.host ?? null,
-    days: reportDays,
-    modules,
-    report: {
-      report: 'execution-managment-diagnostics',
-      schema: diagnosticSchema,
-      generated: today,
+    const url = collectorUrl(env.DIAGNOSTICS_URL)
+    return {
+      enabled: Boolean(current.enabled),
+      share: Boolean(current.enabled && current.share && url),
+      collector: url?.host ?? null,
       days: reportDays,
-      recording: Boolean(current.enabled),
-      modules: Object.fromEntries(
-        modules
-          .filter((entry) => entry.views || entry.errors)
-          .map(({ section, ...counts }) => [section, counts]),
-      ),
-    },
-    // What one daily delivery looks like, built from the most recent completed day.
-    shared: latest
-      ? sharedReport(
-          latest,
-          rows.results.filter((row) => row.day === latest),
-        )
-      : null,
-  }
+      modules,
+      report: {
+        report: 'execution-managment-diagnostics',
+        schema: diagnosticSchema,
+        generated: today,
+        days: reportDays,
+        recording: Boolean(current.enabled),
+        modules: Object.fromEntries(
+          modules
+            .filter((entry) => entry.views || entry.errors)
+            .map(({ section, ...counts }) => [section, counts]),
+        ),
+      },
+      // What one daily delivery looks like, built from the most recent completed day.
+      shared: latest
+        ? sharedReport(
+            latest,
+            rows.results.filter((row) => row.day === latest),
+          )
+        : null,
+    }
+  })
 }
 
 function emptyCounts(): DiagnosticCounts {

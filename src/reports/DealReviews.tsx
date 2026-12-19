@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { ArrowUpRight } from 'lucide-react'
 import type { PageProps } from '../model'
-import { api } from '../ui'
+import { http, run } from '../client'
+import { ReviewResult, StageVisits } from '../contracts'
 import { day, type Question, type StageSample } from './operations'
 
 const path = 'reports/operations'
@@ -31,7 +32,7 @@ function History({ id, data }: { id: string; data: PageProps['data'] }) {
     fail('')
     wait(true)
     try {
-      set(await api<Visit[]>(path, { action: 'history', dealId: id }))
+      set(await run(http.post(StageVisits, path, { action: 'history', dealId: id })))
     } catch {
       fail('Could not read stage history. Close and reopen to retry.')
     } finally {
@@ -91,14 +92,16 @@ export default function DealReviews({ rows, stageId, q, go, demo, data, refresh 
     wait(true)
     fail('')
     try {
-      const result = await api<{ created: number; existing: number; firstProject: string }>(path, {
-        action: 'review',
-        stageId,
-        query: q,
-        selected: review,
-        due,
-        confirm: true,
-      })
+      const result = await run(
+        http.post(ReviewResult, path, {
+          action: 'review',
+          stageId,
+          query: q,
+          selected: review,
+          due,
+          confirm: true,
+        }),
+      )
       finish(result)
       choose([])
       preview(undefined)

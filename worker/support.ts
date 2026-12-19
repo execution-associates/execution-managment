@@ -1,3 +1,6 @@
+import * as Contracts from '../src/contracts'
+import { Effect, Result } from 'effect'
+import * as Fx from './effects'
 import { ProviderError } from './providers'
 import { endpoints } from './assistant'
 import { aiFields } from './credentials'
@@ -6,6 +9,7 @@ import {
   HttpError,
   isObject,
   json,
+  reply,
   matchesSecret,
   newToken,
   readBoundedStream,
@@ -60,15 +64,24 @@ const defaults: Config = {
   automatic: false,
 }
 const day = 86400000
-export async function prefs(env: Env) {
-  const row = await env.DB.prepare('SELECT config,revision FROM support_settings WHERE id=1').first<{
-    config: string
-    revision: number
-  }>()
-  return { settings: row ? validate(JSON.parse(row.config)) : defaults, revision: row?.revision || 0 }
+export function prefs(env: Env) {
+  return Effect.gen(function* () {
+    const row = yield* Fx.query(() =>
+      env.DB.prepare('SELECT config,revision FROM support_settings WHERE id=1').first<{
+        config: string
+        revision: number
+      }>(),
+    )
+    return {
+      settings: row ? yield* Fx.validate(validate, yield* Fx.validate(JSON.parse, row.config)) : defaults,
+      revision: row?.revision || 0,
+    }
+  })
 }
-export async function webEnabled(env: Env) {
-  return (await prefs(env)).settings.web
+export function webEnabled(env: Env) {
+  return Effect.gen(function* () {
+    return (yield* prefs(env)).settings.web
+  })
 }
 function validate(value: unknown): Config {
   if (
@@ -145,180 +158,236 @@ function history(t: Thread) {
 const visible = (m: Turn) => ['user', 'assistant', 'agent'].includes(m.role)
 const appendMessage = (input = '?') =>
   `json_insert(CASE WHEN json_array_length(messages)>=30 THEN json_remove(messages,'$[0]') ELSE messages END,'$[#]',json(${input}))`
-async function limit(env: Env, key: string, max: number) {
-  const bucket = Math.floor(Date.now() / 900000)
-  const hits = await env.DB.prepare(
-    `INSERT INTO support_limits VALUES (?,1,?) ON CONFLICT(id) DO UPDATE SET hits=CASE WHEN bucket=excluded.bucket THEN hits+1 ELSE 1 END,bucket=excluded.bucket RETURNING hits`,
-  )
-    .bind(key, bucket)
-    .first<number>('hits')
-  if (!hits || hits > max) throw new HttpError(429, 'Chat is busy. Try again in 15 minutes.')
+function limit(env: Env, key: string, max: number) {
+  return Effect.gen(function* () {
+    const bucket = Math.floor(Date.now() / 900000)
+    const hits = yield* Fx.query(() =>
+      env.DB.prepare(
+        `INSERT INTO support_limits VALUES (?,1,?) ON CONFLICT(id) DO UPDATE SET hits=CASE WHEN bucket=excluded.bucket THEN hits+1 ELSE 1 END,bucket=excluded.bucket RETURNING hits`,
+      )
+        .bind(key, bucket)
+        .first<number>('hits'),
+    )
+    if (!hits || hits > max) return yield* new HttpError(429, 'Chat is busy. Try again in 15 minutes.')
+  })
 }
-async function threadId(channel: Channel, sender: string) {
-  return digest('support/' + channel + '/' + sender)
+function threadId(channel: Channel, sender: string) {
+  return Effect.gen(function* () {
+    return yield* Fx.wait(digest('support/' + channel + '/' + sender))
+  })
 }
-export async function receiveSupport(env: Env, e: Omit<SupportIncoming, 'channel'> & { channel: Channel }) {
-  const { settings, revision } = await prefs(env)
-  if (!settings[e.channel] || !e.text.trim()) return
-  const id = await threadId(e.channel, e.sender),
-    now = Date.now(),
-    nonce = newToken()
-  const receipt = await digest(e.channel + '/' + e.externalId)
-  if (e.channel !== 'web') {
-    if (await env.DB.prepare('SELECT id FROM support_receipts WHERE id=?').bind(receipt).first()) return
-    await limit(env, id, 24)
-    await limit(env, 'in-' + e.channel, 240)
-  }
-  const handoff = /^(?:human|agent|person|talk to (?:a )?(?:human|person|agent))[.!? ]*$/i.test(e.text.trim())
-  const useAI = !handoff && settings.access[e.channel] !== 'team'
-  const message = turn('user', e.text.slice(0, 3000), useAI ? revision : null)
-  const sender = e.channel === 'web' ? 'Visitor ' + id.slice(0, 6) : e.sender
-  // A unique delivery receipt and its nonce gate the entire thread mutation in one transaction.
-  await env.DB.batch([
-    env.DB.prepare('INSERT OR IGNORE INTO support_receipts VALUES (?,?,?)').bind(receipt, nonce, now),
-    env.DB.prepare(
-      `INSERT INTO support_threads(id,channel,sender,updated,received,paused,pending,revision,messages)
+export function receiveSupport(env: Env, e: Omit<SupportIncoming, 'channel'> & { channel: Channel }) {
+  return Effect.gen(function* () {
+    const { settings, revision } = yield* prefs(env)
+    if (!settings[e.channel] || !e.text.trim()) return
+    const id = yield* threadId(e.channel, e.sender),
+      now = Date.now(),
+      nonce = newToken()
+    const receipt = yield* Fx.wait(digest(e.channel + '/' + e.externalId))
+    if (e.channel !== 'web') {
+      if (
+        yield* Fx.query(() =>
+          env.DB.prepare('SELECT id FROM support_receipts WHERE id=?').bind(receipt).first(),
+        )
+      )
+        return
+      yield* limit(env, id, 24)
+      yield* limit(env, 'in-' + e.channel, 240)
+    }
+    const handoff = /^(?:human|agent|person|talk to (?:a )?(?:human|person|agent))[.!? ]*$/i.test(
+      e.text.trim(),
+    )
+    const useAI = !handoff && settings.access[e.channel] !== 'team'
+    const message = turn('user', e.text.slice(0, 3000), useAI ? revision : null)
+    const sender = e.channel === 'web' ? 'Visitor ' + id.slice(0, 6) : e.sender
+    // A unique delivery receipt and its nonce gate the entire thread mutation in one transaction.
+    yield* Fx.query(() =>
+      env.DB.batch([
+        env.DB.prepare('INSERT OR IGNORE INTO support_receipts VALUES (?,?,?)').bind(receipt, nonce, now),
+        env.DB.prepare(
+          `INSERT INTO support_threads(id,channel,sender,updated,received,paused,pending,revision,messages)
  SELECT ?,?,?,?,?,?,?,?,json_array(json(?)) WHERE EXISTS (SELECT 1 FROM support_receipts WHERE id=? AND nonce=?)
  ON CONFLICT(id) DO UPDATE SET updated=excluded.updated,received=excluded.received,
  paused=max(paused,excluded.paused),pending=CASE WHEN paused=1 THEN 0 ELSE excluded.pending END,revision=excluded.revision,
  claim=CASE WHEN sending=1 THEN claim END,claimed=CASE WHEN sending=1 THEN claimed END,messages=${appendMessage("CASE WHEN paused=1 THEN json_remove(?, '$.revision') ELSE ? END")}`,
-    ).bind(
-      id,
-      e.channel,
-      sender,
-      now,
-      e.receivedAt ?? now,
-      +handoff,
-      Number(useAI),
-      revision,
-      message,
-      receipt,
-      nonce,
-      message,
-      message,
-    ),
-  ])
-}
-async function thread(env: Env, id: string) {
-  const t = await env.DB.prepare('SELECT * FROM support_threads WHERE id=?').bind(id).first<Thread>()
-  if (!t) throw new HttpError(404, 'Conversation unavailable.')
-  return t
-}
-async function record(env: Env, t: Thread, role: Turn['role'], text: string, pause = false) {
-  return env.DB.prepare(
-    `UPDATE support_threads SET messages=${appendMessage()},updated=?,paused=max(paused,?),sending=0,claim=NULL,claimed=NULL WHERE id=? AND claim=? RETURNING id`,
-  )
-    .bind(
-      turn(role, text, role === 'assistant' ? t.revision : undefined),
-      Date.now(),
-      Number(pause),
-      t.id,
-      t.claim,
-    )
-    .first()
-}
-async function deliver(env: Env, t: Thread, text: string, manual: boolean) {
-  if (t.channel === 'messenger' && Date.now() - t.received >= day)
-    throw new HttpError(409, 'The Messenger reply window closed.')
-  if (t.channel === 'sms' && text.length > 1600)
-    throw new HttpError(400, 'Use 1,600 characters or fewer for SMS.')
-  if (t.channel !== 'web') {
-    try {
-      await limit(env, 'out-' + t.channel, t.channel === 'email' ? 10 : 60)
-      await deliverSupport(env, t.channel, t.sender, text)
-    } catch (error) {
-      if (error instanceof HttpError || (error instanceof ProviderError && error.status === 403)) {
-        const message =
-          error instanceof HttpError ? 'Support reply limit reached. Wait 15 minutes.' : error.message
-        await record(env, t, 'error', message, true)
-        throw new HttpError(error.status, message)
-      }
-      await record(env, t, 'error', 'Delivery unconfirmed. Check your provider before replying again.', true)
-      throw new HttpError(502, 'Delivery unconfirmed. Check the provider before retrying.')
-    }
-  }
-  await record(env, t, manual ? 'agent' : 'assistant', text, manual)
-}
-export async function supportAdmin(request: Request, env: Env, auth: AuthContext) {
-  if (auth.member.role !== 'admin') throw new HttpError(403, 'Administrator access required.')
-  if (request.method === 'POST') {
-    const body = await readJsonObject(request, 48000)
-    if (body.action === 'practice') return practice(env, auth, validate(body.settings), body.question)
-    if (body.action === 'practice-result') {
-      const reply = await env.DB.prepare(
-        'SELECT reply FROM support_practice WHERE session_hash=? AND id=? AND created>?',
-      )
-        .bind(auth.sessionHash, requiredText(body.id, 'practice ID', 64), Date.now() - practiceTTL)
-        .first<{ reply: string | null }>()
-      if (!reply)
-        throw new HttpError(409, 'Test expired or settings changed. Check your CLI runner and try again.')
-      return json(reply.reply === null ? { pending: true } : practiceReply(reply.reply))
-    }
-    if (body.action === 'settings') {
-      const config = validate(body.settings)
-      await env.DB.batch([
-        env.DB.prepare(
-          'INSERT INTO support_settings VALUES(1,?,1) ON CONFLICT(id) DO UPDATE SET config=excluded.config,revision=revision+1',
-        ).bind(JSON.stringify(config)),
-        env.DB.prepare('DELETE FROM support_practice'),
-        env.DB.prepare(
-          'UPDATE support_threads SET pending=0,claim=NULL,claimed=NULL WHERE sending=0 AND (pending=1 OR claim IS NOT NULL)',
+        ).bind(
+          id,
+          e.channel,
+          sender,
+          now,
+          e.receivedAt ?? now,
+          +handoff,
+          Number(useAI),
+          revision,
+          message,
+          receipt,
+          nonce,
+          message,
+          message,
         ),
-      ])
-    } else {
-      const id = requiredText(body.id, 'conversation', 64)
-      if (body.action === 'pause' && typeof body.paused === 'boolean') {
-        if (
-          !(await env.DB.prepare(
-            'UPDATE support_threads SET paused=?,pending=0,claim=NULL,claimed=NULL WHERE id=? AND sending=0 RETURNING id',
-          )
-            .bind(Number(body.paused), id)
-            .first())
+      ]),
+    )
+  })
+}
+function thread(env: Env, id: string) {
+  return Effect.gen(function* () {
+    const t = yield* Fx.query(() =>
+      env.DB.prepare('SELECT * FROM support_threads WHERE id=?').bind(id).first<Thread>(),
+    )
+    if (!t) return yield* new HttpError(404, 'Conversation unavailable.')
+    return t
+  })
+}
+function record(env: Env, t: Thread, role: Turn['role'], text: string, pause = false) {
+  return Effect.gen(function* () {
+    return yield* Fx.query(() =>
+      env.DB.prepare(
+        `UPDATE support_threads SET messages=${appendMessage()},updated=?,paused=max(paused,?),sending=0,claim=NULL,claimed=NULL WHERE id=? AND claim=? RETURNING id`,
+      )
+        .bind(
+          turn(role, text, role === 'assistant' ? t.revision : undefined),
+          Date.now(),
+          Number(pause),
+          t.id,
+          t.claim,
         )
-          throw new HttpError(409, 'Wait for the current reply to finish.')
-      } else if (body.action === 'dismiss') {
-        await env.DB.prepare(
-          `UPDATE support_threads SET messages=json_remove(messages,'$[#-1]') WHERE id=? AND json_extract(messages,'$[#-1].role')='draft'`,
+        .first(),
+    )
+  })
+}
+function deliver(env: Env, t: Thread, text: string, manual: boolean) {
+  return Effect.gen(function* () {
+    if (t.channel === 'messenger' && Date.now() - t.received >= day)
+      return yield* new HttpError(409, 'The Messenger reply window closed.')
+    if (t.channel === 'sms' && text.length > 1600)
+      return yield* new HttpError(400, 'Use 1,600 characters or fewer for SMS.')
+    if (t.channel !== 'web') {
+      const channel = t.channel
+      const deliveryResult = yield* Effect.result(
+        limit(env, 'out-' + channel, channel === 'email' ? 10 : 60).pipe(
+          Effect.andThen(() => deliverSupport(env, channel, t.sender, text)),
+        ),
+      )
+      if (Result.isFailure(deliveryResult)) {
+        const error = deliveryResult.failure
+
+        if (error instanceof HttpError || (error instanceof ProviderError && error.status === 403)) {
+          const message =
+            error instanceof HttpError ? 'Support reply limit reached. Wait 15 minutes.' : error.message
+          yield* record(env, t, 'error', message, true)
+          return yield* new HttpError(error.status, message)
+        }
+        yield* record(
+          env,
+          t,
+          'error',
+          'Delivery unconfirmed. Check your provider before replying again.',
+          true,
         )
-          .bind(id)
-          .run()
-      } else if (body.action === 'reply') {
-        const t = await thread(env, id)
-        if (!(await prefs(env)).settings[t.channel])
-          throw new HttpError(409, 'Enable this channel before replying.')
-        const text = requiredText(body.text, 'reply', t.channel === 'sms' ? 1600 : 1800)
-        if (t.channel === 'messenger' && Date.now() - t.received >= day)
-          throw new HttpError(409, 'The Messenger reply window closed.')
-        const lock = await env.DB.prepare(
-          'UPDATE support_threads SET paused=1,sending=1,pending=0,claim=?,claimed=? WHERE id=? AND updated=? AND sending=0 RETURNING *',
-        )
-          .bind(newToken(), Date.now(), id, t.updated)
-          .first<Thread>()
-        if (!lock) throw new HttpError(409, 'Conversation changed. Refresh before replying.')
-        await deliver(env, lock, text, true)
-      } else throw new HttpError(400, 'Unknown support action.')
+        return yield* new HttpError(502, 'Delivery unconfirmed. Check the provider before retrying.')
+      }
     }
-  } else if (request.method !== 'GET') throw new HttpError(405, 'Use GET or POST.')
-  const { settings } = await prefs(env)
-  const list = await env.DB.prepare(
-    'SELECT * FROM support_threads ORDER BY updated DESC LIMIT 50',
-  ).all<Thread>()
-  return json({
-    settings,
-    ready: {
-      ...supportChannels(env),
-      openrouter: Boolean(env.OPENROUTER_API_KEY),
-      cheaperinference: Boolean(env.CHEAPERINFERENCE_API_KEY),
-      cli: (env.SUPPORT_TOKEN?.length ?? 0) >= 32,
-    },
-    conversations: list.results.map((t) => ({
-      id: t.id,
-      channel: t.channel,
-      sender: t.sender,
-      updatedAt: t.updated,
-      paused: !!t.paused,
-      messages: history(t),
-    })),
+    yield* record(env, t, manual ? 'agent' : 'assistant', text, manual)
+  })
+}
+export function supportAdmin(request: Request, env: Env, auth: AuthContext) {
+  return Effect.gen(function* () {
+    if (auth.member.role !== 'admin') return yield* new HttpError(403, 'Administrator access required.')
+    if (request.method === 'POST') {
+      const body = yield* Fx.wait(readJsonObject(request, 48000))
+      if (body.action === 'practice')
+        return yield* practice(env, auth, yield* Fx.validate(validate, body.settings), body.question)
+      if (body.action === 'practice-result') {
+        const practiceId = yield* Fx.validate(requiredText, body.id, 'practice ID', 64)
+        const practiceRow = yield* Fx.query(() =>
+          env.DB.prepare('SELECT reply FROM support_practice WHERE session_hash=? AND id=? AND created>?')
+            .bind(auth.sessionHash, practiceId, Date.now() - practiceTTL)
+            .first<{ reply: string | null }>(),
+        )
+        if (!practiceRow)
+          return yield* new HttpError(
+            409,
+            'Test expired or settings changed. Check your CLI runner and try again.',
+          )
+        return reply(
+          Contracts.SupportPracticeResult,
+          practiceRow.reply === null ? { pending: true } : practiceReply(practiceRow.reply),
+        )
+      }
+      if (body.action === 'settings') {
+        const config = yield* Fx.validate(validate, body.settings)
+        yield* Fx.query(() =>
+          env.DB.batch([
+            env.DB.prepare(
+              'INSERT INTO support_settings VALUES(1,?,1) ON CONFLICT(id) DO UPDATE SET config=excluded.config,revision=revision+1',
+            ).bind(JSON.stringify(config)),
+            env.DB.prepare('DELETE FROM support_practice'),
+            env.DB.prepare(
+              'UPDATE support_threads SET pending=0,claim=NULL,claimed=NULL WHERE sending=0 AND (pending=1 OR claim IS NOT NULL)',
+            ),
+          ]),
+        )
+      } else {
+        const id = yield* Fx.validate(requiredText, body.id, 'conversation', 64)
+        if (body.action === 'pause' && typeof body.paused === 'boolean') {
+          if (
+            !(yield* Fx.query(() =>
+              env.DB.prepare(
+                'UPDATE support_threads SET paused=?,pending=0,claim=NULL,claimed=NULL WHERE id=? AND sending=0 RETURNING id',
+              )
+                .bind(Number(body.paused), id)
+                .first(),
+            ))
+          )
+            return yield* new HttpError(409, 'Wait for the current reply to finish.')
+        } else if (body.action === 'dismiss') {
+          yield* Fx.query(() =>
+            env.DB.prepare(
+              `UPDATE support_threads SET messages=json_remove(messages,'$[#-1]') WHERE id=? AND json_extract(messages,'$[#-1].role')='draft'`,
+            )
+              .bind(id)
+              .run(),
+          )
+        } else if (body.action === 'reply') {
+          const t = yield* thread(env, id)
+          if (!(yield* prefs(env)).settings[t.channel])
+            return yield* new HttpError(409, 'Enable this channel before replying.')
+          const text = yield* Fx.validate(requiredText, body.text, 'reply', t.channel === 'sms' ? 1600 : 1800)
+          if (t.channel === 'messenger' && Date.now() - t.received >= day)
+            return yield* new HttpError(409, 'The Messenger reply window closed.')
+          const lock = yield* Fx.query(() =>
+            env.DB.prepare(
+              'UPDATE support_threads SET paused=1,sending=1,pending=0,claim=?,claimed=? WHERE id=? AND updated=? AND sending=0 RETURNING *',
+            )
+              .bind(newToken(), Date.now(), id, t.updated)
+              .first<Thread>(),
+          )
+          if (!lock) return yield* new HttpError(409, 'Conversation changed. Refresh before replying.')
+          yield* deliver(env, lock, text, true)
+        } else return yield* new HttpError(400, 'Unknown support action.')
+      }
+    } else if (request.method !== 'GET') return yield* new HttpError(405, 'Use GET or POST.')
+    const { settings } = yield* prefs(env)
+    const list = yield* Fx.query(() =>
+      env.DB.prepare('SELECT * FROM support_threads ORDER BY updated DESC LIMIT 50').all<Thread>(),
+    )
+    return reply(Contracts.SupportDesk, {
+      settings,
+      ready: {
+        ...supportChannels(env),
+        openrouter: Boolean(env.OPENROUTER_API_KEY),
+        cheaperinference: Boolean(env.CHEAPERINFERENCE_API_KEY),
+        cli: (env.SUPPORT_TOKEN?.length ?? 0) >= 32,
+      },
+      conversations: list.results.map((t) => ({
+        id: t.id,
+        channel: t.channel,
+        sender: t.sender,
+        updatedAt: t.updated,
+        paused: !!t.paused,
+        messages: history(t),
+      })),
+    })
   })
 }
 export function guidance(settings: Config) {
@@ -340,29 +409,43 @@ export function guidance(settings: Config) {
   }
 }
 type Message = { role: string; content: string }
-export async function generate(env: Env, settings: Config, messages: Message[], voice = false) {
-  const engine = settings.engine
-  if (engine === 'manual' || engine === 'cli') throw new HttpError(400, 'Choose a connected AI gateway.')
-  const [key, model] = aiFields[engine]
-  if (!env[key] || !(settings.model || env[model]))
-    throw new HttpError(400, 'Set a provider key in AI studio and choose a model first.')
-  try {
-    const res = await fetch(endpoints[engine], {
-      method: 'POST',
-      redirect: 'error',
-      signal: AbortSignal.timeout(voice ? 4500 : 12000),
-      headers: { Authorization: 'Bearer ' + env[key], 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: settings.model || env[model], max_tokens: voice ? 120 : 450, messages }),
-    })
-    if (res.ok) {
-      const answer = JSON.parse(new TextDecoder().decode(await readBoundedStream(res.body, 64000)))
-        ?.choices?.[0]?.message?.content
-      if (typeof answer === 'string' && answer.trim()) return answer
-    } else await res.body?.cancel()
-  } catch {
-    // Keep remote error details out of the support desk. Never retry uncertain calls.
-  }
-  throw new HttpError(502, 'No answer from the model. Check your API key, model and usage limits.')
+export function generate(env: Env, settings: Config, messages: Message[], voice = false) {
+  return Effect.gen(function* () {
+    const engine = settings.engine
+    if (engine === 'manual' || engine === 'cli')
+      return yield* new HttpError(400, 'Choose a connected AI gateway.')
+    const [key, model] = aiFields[engine]
+    if (!env[key] || !(settings.model || env[model]))
+      return yield* new HttpError(400, 'Set a provider key in AI studio and choose a model first.')
+    const generatedResult = yield* Effect.result(
+      Effect.gen(function* () {
+        const res = yield* Fx.wait(
+          fetch(endpoints[engine], {
+            method: 'POST',
+            redirect: 'error',
+            signal: AbortSignal.timeout(voice ? 4500 : 12000),
+            headers: { Authorization: 'Bearer ' + env[key], 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              model: settings.model || env[model],
+              max_tokens: voice ? 120 : 450,
+              messages,
+            }),
+          }),
+        )
+        if (res.ok) {
+          const answer = (yield* Fx.validate(
+            JSON.parse,
+            new TextDecoder().decode(yield* Fx.wait(readBoundedStream(res.body, 64000))),
+          ))?.choices?.[0]?.message?.content
+          if (typeof answer === 'string' && answer.trim()) return answer
+        } else yield* Fx.wait(res.body?.cancel())
+      }),
+    )
+    if (Result.isSuccess(generatedResult) && generatedResult.success !== undefined)
+      return generatedResult.success
+
+    return yield* new HttpError(502, 'No answer from the model. Check your API key, model and usage limits.')
+  })
 }
 
 const practiceTTL = 180000
@@ -371,153 +454,190 @@ function practiceReply(text: string) {
     ? { handoff: true }
     : { reply: text.trim() }
 }
-async function practice(env: Env, auth: AuthContext, settings: Config, input: unknown) {
-  const question = requiredText(input, 'practice question', supportLimits.practice)
-  if (settings.engine === 'manual') throw new HttpError(400, 'Choose an AI engine to practice.')
-  await limit(env, 'practice', 20)
-  const messages = [guidance(settings), { role: 'user', content: question }]
-  if (settings.engine !== 'cli') return json(practiceReply(await generate(env, settings, messages)))
-  const saved = await prefs(env)
-  if (saved.settings.engine !== 'cli' || (env.SUPPORT_TOKEN?.length ?? 0) < 32)
-    throw new HttpError(409, 'Connect the support runner and save Local CLI as the reply engine first.')
-  const id = newToken()
-  await env.DB.prepare(
-    'INSERT OR REPLACE INTO support_practice(session_hash,id,messages,revision,created) VALUES (?,?,?,?,?)',
-  )
-    .bind(auth.sessionHash, id, JSON.stringify(messages), saved.revision, Date.now())
-    .run()
-  return json({ id })
+function practice(env: Env, auth: AuthContext, settings: Config, input: unknown) {
+  return Effect.gen(function* () {
+    const question = yield* Fx.validate(requiredText, input, 'practice question', supportLimits.practice)
+    if (settings.engine === 'manual') return yield* new HttpError(400, 'Choose an AI engine to practice.')
+    yield* limit(env, 'practice', 20)
+    const messages = [guidance(settings), { role: 'user', content: question }]
+    if (settings.engine !== 'cli')
+      return reply(Contracts.SupportPracticeResult, practiceReply(yield* generate(env, settings, messages)))
+    const saved = yield* prefs(env)
+    if (saved.settings.engine !== 'cli' || (env.SUPPORT_TOKEN?.length ?? 0) < 32)
+      return yield* new HttpError(
+        409,
+        'Connect the support runner and save Local CLI as the reply engine first.',
+      )
+    const id = newToken()
+    yield* Fx.query(() =>
+      env.DB.prepare(
+        'INSERT OR REPLACE INTO support_practice(session_hash,id,messages,revision,created) VALUES (?,?,?,?,?)',
+      )
+        .bind(auth.sessionHash, id, JSON.stringify(messages), saved.revision, Date.now())
+        .run(),
+    )
+    return reply(Contracts.IdResult, { id })
+  })
 }
-async function nextPractice(env: Env, revision: number) {
-  const row = await env.DB.prepare(
-    'UPDATE support_practice SET claim=? WHERE id=(SELECT id FROM support_practice WHERE claim IS NULL AND reply IS NULL AND revision=? AND created>? ORDER BY created LIMIT 1) RETURNING messages, claim',
-  )
-    .bind(newToken(), revision, Date.now() - practiceTTL)
-    .first<{ messages: string; claim: string }>()
-  return row ? { claim: row.claim, messages: JSON.parse(row.messages) as Message[] } : null
+function nextPractice(env: Env, revision: number) {
+  return Effect.gen(function* () {
+    const row = yield* Fx.query(() =>
+      env.DB.prepare(
+        'UPDATE support_practice SET claim=? WHERE id=(SELECT id FROM support_practice WHERE claim IS NULL AND reply IS NULL AND revision=? AND created>? ORDER BY created LIMIT 1) RETURNING messages, claim',
+      )
+        .bind(newToken(), revision, Date.now() - practiceTTL)
+        .first<{ messages: string; claim: string }>(),
+    )
+    return row
+      ? { claim: row.claim, messages: (yield* Fx.validate(JSON.parse, row.messages)) as Message[] }
+      : null
+  })
 }
 
-async function nextJob(env: Env, settings: Config, revision: number) {
-  const t = await env.DB.prepare(
-    `UPDATE support_threads SET pending=0,claim=?,claimed=? WHERE id=(SELECT id FROM support_threads WHERE pending=1 AND paused=0 AND sending=0 AND revision=? AND received>? ORDER BY received LIMIT 1) RETURNING *`,
-  )
-    .bind(newToken(), Date.now(), revision, Date.now() - day)
-    .first<Thread>()
-  if (!t) return null
-  if (settings.access[t.channel] === 'team') return null
-  const turns = history(t)
-  // New settings never inherit an older model's context, human replies, or messages received while paused.
-  // A pending question from before the upgrade may lack revision metadata. Use only that question.
-  // A previous send can finish after the next user message has already arrived.
-  // End the model's context at the question, even on latest-only channels.
-  const question = turns.findLastIndex((m) => m.role === 'user')
-  const eligible = turns
-    .slice(0, question + 1)
-    .filter((m) => m.revision === revision && (m.role === 'user' || m.role === 'assistant'))
-  const current = eligible.length ? eligible : turns.slice(question, question + 1)
-  const messages = [
-    guidance(settings),
-    ...current.slice(settings.context === 'latest' ? -1 : -8).map((m) => ({ role: m.role, content: m.text })),
-  ]
-  return { claim: t.claim!, messages }
+function nextJob(env: Env, settings: Config, revision: number) {
+  return Effect.gen(function* () {
+    const t = yield* Fx.query(() =>
+      env.DB.prepare(
+        `UPDATE support_threads SET pending=0,claim=?,claimed=? WHERE id=(SELECT id FROM support_threads WHERE pending=1 AND paused=0 AND sending=0 AND revision=? AND received>? ORDER BY received LIMIT 1) RETURNING *`,
+      )
+        .bind(newToken(), Date.now(), revision, Date.now() - day)
+        .first<Thread>(),
+    )
+    if (!t) return null
+    if (settings.access[t.channel] === 'team') return null
+    const turns = history(t)
+    // New settings never inherit an older model's context, human replies, or messages received while paused.
+    // A pending question from before the upgrade may lack revision metadata. Use only that question.
+    // A previous send can finish after the next user message has already arrived.
+    // End the model's context at the question, even on latest-only channels.
+    const question = turns.findLastIndex((m) => m.role === 'user')
+    const eligible = turns
+      .slice(0, question + 1)
+      .filter((m) => m.revision === revision && (m.role === 'user' || m.role === 'assistant'))
+    const current = eligible.length ? eligible : turns.slice(question, question + 1)
+    const messages = [
+      guidance(settings),
+      ...current
+        .slice(settings.context === 'latest' ? -1 : -8)
+        .map((m) => ({ role: m.role, content: m.text })),
+    ]
+    return { claim: t.claim!, messages }
+  })
 }
-async function finish(env: Env, claim: string, text: string, engine: Engine) {
-  const { settings, revision } = await prefs(env)
-  const t = await env.DB.prepare(
-    'UPDATE support_threads SET sending=1,claim=?,claimed=? WHERE claim=? AND paused=0 AND sending=0 AND revision=? AND claimed>? RETURNING *',
-  )
-    .bind(newToken(), Date.now(), claim, revision, Date.now() - 180000)
-    .first<Thread>()
-  if (!t || settings.engine !== engine || !settings[t.channel]) return false
-  if (!text.trim() || text.length > (t.channel === 'sms' ? 1600 : 1800) || text.includes('[HANDOFF]'))
-    await record(env, t, 'error', 'A team member needs to reply.', true)
-  else if (settings.access[t.channel] === 'automatic' && t.channel !== 'email')
-    await deliver(env, t, text.trim(), false)
-  else await record(env, t, 'draft', text.trim())
-  return true
+function finish(env: Env, claim: string, text: string, engine: Engine) {
+  return Effect.gen(function* () {
+    const { settings, revision } = yield* prefs(env)
+    const t = yield* Fx.query(() =>
+      env.DB.prepare(
+        'UPDATE support_threads SET sending=1,claim=?,claimed=? WHERE claim=? AND paused=0 AND sending=0 AND revision=? AND claimed>? RETURNING *',
+      )
+        .bind(newToken(), Date.now(), claim, revision, Date.now() - 180000)
+        .first<Thread>(),
+    )
+    if (!t || settings.engine !== engine || !settings[t.channel]) return false
+    if (!text.trim() || text.length > (t.channel === 'sms' ? 1600 : 1800) || text.includes('[HANDOFF]'))
+      yield* record(env, t, 'error', 'A team member needs to reply.', true)
+    else if (settings.access[t.channel] === 'automatic' && t.channel !== 'email')
+      yield* deliver(env, t, text.trim(), false)
+    else yield* record(env, t, 'draft', text.trim())
+    return true
+  })
 }
-export async function supportCli(request: Request, env: Env) {
-  if (
-    request.method !== 'POST' ||
-    !env.SUPPORT_TOKEN ||
-    env.SUPPORT_TOKEN.length < 32 ||
-    !(await matchesSecret(request.headers.get('authorization') || '', 'Bearer ' + env.SUPPORT_TOKEN))
-  )
-    throw new HttpError(403, 'Support worker access required.')
-  const body = await readJsonObject(request)
-  const { settings, revision } = await prefs(env)
-  if (settings.engine !== 'cli') throw new HttpError(409, 'Choose CLI in Customer support first.')
-  if (body.action === 'next')
-    return json({ job: (await nextJob(env, settings, revision)) ?? (await nextPractice(env, revision)) })
-  if (body.action !== 'complete' || typeof body.text !== 'string')
-    throw new HttpError(400, 'Invalid completion.')
-  const claim = requiredText(body.claim, 'claim', 64)
-  const practice = await env.DB.prepare(
-    'UPDATE support_practice SET reply=?, messages=NULL, claim=NULL WHERE claim=? AND revision=? AND created>? RETURNING id',
-  )
-    .bind(body.text.length > 1800 ? '[HANDOFF]' : body.text, claim, revision, Date.now() - practiceTTL)
-    .first()
-  return json({ accepted: Boolean(practice) || (await finish(env, claim, body.text, 'cli')) })
+export function supportCli(request: Request, env: Env) {
+  return Effect.gen(function* () {
+    if (
+      request.method !== 'POST' ||
+      !env.SUPPORT_TOKEN ||
+      env.SUPPORT_TOKEN.length < 32 ||
+      !(yield* Fx.wait(
+        matchesSecret(request.headers.get('authorization') || '', 'Bearer ' + env.SUPPORT_TOKEN),
+      ))
+    )
+      return yield* new HttpError(403, 'Support worker access required.')
+    const body = yield* Fx.wait(readJsonObject(request))
+    const { settings, revision } = yield* prefs(env)
+    if (settings.engine !== 'cli') return yield* new HttpError(409, 'Choose CLI in Customer support first.')
+    if (body.action === 'next')
+      return json({ job: (yield* nextJob(env, settings, revision)) ?? (yield* nextPractice(env, revision)) })
+    if (body.action !== 'complete' || typeof body.text !== 'string')
+      return yield* new HttpError(400, 'Invalid completion.')
+    const claim = yield* Fx.validate(requiredText, body.claim, 'claim', 64)
+    const text = body.text
+    const practice = yield* Fx.query(() =>
+      env.DB.prepare(
+        'UPDATE support_practice SET reply=?, messages=NULL, claim=NULL WHERE claim=? AND revision=? AND created>? RETURNING id',
+      )
+        .bind(text.length > 1800 ? '[HANDOFF]' : text, claim, revision, Date.now() - practiceTTL)
+        .first(),
+    )
+    return json({ accepted: Boolean(practice) || (yield* finish(env, claim, text, 'cli')) })
+  })
 }
-export async function dispatchSupport(env: Env) {
-  const { settings, revision } = await prefs(env)
-  if (!revision) return
-  const now = Date.now()
-  await env.DB.batch([
-    env.DB.prepare('DELETE FROM support_practice WHERE created<?').bind(now - practiceTTL),
-    env.DB.prepare('DELETE FROM support_threads WHERE updated<?').bind(now - 30 * day),
-    env.DB.prepare('DELETE FROM support_receipts WHERE created<?').bind(now - 30 * day),
-    env.DB.prepare('DELETE FROM support_limits WHERE bucket<?').bind(Math.floor(now / 900000) - 1),
-    env.DB.prepare(
-      `UPDATE support_threads SET sending=0,claim=NULL,claimed=NULL,paused=1,pending=0,messages=${appendMessage()} WHERE claimed<? OR (pending=1 AND received<?)`,
-    ).bind(
-      turn('error', 'Reply timed out. Check for delivery and follow up manually.'),
-      now - 180000,
-      now - day,
-    ),
-  ])
-  const engine = settings.engine
-  if (engine === 'manual' || engine === 'cli') return
-  for (let n = 0; n < 4; n++) {
-    const job = await nextJob(env, settings, revision)
-    if (!job) return
-    const text = await generate(env, settings, job.messages).catch(() => '')
-    await finish(env, job.claim, text, engine).catch(() => undefined)
-  }
+export function dispatchSupport(env: Env) {
+  return Effect.gen(function* () {
+    const { settings, revision } = yield* prefs(env)
+    if (!revision) return
+    const now = Date.now()
+    yield* Fx.query(() =>
+      env.DB.batch([
+        env.DB.prepare('DELETE FROM support_practice WHERE created<?').bind(now - practiceTTL),
+        env.DB.prepare('DELETE FROM support_threads WHERE updated<?').bind(now - 30 * day),
+        env.DB.prepare('DELETE FROM support_receipts WHERE created<?').bind(now - 30 * day),
+        env.DB.prepare('DELETE FROM support_limits WHERE bucket<?').bind(Math.floor(now / 900000) - 1),
+        env.DB.prepare(
+          `UPDATE support_threads SET sending=0,claim=NULL,claimed=NULL,paused=1,pending=0,messages=${appendMessage()} WHERE claimed<? OR (pending=1 AND received<?)`,
+        ).bind(
+          turn('error', 'Reply timed out. Check for delivery and follow up manually.'),
+          now - 180000,
+          now - day,
+        ),
+      ]),
+    )
+    const engine = settings.engine
+    if (engine === 'manual' || engine === 'cli') return
+    for (let n = 0; n < 4; n++) {
+      const job = yield* nextJob(env, settings, revision)
+      if (!job) return
+      const text = yield* generate(env, settings, job.messages).pipe(Effect.orElseSucceed(() => ''))
+      yield* Effect.ignore(finish(env, job.claim, text, engine), { log: true })
+    }
+  })
 }
-export async function publicSupport(request: Request, env: Env) {
-  const path = new URL(request.url).pathname
-  const { settings } = await prefs(env)
-  if (!settings.web) return new Response('Chat unavailable', { status: 404 })
-  if (path === '/support' && request.method === 'GET')
-    return chatPage(settings.name, settings.webSpeech === true)
-  if (path !== '/support/chat' || request.method !== 'POST') return new Response(null, { status: 404 })
-  requireSameOrigin(request)
-  const body = await readJsonObject(request, 10000)
-  const token = requiredText(body.token, 'chat session', 64)
-  if (!/^[a-f0-9]{64}$/.test(token)) throw new HttpError(400, 'Start a new chat.')
-  const id = await threadId('web', token)
-  if (body.text !== undefined) {
-    const text = requiredText(body.text, 'message', 1800)
-    const ip = request.headers.get('CF-Connecting-IP') || 'unknown'
-    await limit(env, await digest((env.ADMIN_TOKEN || '') + 'chat' + ip), 24)
-    await limit(env, 'all', 240)
-    await receiveSupport(env, {
-      channel: 'web',
-      sender: token,
-      externalId: id + '/' + requiredText(body.nonce, 'message ID', 64),
-      text,
+export function publicSupport(request: Request, env: Env) {
+  return Effect.gen(function* () {
+    const path = new URL(request.url).pathname
+    const { settings } = yield* prefs(env)
+    if (!settings.web) return new Response('Chat unavailable', { status: 404 })
+    if (path === '/support' && request.method === 'GET')
+      return chatPage(settings.name, settings.webSpeech === true)
+    if (path !== '/support/chat' || request.method !== 'POST') return new Response(null, { status: 404 })
+    yield* Fx.validate(requireSameOrigin, request)
+    const body = yield* Fx.wait(readJsonObject(request, 10000))
+    const token = yield* Fx.validate(requiredText, body.token, 'chat session', 64)
+    if (!/^[a-f0-9]{64}$/.test(token)) return yield* new HttpError(400, 'Start a new chat.')
+    const id = yield* threadId('web', token)
+    if (body.text !== undefined) {
+      const text = yield* Fx.validate(requiredText, body.text, 'message', 1800)
+      const ip = request.headers.get('CF-Connecting-IP') || 'unknown'
+      yield* limit(env, yield* Fx.wait(digest((env.ADMIN_TOKEN || '') + 'chat' + ip)), 24)
+      yield* limit(env, 'all', 240)
+      yield* receiveSupport(env, {
+        channel: 'web',
+        sender: token,
+        externalId: id + '/' + (yield* Fx.validate(requiredText, body.nonce, 'message ID', 64)),
+        text,
+      })
+    }
+    const t = yield* Fx.query(() =>
+      env.DB.prepare('SELECT messages,paused FROM support_threads WHERE id=?').bind(id).first<Thread>(),
+    )
+    return json({
+      messages: t
+        ? history(t)
+            .filter(visible)
+            .map(({ role, text, at }) => ({ role, text, at }))
+        : [],
+      paused: !!t?.paused,
     })
-  }
-  const t = await env.DB.prepare('SELECT messages,paused FROM support_threads WHERE id=?')
-    .bind(id)
-    .first<Thread>()
-  return json({
-    messages: t
-      ? history(t)
-          .filter(visible)
-          .map(({ role, text, at }) => ({ role, text, at }))
-      : [],
-    paused: !!t?.paused,
   })
 }

@@ -1,3 +1,4 @@
+import * as Fx from './effects'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -86,10 +87,10 @@ it('does not replay a lost Instagram publish confirmation', async () => {
     .bind(JSON.stringify(ws))
     .run()
   const tick = () =>
-    dispatchSocialPosts(env, ws, async (fn) => {
+    Fx.run(dispatchSocialPosts(env, ws, async (fn) => {
       Object.assign(ws, await fn(ws))
       await env.DB.prepare('UPDATE workspace_state SET document=?').bind(JSON.stringify(ws)).run()
-    })
+    }))
   reply(profiles.instagram)
   reply({ id: '777' })
   await tick()
@@ -106,7 +107,7 @@ it('does not replay a lost Instagram publish confirmation', async () => {
 })
 it('does not save failed replacements or expose a secret in errors or the database', async () => {
   const save = (role) =>
-    credentialsRoute(
+    Fx.run(credentialsRoute(
       new Request('https://crm.example.org/api/providers/configure', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -114,15 +115,15 @@ it('does not save failed replacements or expose a secret in errors or the databa
       }),
       env,
       { member: { role } },
-    )
+    ))
   await expect(save('member')).rejects.toMatchObject({ status: 403 })
   expect(fetch).not.toHaveBeenCalled()
   fetch.mockResolvedValueOnce(new Response(token, { status: 401 }))
   await expect(save('admin')).rejects.toThrow('Nothing was saved')
-  expect((await withCredentials(env)).X_USER_TOKEN).toBeUndefined()
+  expect((await Fx.run(withCredentials(env))).X_USER_TOKEN).toBeUndefined()
   reply(profiles.x)
   expect((await save('admin')).ok).toBe(true)
-  expect((await withCredentials(env)).X_USER_TOKEN).toBe(token)
+  expect((await Fx.run(withCredentials(env))).X_USER_TOKEN).toBe(token)
   expect(JSON.stringify(await env.DB.prepare('SELECT * FROM provider_credentials').all())).not.toContain(
     token,
   )

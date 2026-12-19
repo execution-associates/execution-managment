@@ -1,3 +1,4 @@
+import * as Fx from './effects'
 import { afterEach, it, expect, vi } from 'vitest'
 import { emptyWorkspace } from '../src/model'
 import { upgradePrompt, compareStable, readReceipt, stableVersion } from '../src/update-check'
@@ -16,7 +17,7 @@ const auth = {
   sessionHash: 'privateSessionHash',
 } as AuthContext
 const call = (body?: object, who = auth) =>
-  updateRoute(
+  Fx.run(updateRoute(
     new Request('https://desk.example/api/updates', {
       method: body ? 'POST' : 'GET',
       headers: { cookie: 'secret', origin: 'https://desk.example', 'content-type': 'application/json' },
@@ -24,7 +25,7 @@ const call = (body?: object, who = auth) =>
     }),
     env,
     who,
-  )
+  ))
 afterEach(() => vi.unstubAllGlobals())
 it('reads full counts locally without disclosing records or identifiers', async () => {
   const f = vi.fn()

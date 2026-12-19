@@ -19,7 +19,9 @@ import {
   Signature,
 } from 'lucide-react'
 import { newId, type Message, type PageProps } from '../model'
-import { api, Modal, PageHeader } from '../ui'
+import { http, run } from '../client'
+import { IntegrationStatus, MailPage, Ok } from '../contracts'
+import { Modal, PageHeader } from '../ui'
 import { names, type Provider } from '../providers'
 import { ProviderDialog } from '../ProviderDialog'
 import { downloadDemoFile } from './Files'
@@ -78,15 +80,11 @@ type SendingStatus = 'checking' | 'ready' | 'disabled' | 'unavailable'
 
 async function getSendingStatus(): Promise<{ email: SendingStatus; receiving: boolean; gmail?: boolean }> {
   try {
-    const status = await api<{
-      inboxSending: boolean
-      inboxSmsReceiving: boolean
-      configured?: { gmail: boolean }
-    }>('integrations')
+    const status = await run(http.get(IntegrationStatus, 'integrations'))
     return {
       email: status.inboxSending ? 'ready' : 'disabled',
-      receiving: status.inboxSmsReceiving,
-      gmail: status.configured?.gmail,
+      receiving: Boolean(status.inboxSmsReceiving),
+      gmail: status.configured.gmail,
     }
   } catch {
     return { email: 'unavailable', receiving: false }
@@ -174,7 +172,7 @@ export default function Inbox({
     let active = true
     const timer = setTimeout(
       () => {
-        api<typeof page>('mail?' + params)
+        void run(http.get(MailPage, 'mail?' + params))
           .then((r) => {
             if (active) {
               setPage(r)
@@ -264,7 +262,7 @@ export default function Inbox({
     setSaving(true)
     try {
       if (!demo) {
-        await api('mail', { id: item.id, read })
+        await run(http.post(Ok, 'mail', { id: item.id, read }))
         await refresh()
         return
       }
@@ -425,14 +423,16 @@ export default function Inbox({
           return
         }
       } else {
-        const result = await api<{ ok: boolean }>('mail/send', {
-          to,
-          subject,
-          body,
-          requestId,
-          fileIds,
-          ...copies,
-        })
+        const result = await run(
+          http.post(Ok, 'mail/send', {
+            to,
+            subject,
+            body,
+            requestId,
+            fileIds,
+            ...copies,
+          }),
+        )
         if (!result.ok)
           throw new Error('The send could not be confirmed. Retry this message to check its status.')
       }

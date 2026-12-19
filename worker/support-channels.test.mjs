@@ -1,3 +1,5 @@
+import * as Fx from './effects'
+import { emptyWorkspace } from '../src/model'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createHmac } from 'node:crypto'
 import {
@@ -60,7 +62,20 @@ function setup(optedOut = false) {
           async first() {
             if (query.includes('workspace_state'))
               return {
-                document: JSON.stringify({ members: [{ email: mailbox, role: 'admin', active: true }] }),
+                document: JSON.stringify({
+                  ...emptyWorkspace(),
+                  members: [
+                    {
+                      id: 'administrator',
+                      name: 'Support',
+                      email: mailbox,
+                      role: 'admin',
+                      active: true,
+                      access: ['Inbox'],
+                      quotaGB: 5,
+                    },
+                  ],
+                }),
               }
             if (query.includes('automation_opt_out')) return optedOut ? { found: 1 } : null
             throw new Error('Unexpected query')
@@ -78,18 +93,22 @@ afterEach(() => {
 it('requires a configured page and correct verify token to echo the challenge', async () => {
   const challenge = (token) =>
     new Request(callback + '?hub.mode=subscribe&hub.challenge=1234&hub.verify_token=' + token)
-  expect(await (await metaWebhook(challenge('mock-verify'), meta, vi.fn())).text()).toBe('1234')
-  await expect(metaWebhook(challenge('bad'), meta, vi.fn())).rejects.toMatchObject({ status: 403 })
-  await expect(metaWebhook(challenge('mock-verify'), {}, vi.fn())).rejects.toMatchObject({ status: 404 })
+  expect(await (await Fx.run(metaWebhook(challenge('mock-verify'), meta, vi.fn()))).text()).toBe('1234')
+  await expect(Fx.run(metaWebhook(challenge('bad'), meta, vi.fn()))).rejects.toMatchObject({ status: 403 })
+  await expect(Fx.run(metaWebhook(challenge('mock-verify'), {}, vi.fn()))).rejects.toMatchObject({
+    status: 404,
+  })
   expect(supportChannels({ ...meta, META_PAGE_ID: '810/other' }).messenger).toBe(false)
 })
 
 it('authenticates raw Meta events, drops echoes, stale messages, wrong pages and duplicate IDs', async () => {
   const receive = vi.fn()
-  await expect(metaWebhook(signed([incoming], { secret: 'wrong' }), meta, receive)).rejects.toMatchObject({
+  await expect(
+    Fx.run(metaWebhook(signed([incoming], { secret: 'wrong' }), meta, receive)),
+  ).rejects.toMatchObject({
     status: 403,
   })
-  await metaWebhook(signed([incoming], { page: '999' }), meta, receive)
+  await Fx.run(metaWebhook(signed([incoming], { page: '999' }), meta, receive))
   const events = [
     { ...incoming, recipient: { id: '999' } },
     { ...incoming, sender: { id: '810' } },
@@ -100,7 +119,7 @@ it('authenticates raw Meta events, drops echoes, stale messages, wrong pages and
     incoming,
     incoming,
   ]
-  expect((await metaWebhook(signed(events), meta, receive)).status).toBe(200)
+  expect((await Fx.run(metaWebhook(signed(events), meta, receive))).status).toBe(200)
   expect(receive.mock.calls).toEqual([
     [
       {
@@ -121,7 +140,7 @@ it('sends Messenger responses to the configured Page only and fails closed on un
     .mockResolvedValueOnce(Response.json({}))
     .mockResolvedValueOnce(new Response('secret', { status: 503 }))
   vi.stubGlobal('fetch', fetcher)
-  await deliverSupport(meta, 'messenger', '720', 'Hello')
+  await Fx.run(deliverSupport(meta, 'messenger', '720', 'Hello'))
   const [url, init] = fetcher.mock.calls[0]
   expect(url).toBe('https://graph.facebook.com/v25.0/810/messages')
   expect(init.headers.Authorization).toBe('Bearer mock-token')
@@ -132,9 +151,11 @@ it('sends Messenger responses to the configured Page only and fails closed on un
     message: { text: 'Hello' },
   })
   for (let i = 0; i < 2; i++)
-    await expect(deliverSupport(meta, 'messenger', '720', 'Hi')).rejects.toMatchObject({ kind: 'uncertain' })
-  await expect(deliverSupport(meta, 'messenger', '810', 'Hi')).rejects.toMatchObject({ status: 400 })
-  await expect(deliverSupport(meta, 'messenger', '720', 'x'.repeat(2001))).rejects.toMatchObject({
+    await expect(Fx.run(deliverSupport(meta, 'messenger', '720', 'Hi'))).rejects.toMatchObject({
+      kind: 'uncertain',
+    })
+  await expect(Fx.run(deliverSupport(meta, 'messenger', '810', 'Hi'))).rejects.toMatchObject({ status: 400 })
+  await expect(Fx.run(deliverSupport(meta, 'messenger', '720', 'x'.repeat(2001)))).rejects.toMatchObject({
     status: 400,
   })
   expect(fetcher).toHaveBeenCalledTimes(3)
@@ -145,7 +166,7 @@ it('bridges only dedicated SMS from verified inbound handlers, skipping carrier 
   const fields = { To: phone, From: customer, MessageSid: 'SM' + '1'.repeat(32), Body: 'Need help' }
   const incoming = (overrides = {}) => new URLSearchParams({ ...fields, ...overrides })
   const env = setup()
-  await bridgeSupportSms({ ...env, SUPPORT_SMS_ENABLED: undefined }, incoming(), receive)
+  await Fx.run(bridgeSupportSms({ ...env, SUPPORT_SMS_ENABLED: undefined }, incoming(), receive))
   for (const overrides of [
     { Body: ' STOP ' },
     { Body: 'Start' },
@@ -154,9 +175,9 @@ it('bridges only dedicated SMS from verified inbound handlers, skipping carrier 
     { From: phone },
     { To: customer },
   ])
-    await bridgeSupportSms(env, incoming(overrides), receive)
-  await bridgeSupportSms(setup(true), incoming(), receive)
-  await bridgeSupportSms(env, incoming(), receive)
+    await Fx.run(bridgeSupportSms(env, incoming(overrides), receive))
+  await Fx.run(bridgeSupportSms(setup(true), incoming(), receive))
+  await Fx.run(bridgeSupportSms(env, incoming(), receive))
   expect(receive.mock.calls).toEqual([
     [{ channel: 'sms', sender: customer, text: 'Need help', externalId: fields.MessageSid }],
   ])
@@ -177,24 +198,28 @@ it('bridges agreed email sender addresses only on the support mailbox and suppre
     'Precedence: bulk',
     'Reply-To: ' + sender,
   ])
-    await bridgeSupportEmail(env, metadata, raw(header + '\r\n'), message, receive)
-  await bridgeSupportEmail(env, metadata, raw('', 'attacker@example.net'), message, receive)
-  await bridgeSupportEmail(
-    { ...env, SUPPORT_INBOX_EMAIL: 'other@example.org' },
-    metadata,
-    raw(),
-    message,
-    receive,
+    await Fx.run(bridgeSupportEmail(env, metadata, raw(header + '\r\n'), message, receive))
+  await Fx.run(bridgeSupportEmail(env, metadata, raw('', 'attacker@example.net'), message, receive))
+  await Fx.run(
+    bridgeSupportEmail(
+      { ...env, SUPPORT_INBOX_EMAIL: 'other@example.org' },
+      metadata,
+      raw(),
+      message,
+      receive,
+    ),
   )
-  await bridgeSupportEmail(setup(true), metadata, raw(), message, receive)
-  await bridgeSupportEmail(env, metadata, raw(), message, receive)
+  await Fx.run(bridgeSupportEmail(setup(true), metadata, raw(), message, receive))
+  await Fx.run(bridgeSupportEmail(env, metadata, raw(), message, receive))
   expect(receive.mock.calls).toEqual([
     [{ channel: 'email', sender, text: 'Question\n\nWhat time?', externalId: 'm' }],
   ])
   const log = vi.spyOn(console, 'error').mockImplementation(() => {})
-  await bridgeSupportEmail(env, metadata, raw(), message, async () => {
-    throw new Error(sender)
-  })
+  await Fx.run(
+    bridgeSupportEmail(env, metadata, raw(), message, async () => {
+      throw new Error(sender)
+    }),
+  )
   expect(log).toHaveBeenCalledTimes(1)
   expect(log.mock.calls.flat().join(' ')).not.toContain(sender)
 })
@@ -207,15 +232,15 @@ it('checks opt-outs again at send time and pins outbound addresses to the suppor
     ['sms', customer],
     ['email', sender],
   ])
-    await expect(deliverSupport(optedOut, channel, to, 'Hi')).rejects.toMatchObject({ status: 403 })
+    await expect(Fx.run(deliverSupport(optedOut, channel, to, 'Hi'))).rejects.toMatchObject({ status: 403 })
   expect(fetcher).not.toHaveBeenCalled()
   expect(optedOut.EMAIL.send).not.toHaveBeenCalled()
   const env = setup()
-  await deliverSupport(env, 'email', sender, 'Hello')
+  await Fx.run(deliverSupport(env, 'email', sender, 'Hello'))
   expect(env.EMAIL.send).toHaveBeenCalledWith(
     expect.objectContaining({ from: mailbox, to: sender, text: 'Hello' }),
   )
-  await deliverSupport(env, 'sms', customer, 'Hello')
+  await Fx.run(deliverSupport(env, 'sms', customer, 'Hello'))
   expect(Object.fromEntries(fetcher.mock.calls[0][1].body)).toEqual({
     To: customer,
     From: phone,

@@ -28,7 +28,14 @@ import {
 } from 'lucide-react'
 import { newId, type FileEntry, type PageProps } from '../model'
 import { searchDestination } from '../workspace-search'
-import { api, Modal, PageHeader, sessionFetch } from '../ui'
+import { binaryResponse, http, run, sendResponse } from '../client'
+import {
+  DriveListing as DriveListingSchema,
+  FileListResult,
+  FileRemoved,
+  FileWriteResult,
+} from '../contracts'
+import { Modal, PageHeader } from '../ui'
 import FileRecovery from './FileRecovery'
 import {
   demoDrive,
@@ -93,12 +100,6 @@ function fileKind(file: FileEntry) {
   if (/zip|compressed|archive/.test(file.type)) return { label: extension || 'Archive', Icon: FileArchive }
   if (/pdf|text|message|document/.test(file.type)) return { label: extension || 'Document', Icon: FileText }
   return { label: extension || 'File', Icon: File }
-}
-
-async function requestError(response: Response, fallback: string) {
-  const body: unknown = await response.json().catch(() => null)
-  if (body && typeof body === 'object' && 'error' in body && typeof body.error === 'string') return body.error
-  return fallback
 }
 
 function blankFile(kind: 'docx' | 'xlsx'): { name: string; data: OfficeData; existing: boolean } {
@@ -174,7 +175,7 @@ export default function Files({
   useEffect(() => {
     if (demo) return
     let current = true
-    void api<{ usedBytes: number }>('files')
+    void run(http.get(FileListResult, 'files'))
       .then(({ usedBytes }) => {
         if (current) setStoredUsage(usedBytes)
       })
@@ -193,7 +194,7 @@ export default function Files({
       return
     }
     let current = true
-    api<unknown>(endpoint)
+    void run(http.get(DriveListingSchema, endpoint))
       .then((value) => {
         if (!current) return
         setDrive(parseDrive(value))
@@ -277,7 +278,9 @@ export default function Files({
   }
 
   async function driveRequest(action: DriveAction) {
-    const next = demo ? demoDrive(me.id, action, fileIds) : parseDrive(await api<unknown>(endpoint, action))
+    const next = demo
+      ? demoDrive(me.id, action, fileIds)
+      : parseDrive(await run(http.post(DriveListingSchema, endpoint, action)))
     setDrive(next)
     return next
   }
@@ -333,10 +336,14 @@ export default function Files({
         throw Error('This editor supports files up to 2 MB. Download to open in another application.')
       const source = demo
         ? demoFile(entry.id)
-        : await sessionFetch('/api/files/' + encodeURIComponent(entry.id), {})
+        : await run(
+            binaryResponse(
+              '/api/files/' + encodeURIComponent(entry.id),
+              {},
+              'Could not open this file.',
+            ),
+          )
       if (!source) throw Error('Demo files are available only until reload.')
-      if (source instanceof Response && !source.ok)
-        throw Error(await requestError(source, 'Could not open this file.'))
       const kind = officeKind(entry.name) ?? 'docx'
       const data = reopenOffice(await source.arrayBuffer(), kind)
       setEditor({ name: entry.name.slice(0, -5).slice(0, 150), data, existing: true })
@@ -387,10 +394,10 @@ export default function Files({
           const form = new FormData()
           form.append('file', file)
           form.append('shared', String(visibility))
-          const response = await sessionFetch('/api/files', { method: 'POST', body: form })
-          if (!response.ok) throw new Error(await requestError(response, 'Upload failed.'))
-          const body = (await response.json().catch(() => null)) as { file?: { id?: unknown } } | null
-          if (typeof body?.file?.id === 'string') placed.push(body.file.id)
+          const body = await run(
+            sendResponse(FileWriteResult, '/api/files', { method: 'POST', body: form }, 'Upload failed.'),
+          )
+          placed.push(body.file.id)
           uploaded++
         } catch (failure) {
           failures.push(file.name + ' · ' + (failure instanceof Error ? failure.message : 'Upload failed.'))
@@ -414,7 +421,14 @@ export default function Files({
             else
               setDrive(
                 parseDrive(
-                  await api<unknown>(endpoint, { action: 'file', fileId, folderId: target, starred: false }),
+                  await run(
+                    http.post(DriveListingSchema, endpoint, {
+                      action: 'file',
+                      fileId,
+                      folderId: target,
+                      starred: false,
+                    }),
+                  ),
                 ),
               )
           } catch {
@@ -449,13 +463,14 @@ export default function Files({
         if (!(await save({ files: data.files.filter((file) => file.id !== removing.id) }))) return
         demoFiles.delete(removing.id)
       } else {
-        const response = await sessionFetch(
-          '/api/files/' + encodeURIComponent(removing.id) + '?expectedRevision=' + revision,
-          {
-            method: 'DELETE',
-          },
+        await run(
+          sendResponse(
+            FileRemoved,
+            '/api/files/' + encodeURIComponent(removing.id) + '?expectedRevision=' + revision,
+            { method: 'DELETE' },
+            'The file could not be removed.',
+          ),
         )
-        if (!response.ok) throw new Error(await requestError(response, 'The file could not be removed.'))
         await refresh()
       }
       setRemoving(null)

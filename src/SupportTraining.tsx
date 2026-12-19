@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Plus, Play } from 'lucide-react'
-import { Field, api } from './ui'
+import { http, run } from './client'
+import { SupportPracticeResult } from './contracts'
+import { Field } from './ui'
 import { supportLimits as limits, type SupportSettings } from './support-policy'
 
 const starters = {
@@ -18,11 +20,9 @@ type Props = {
   demo: boolean
   ready: boolean
 }
-type Result = { id?: string; pending?: boolean; handoff?: boolean; reply?: string }
-
 function Practice({ settings, demo, ready }: Omit<Props, 'edit'>) {
   const [question, ask] = useState('')
-  const [result, show] = useState<Result>()
+  const [result, show] = useState<SupportPracticeResult>()
   const [busy, wait] = useState(false)
   const [error, fail] = useState('')
   const input = JSON.stringify([settings, question])
@@ -39,7 +39,9 @@ function Practice({ settings, demo, ready }: Omit<Props, 'edit'>) {
     let timer: number
     async function poll() {
       try {
-        const next = await api<Result>('support', { action: 'practice-result', id })
+        const next = await run(
+          http.post(SupportPracticeResult, 'support', { action: 'practice-result', id }),
+        )
         if (!active) return
         if (next.pending) timer = window.setTimeout(poll, 3000)
         else show(next)
@@ -61,7 +63,9 @@ function Practice({ settings, demo, ready }: Omit<Props, 'edit'>) {
     show(undefined)
     fail('')
     try {
-      const answer = await api<Result>('support', { action: 'practice', settings, question })
+      const answer = await run(
+        http.post(SupportPracticeResult, 'support', { action: 'practice', settings, question }),
+      )
       if (input === currentInput.current) show(answer)
     } catch (error) {
       if (input === currentInput.current)

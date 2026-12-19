@@ -1,3 +1,4 @@
+import * as Fx from './effects'
 import { HttpError } from './http'
 import { verifyTwilioWebhook } from './sms-inbound'
 
@@ -27,7 +28,7 @@ export async function readTwilio(
     throw new HttpError(503, 'Check the Twilio voice connection.')
 
   // This authenticates the original URL (including the step) and every form field.
-  const fields = await verifyTwilioWebhook(request, config.secret)
+  const fields = await Fx.run(verifyTwilioWebhook(request, config.secret))
   if (
     fields.get('AccountSid') !== config.account ||
     fields.get('Direction') !== 'inbound' ||

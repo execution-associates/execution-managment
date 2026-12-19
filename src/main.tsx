@@ -24,9 +24,12 @@ import '@fontsource-variable/geist-mono/index.css'
 import '@fontsource-variable/newsreader/index.css'
 import '@fontsource-variable/newsreader/wght-italic.css'
 import './app.css'
-import { type PageProps, type Section, type Snapshot } from './model'
+import { Effect } from 'effect'
+import type { PageProps, Section, Snapshot } from './model'
 import { workspaceSearch } from './workspace-search'
-import { api, Avatar, Modal, sections } from './ui'
+import { run } from './client'
+import { loadMailCount, loadWorkspace, logout, saveWorkspace, searchContacts, searchDeals } from './workspace'
+import { Avatar, Modal, sections } from './ui'
 import { sample } from './demo'
 import Overview from './Overview'
 import { hasStudio } from './agent-permissions'
@@ -231,7 +234,7 @@ function App() {
       return
     }
     let active = true
-    void api<{ unread: number }>('mail/count')
+    void run(loadMailCount())
       .then((r) => {
         if (active) countMail(r.unread)
       })
@@ -249,19 +252,22 @@ function App() {
     if (!current) return
     const controller = new AbortController()
     const canSearch = (s: Section) => current.role === 'admin' || current.access.includes(s)
-    const suffix = '?limit=30&q=' + encodeURIComponent(q)
     const timer = setTimeout(
       () =>
-        void Promise.all([
-          canSearch('Contacts')
-            ? api<ContactPage>('contacts' + suffix, undefined, 'GET', controller.signal).catch(() => null)
-            : null,
-          canSearch('Pipeline')
-            ? api<DealPage>('deals' + suffix, undefined, 'GET', controller.signal).catch(() => null)
-            : null,
-        ]).then(([c, d]) => {
-          if (!controller.signal.aborted) setFound({ contacts: c?.contacts || [], deals: d?.deals || [] })
-        }),
+        void run(
+          Effect.gen(function* () {
+            const [c, d] = yield* Effect.all([
+              canSearch('Contacts')
+                ? searchContacts(q, controller.signal).pipe(Effect.orElseSucceed(() => null))
+                : Effect.succeed(null),
+              canSearch('Pipeline')
+                ? searchDeals(q, controller.signal).pipe(Effect.orElseSucceed(() => null))
+                : Effect.succeed(null),
+            ])
+            if (!controller.signal.aborted)
+              setFound({ contacts: c?.contacts || [], deals: d?.deals || [] })
+          }),
+        ),
       220,
     )
     return () => {
@@ -323,7 +329,7 @@ function App() {
       setLoading(false)
       return
     }
-    void api<Snapshot>('workspace')
+    void run(loadWorkspace())
       .then(setSnapshot)
       .catch(() => {})
       .finally(() => setLoading(false))
@@ -367,7 +373,7 @@ function App() {
     const current = snapshot
     const sync = () => {
       if (saving.current || document.querySelector('dialog[open]')) return
-      void api<Snapshot>('workspace')
+      void run(loadWorkspace())
         .then((latest) =>
           setSnapshot((before) =>
             before === current && latest.revision > before.revision ? latest : before,
@@ -438,7 +444,7 @@ function App() {
   async function signOut() {
     if (!demo) {
       try {
-        await api('logout', {})
+        await run(logout())
       } catch {
         notify('Sign out failed. Please retry.')
         return
@@ -472,7 +478,7 @@ function App() {
   const refresh = async () => {
     if (demo) return
     try {
-      setSnapshot(await api<Snapshot>('workspace'))
+      setSnapshot(await run(loadWorkspace()))
     } catch (e) {
       showError(e)
     }
@@ -487,7 +493,7 @@ function App() {
       const workspace = { ...data, ...patch }
       const next = demo
         ? { ...snapshot, workspace, revision: snapshot.revision + 1 }
-        : await api<Snapshot>('workspace', { workspace, revision: snapshot.revision }, 'PUT')
+        : await run(saveWorkspace(snapshot.revision, workspace))
       if (demo) localStorage.setItem(demoKey, JSON.stringify(next))
       setSnapshot(next)
       if (message) notify(message)

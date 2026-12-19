@@ -1,3 +1,4 @@
+import * as Fx from './effects'
 import { draftDestination } from './tiktok-destination'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -98,17 +99,17 @@ async function tick() {
   const workspace = JSON.parse(
     await env.DB.prepare('SELECT document FROM workspace_state WHERE id=1').first('document'),
   )
-  await dispatchSocialPosts(env, workspace, async (update) => {
+  await Fx.run(dispatchSocialPosts(env, workspace, async (update) => {
     Object.assign(workspace, await update(workspace))
     await env.DB.prepare('UPDATE workspace_state SET document=?, revision=revision+1 WHERE id=1')
       .bind(JSON.stringify(workspace))
       .run()
-  })
+  }))
   return workspace.posts[0]
 }
 
 it('keeps account IDs distinct by provider and offers each connected TikTok publisher', async () => {
-  expect(await publishingAccounts(env)).toEqual({
+  expect(await Fx.run(publishingAccounts(env))).toEqual({
     accounts: [
       { ...shared, provider: 'zernio' },
       ...routes.flatMap(({ provider }) => [
@@ -125,7 +126,7 @@ it.each(routes)(
   'isolates a $provider discovery failure and omits the upstream error',
   async ({ api, provider }) => {
     api.listAccounts.mockRejectedValue(new Error('sensitive provider error'))
-    const { accounts, errors } = await publishingAccounts(env)
+    const { accounts, errors } = await Fx.run(publishingAccounts(env))
     expect(accounts.map((account) => account.provider)).toEqual([
       'zernio',
       ...routes.filter((r) => r.provider !== provider).flatMap((r) => [r.provider, r.provider]),

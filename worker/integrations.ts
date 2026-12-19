@@ -1,3 +1,6 @@
+import * as Contracts from '../src/contracts'
+import { Effect, Result } from 'effect'
+import * as Fx from './effects'
 import { directKeys, directNetworks, isDirect } from '../src/providers'
 import { checkDirect, directAccounts, submitDirect } from './direct-social'
 import type { Payment, Rule, Section, SocialPost, Workspace } from '../src/model'
@@ -21,7 +24,7 @@ import {
 import type { AutomationEnv } from './automation'
 import { hostedSocialMediaError } from './social-media'
 import { workflowChatStatus } from './workflow-chat'
-import { HttpError, digest, isObject, json, readJsonObject, requireSameOrigin, requiredText } from './http'
+import { HttpError, digest, isObject, reply, readJsonObject, requireSameOrigin, requiredText } from './http'
 import {
   ProviderError,
   createStripeCheckout,
@@ -72,136 +75,157 @@ function requireMethod(request: Request, ...methods: string[]) {
   if (!methods.includes(request.method)) throw new HttpError(405, 'Method unavailable for this endpoint.')
 }
 
-function providerErrorToHttp(error: unknown): never {
-  if (error instanceof ProviderError) throw new HttpError(error.status, error.message)
-  throw error
-}
-
-async function createCheckout(request: Request, env: AutomationEnv, deps: IntegrationDependencies) {
-  requireSection(deps, 'Payments')
-  const input = await readJsonObject(request)
-  const dealId = requiredText(input.dealId, 'deal', 100)
-  const amount = input.amount
-  if (
-    typeof amount !== 'number' ||
-    !Number.isFinite(amount) ||
-    Math.abs(amount * 100 - Math.round(amount * 100)) > 0.000001
-  ) {
-    throw new HttpError(400, 'Enter a valid payment amount in dollars and cents.')
-  }
-  const workspace = await deps.readScopedWorkspace([], [dealId])
-  const deal = workspace.deals.find(({ id }) => id === dealId)
-  if (!deal) throw new HttpError(404, 'Deal unavailable.')
-  const contact = (await deps.readWorkspace([deal.contactId])).contacts.find(
-    ({ id }) => id === deal.contactId,
-  )
-  if (!contact) throw new HttpError(400, 'Add a contact to this deal before creating a payment link.')
-
-  const previous = workspace.payments
-    .filter(
-      (payment) => payment.dealId === dealId && payment.contactId === contact.id && payment.amount === amount,
+function createCheckout(request: Request, env: AutomationEnv, deps: IntegrationDependencies) {
+  return Effect.gen(function* () {
+    yield* Fx.validate(requireSection, deps, 'Payments')
+    const input = yield* Fx.wait(readJsonObject(request))
+    const dealId = yield* Fx.validate(requiredText, input.dealId, 'deal', 100)
+    const amount = input.amount
+    if (
+      typeof amount !== 'number' ||
+      !Number.isFinite(amount) ||
+      Math.abs(amount * 100 - Math.round(amount * 100)) > 0.000001
+    ) {
+      return yield* new HttpError(400, 'Enter a valid payment amount in dollars and cents.')
+    }
+    const workspace = yield* Fx.wait(deps.readScopedWorkspace([], [dealId]))
+    const deal = workspace.deals.find(({ id }) => id === dealId)
+    if (!deal) return yield* new HttpError(404, 'Deal unavailable.')
+    const contact = (yield* Fx.wait(deps.readWorkspace([deal.contactId]))).contacts.find(
+      ({ id }) => id === deal.contactId,
     )
-    .sort((first, second) => second.createdAt.localeCompare(first.createdAt))[0]
-  if (
-    previous?.status === 'pending' &&
-    previous.url &&
-    Date.now() - Date.parse(previous.createdAt) < dayMs - 60_000
-  ) {
-    return json({ id: previous.id, url: previous.url })
-  }
-  const amountCents = Math.round(amount * 100)
-  const requestId =
-    input.requestId === undefined ? '' : requiredText(input.requestId, 'request identifier', 100)
-  const key = await digest(JSON.stringify([deal.id, contact.id, amountCents, previous?.id ?? '', requestId]))
-  const done = new URL('/?checkout=success', request.url)
-  const canceled = new URL('/?checkout=canceled', request.url)
-  let session: Awaited<ReturnType<typeof createStripeCheckout>>
-  try {
-    session = await createStripeCheckout(env, {
-      idempotencyKey: key,
+    if (!contact)
+      return yield* new HttpError(400, 'Add a contact to this deal before creating a payment link.')
+
+    const previous = workspace.payments
+      .filter(
+        (payment) =>
+          payment.dealId === dealId && payment.contactId === contact.id && payment.amount === amount,
+      )
+      .sort((first, second) => second.createdAt.localeCompare(first.createdAt))[0]
+    if (
+      previous?.status === 'pending' &&
+      previous.url &&
+      Date.now() - Date.parse(previous.createdAt) < dayMs - 60_000
+    ) {
+      return reply(Contracts.UrlResult, { id: previous.id, url: previous.url })
+    }
+    const amountCents = Math.round(amount * 100)
+    const requestId =
+      input.requestId === undefined
+        ? ''
+        : yield* Fx.validate(requiredText, input.requestId, 'request identifier', 100)
+    const key = yield* Fx.wait(
+      digest(JSON.stringify([deal.id, contact.id, amountCents, previous?.id ?? '', requestId])),
+    )
+    const done = new URL('/?checkout=success', request.url)
+    const canceled = new URL('/?checkout=canceled', request.url)
+    let session: Awaited<ReturnType<typeof createStripeCheckout>>
+    const checkoutResult = yield* Effect.result(
+      Fx.wait(
+        createStripeCheckout(env, {
+          idempotencyKey: key,
+          dealId: deal.id,
+          contactId: contact.id,
+          description: deal.title,
+          amountCents,
+          customerEmail: normalizeRecipient('email', contact.email) ?? undefined,
+          successUrl: done.toString(),
+          cancelUrl: canceled.toString(),
+        }),
+      ),
+    )
+    if (Result.isFailure(checkoutResult)) {
+      const error = checkoutResult.failure
+      return yield* Effect.fail(
+        error instanceof ProviderError ? new HttpError(error.status, error.message) : error,
+      )
+    } else {
+      session = checkoutResult.success
+    }
+    const payment: Payment = {
+      id: session.id,
       dealId: deal.id,
       contactId: contact.id,
-      description: deal.title,
-      amountCents,
-      customerEmail: normalizeRecipient('email', contact.email) ?? undefined,
-      successUrl: done.toString(),
-      cancelUrl: canceled.toString(),
-    })
-  } catch (error) {
-    providerErrorToHttp(error)
-  }
-  const payment: Payment = {
-    id: session.id,
-    dealId: deal.id,
-    contactId: contact.id,
-    amount: amountCents / 100,
-    status: 'pending',
-    url: session.url,
-    createdAt: new Date().toISOString(),
-  }
-  await deps.updateWorkspace(({ payments }) => {
-    const existing = payments.find(({ id }) => id === payment.id)
-    if (existing?.url) return {}
-    if (existing)
-      return {
-        payments: payments.map((item) => (item.id === payment.id ? { ...item, url: payment.url } : item)),
-      }
-    return { payments: [...payments, payment] }
+      amount: amountCents / 100,
+      status: 'pending',
+      url: session.url,
+      createdAt: new Date().toISOString(),
+    }
+    yield* Fx.wait(
+      deps.updateWorkspace(({ payments }) => {
+        const existing = payments.find(({ id }) => id === payment.id)
+        if (existing?.url) return {}
+        if (existing)
+          return {
+            payments: payments.map((item) => (item.id === payment.id ? { ...item, url: payment.url } : item)),
+          }
+        return { payments: [...payments, payment] }
+      }),
+    )
+    return reply(Contracts.UrlResult, session, 201)
   })
-  return json(session, 201)
 }
 
-async function recordStripeWebhook(request: Request, env: AutomationEnv, deps: IntegrationDependencies) {
-  let received: Awaited<ReturnType<typeof verifyStripePayment>>
-  try {
-    received = await verifyStripePayment(env, request)
-  } catch (error) {
-    providerErrorToHttp(error)
-  }
-  if (!received) return json({ ok: true })
-  const payment = received
-  if (payment.currency !== 'usd') throw new HttpError(400, 'Unexpected Stripe Checkout currency.')
-  await deps.updateWorkspace((workspace) => {
-    const existing = workspace.payments.find(({ id }) => id === payment.sessionId)
-    if (existing) {
-      if (
-        existing.dealId !== payment.dealId ||
-        (existing.contactId && existing.contactId !== payment.contactId) ||
-        Math.round(existing.amount * 100) !== payment.amountCents
-      ) {
-        throw new HttpError(409, 'Stripe Checkout payment does not match its CRM record.')
-      }
-      // A paid record is final; a late or replayed expiry/failure event must never downgrade it.
-      if (existing.status === 'paid' || (payment.status === 'failed' && existing.status === 'failed'))
-        return {}
-      return {
-        payments: workspace.payments.map((item) =>
-          item.id === payment.sessionId
-            ? payment.status === 'paid'
-              ? { ...item, contactId: payment.contactId, status: 'paid' }
-              : { ...item, status: 'failed' }
-            : item,
-        ),
-      }
+function recordStripeWebhook(request: Request, env: AutomationEnv, deps: IntegrationDependencies) {
+  return Effect.gen(function* () {
+    let received: Awaited<ReturnType<typeof verifyStripePayment>>
+    const webhookResult = yield* Effect.result(Fx.wait(verifyStripePayment(env, request)))
+    if (Result.isFailure(webhookResult)) {
+      const error = webhookResult.failure
+      return yield* Effect.fail(
+        error instanceof ProviderError ? new HttpError(error.status, error.message) : error,
+      )
+    } else {
+      received = webhookResult.success
     }
-    // An expired or failed session with no CRM record has nothing to update.
-    if (payment.status === 'failed') return {}
-    return {
-      payments: [
-        ...workspace.payments,
-        {
-          id: payment.sessionId,
-          dealId: payment.dealId,
-          contactId: payment.contactId,
-          amount: payment.amountCents / 100,
-          status: 'paid',
-          url: '',
-          createdAt: new Date().toISOString(),
-        },
-      ],
-    }
+    if (!received) return reply(Contracts.Ok, { ok: true })
+    const payment = received
+    if (payment.currency !== 'usd') return yield* new HttpError(400, 'Unexpected Stripe Checkout currency.')
+    yield* Fx.wait(
+      deps.updateWorkspace((workspace) => {
+        const existing = workspace.payments.find(({ id }) => id === payment.sessionId)
+        if (existing) {
+          if (
+            existing.dealId !== payment.dealId ||
+            (existing.contactId && existing.contactId !== payment.contactId) ||
+            Math.round(existing.amount * 100) !== payment.amountCents
+          ) {
+            throw new HttpError(409, 'Stripe Checkout payment does not match its CRM record.')
+          }
+          // A paid record is final; a late or replayed expiry/failure event must never downgrade it.
+          if (existing.status === 'paid' || (payment.status === 'failed' && existing.status === 'failed'))
+            return {}
+          return {
+            payments: workspace.payments.map((item) =>
+              item.id === payment.sessionId
+                ? payment.status === 'paid'
+                  ? { ...item, contactId: payment.contactId, status: 'paid' }
+                  : { ...item, status: 'failed' }
+                : item,
+            ),
+          }
+        }
+        // An expired or failed session with no CRM record has nothing to update.
+        if (payment.status === 'failed') return {}
+        return {
+          payments: [
+            ...workspace.payments,
+            {
+              id: payment.sessionId,
+              dealId: payment.dealId,
+              contactId: payment.contactId,
+              amount: payment.amountCents / 100,
+              status: 'paid',
+              url: '',
+              createdAt: new Date().toISOString(),
+            },
+          ],
+        }
+      }),
+    )
+    return reply(Contracts.Ok, { ok: true })
   })
-  return json({ ok: true })
 }
 
 function unsubscribePage(message: string, token?: string): Response {
@@ -224,152 +248,176 @@ function unsubscribePage(message: string, token?: string): Response {
   )
 }
 
-async function handleUnsubscribe(request: Request, env: AutomationEnv, url: URL): Promise<Response> {
-  requireMethod(request, 'GET', 'POST')
-  const token = url.searchParams.get('token') ?? ''
-  const confirm = request.method === 'POST'
-  if (!(await acceptAutomationUnsubscribe(env, token, confirm))) {
-    throw new HttpError(400, 'This unsubscribe link is invalid.')
-  }
-  if (confirm) return unsubscribePage('Your opt-out has been recorded.')
-  return unsubscribePage('Confirm to stop receiving automated messages on this channel.', token)
+function handleUnsubscribe(
+  request: Request,
+  env: AutomationEnv,
+  url: URL,
+): Effect.Effect<Response, Fx.RequestError> {
+  return Effect.gen(function* () {
+    yield* Fx.validate(requireMethod, request, 'GET', 'POST')
+    const token = url.searchParams.get('token') ?? ''
+    const confirm = request.method === 'POST'
+    if (!(yield* acceptAutomationUnsubscribe(env, token, confirm))) {
+      return yield* new HttpError(400, 'This unsubscribe link is invalid.')
+    }
+    if (confirm) return unsubscribePage('Your opt-out has been recorded.')
+    return unsubscribePage('Confirm to stop receiving automated messages on this channel.', token)
+  })
 }
 
-async function handlePreview(request: Request, env: AutomationEnv, deps: IntegrationDependencies) {
-  requireSection(deps, 'Workflows')
-  const input = await readJsonObject(request, 65_536)
-  const workspace = await deps.readScopedWorkspace(
-    typeof input.contactId === 'string' ? [input.contactId] : [],
-    typeof input.dealId === 'string' ? [input.dealId] : [],
-  )
-  const draft = input.rule
-  let rule = workspace.rules.find(({ id }) => id === input.ruleId)
-  if (isObject(draft)) {
-    const { channel, provider, subject, body, minimumAmount } = draft
-    const trigger = draft.trigger ?? 'contact.created'
-    if (
-      !isWorkflowChannel(channel) ||
-      !isWorkflowProvider(channel, provider) ||
-      !isWorkflowTrigger(trigger) ||
-      !validatesMinimumAmount(trigger, minimumAmount) ||
-      typeof subject !== 'string' ||
-      typeof body !== 'string'
+function handlePreview(request: Request, env: AutomationEnv, deps: IntegrationDependencies) {
+  return Effect.gen(function* () {
+    yield* Fx.validate(requireSection, deps, 'Workflows')
+    const input = yield* Fx.wait(readJsonObject(request, 65_536))
+    const workspace = yield* Fx.wait(
+      deps.readScopedWorkspace(
+        typeof input.contactId === 'string' ? [input.contactId] : [],
+        typeof input.dealId === 'string' ? [input.dealId] : [],
+      ),
     )
-      throw new HttpError(400, 'Enter a valid workflow preview.')
-    rule = {
-      ...rule,
-      id: '',
-      name: '',
-      trigger,
-      stageId: typeof draft.stageId === 'string' ? draft.stageId : '',
-      minimumAmount: typeof minimumAmount === 'number' ? minimumAmount : undefined,
-      delayMinutes: 0,
-      enabled: false,
-      channel,
-      provider,
-      subject,
-      body,
-    } satisfies Rule
-  }
-  if (!rule) throw new HttpError(404, 'Workflow unavailable.')
-  if (rule.channel === 'chat' && !deps.isAdmin)
-    throw new HttpError(403, 'Only administrators can preview team chat workflows.')
-  const contactId =
-    rule.channel === 'chat' && !input.contactId ? '' : requiredText(input.contactId, 'contact', 100)
-  const contact = workspace.contacts.find(({ id }) => id === contactId)
-  if (contactId && !contact) throw new HttpError(404, 'Contact unavailable.')
-  const deal = workspace.deals.find(({ id }) => id === input.dealId)
-  const stageName = workspace.stages.find(({ id }) => id === (rule.stageId || deal?.stageId))?.name
-  const preview = previewAutomation(rule, contact, deal, {
-    stageName,
-    projectId: typeof input.projectId === 'string' ? input.projectId : undefined,
-    projectName: typeof input.projectName === 'string' ? input.projectName : undefined,
-    amount: typeof input.amount === 'number' && Number.isFinite(input.amount) ? input.amount : undefined,
-  })
-  const optedOut =
-    rule.channel !== 'chat' &&
-    !!preview.recipient &&
-    (await isAutomationOptedOut(env, rule.channel, preview.recipient))
-  return json({
-    ...preview,
-    optedOut,
-    ...(optedOut ? { eligible: false, reason: 'This recipient has opted out of this channel.' } : {}),
+    const draft = input.rule
+    let rule = workspace.rules.find(({ id }) => id === input.ruleId)
+    if (isObject(draft)) {
+      const { channel, provider, subject, body, minimumAmount } = draft
+      const trigger = draft.trigger ?? 'contact.created'
+      if (
+        !isWorkflowChannel(channel) ||
+        !isWorkflowProvider(channel, provider) ||
+        !isWorkflowTrigger(trigger) ||
+        !validatesMinimumAmount(trigger, minimumAmount) ||
+        typeof subject !== 'string' ||
+        typeof body !== 'string'
+      )
+        return yield* new HttpError(400, 'Enter a valid workflow preview.')
+      rule = {
+        ...rule,
+        id: '',
+        name: '',
+        trigger,
+        stageId: typeof draft.stageId === 'string' ? draft.stageId : '',
+        minimumAmount: typeof minimumAmount === 'number' ? minimumAmount : undefined,
+        delayMinutes: 0,
+        enabled: false,
+        channel,
+        provider,
+        subject,
+        body,
+      } satisfies Rule
+    }
+    if (!rule) return yield* new HttpError(404, 'Workflow unavailable.')
+    if (rule.channel === 'chat' && !deps.isAdmin)
+      return yield* new HttpError(403, 'Only administrators can preview team chat workflows.')
+    const contactId =
+      rule.channel === 'chat' && !input.contactId
+        ? ''
+        : yield* Fx.validate(requiredText, input.contactId, 'contact', 100)
+    const contact = workspace.contacts.find(({ id }) => id === contactId)
+    if (contactId && !contact) return yield* new HttpError(404, 'Contact unavailable.')
+    const deal = workspace.deals.find(({ id }) => id === input.dealId)
+    const stageName = workspace.stages.find(({ id }) => id === (rule.stageId || deal?.stageId))?.name
+    const preview = previewAutomation(rule, contact, deal, {
+      stageName,
+      projectId: typeof input.projectId === 'string' ? input.projectId : undefined,
+      projectName: typeof input.projectName === 'string' ? input.projectName : undefined,
+      amount: typeof input.amount === 'number' && Number.isFinite(input.amount) ? input.amount : undefined,
+    })
+    const optedOut =
+      rule.channel !== 'chat' &&
+      !!preview.recipient &&
+      (yield* isAutomationOptedOut(env, rule.channel, preview.recipient))
+    return reply(Contracts.AutomationPreview, {
+      ...preview,
+      optedOut,
+      ...(optedOut ? { eligible: false, reason: 'This recipient has opted out of this channel.' } : {}),
+    })
   })
 }
 
-export async function handleIntegrations(
+export function handleIntegrations(
   request: Request,
   env: AutomationEnv,
   dependencies?: IntegrationDependencies,
-): Promise<Response | undefined> {
-  const url = new URL(request.url)
-  if (!integrationPaths.has(url.pathname)) return undefined
-  if (url.pathname === '/api/unsubscribe') return handleUnsubscribe(request, env, url)
-  if (!dependencies) throw new HttpError(401, 'Sign in to access integrations.')
-  if (url.pathname === '/api/stripe/webhook') {
-    requireMethod(request, 'POST')
-    return recordStripeWebhook(request, env, dependencies)
-  }
-  if (request.method === 'POST') requireSameOrigin(request)
+): Effect.Effect<Response | undefined, Fx.RequestError> {
+  return Effect.gen(function* () {
+    const url = new URL(request.url)
+    if (!integrationPaths.has(url.pathname)) return undefined
+    if (url.pathname === '/api/unsubscribe') return yield* handleUnsubscribe(request, env, url)
+    if (!dependencies) return yield* new HttpError(401, 'Sign in to access integrations.')
+    if (url.pathname === '/api/stripe/webhook') {
+      yield* Fx.validate(requireMethod, request, 'POST')
+      return yield* recordStripeWebhook(request, env, dependencies)
+    }
+    if (request.method === 'POST') yield* Fx.validate(requireSameOrigin, request)
 
-  switch (url.pathname) {
-    case '/api/integrations':
-      requireMethod(request, 'GET')
-      return json({
-        inboxSending: Boolean(dependencies.inboxSending),
-        inboxSmsReceiving: Boolean(dependencies.inboxSmsReceiving),
-        automationEnabled: env.AUTOMATION_SEND_ENABLED === 'true',
-        workflowChat: workflowChatStatus(env),
-        socialEnabled: env.SOCIAL_PUBLISH_ENABLED === 'true',
-        unsubscribeEnabled: Boolean(env.AUTOMATION_PUBLIC_URL && env.AUTOMATION_UNSUBSCRIBE_SECRET),
-        configured: getProviderStatus(env),
-      })
-    case '/api/integrations/social/accounts':
-      requireMethod(request, 'GET')
-      requireSection(dependencies, 'Social')
-      return json(await publishingAccounts(env))
-    case '/api/integrations/social/tiktok-options': {
-      requireMethod(request, 'GET')
-      requireSection(dependencies, 'Social')
-      const account = requiredText(url.searchParams.get('accountId'), 'account', 100)
-      const media = url.searchParams.get('mediaType')
-      if (media !== 'image' && media !== 'video') throw new HttpError(400, 'Choose a TikTok media format.')
-      try {
-        return json(await getTikTokOptions(env, account, media))
-      } catch (error) {
-        providerErrorToHttp(error)
+    switch (url.pathname) {
+      case '/api/integrations':
+        yield* Fx.validate(requireMethod, request, 'GET')
+        return reply(Contracts.IntegrationStatus, {
+          inboxSending: Boolean(dependencies.inboxSending),
+          inboxSmsReceiving: Boolean(dependencies.inboxSmsReceiving),
+          automationEnabled: env.AUTOMATION_SEND_ENABLED === 'true',
+          workflowChat: workflowChatStatus(env),
+          socialEnabled: env.SOCIAL_PUBLISH_ENABLED === 'true',
+          unsubscribeEnabled: Boolean(env.AUTOMATION_PUBLIC_URL && env.AUTOMATION_UNSUBSCRIBE_SECRET),
+          configured: getProviderStatus(env),
+        })
+      case '/api/integrations/social/accounts':
+        yield* Fx.validate(requireMethod, request, 'GET')
+        yield* Fx.validate(requireSection, dependencies, 'Social')
+        return reply(Contracts.SocialAccountsResult, yield* publishingAccounts(env))
+      case '/api/integrations/social/tiktok-options': {
+        yield* Fx.validate(requireMethod, request, 'GET')
+        yield* Fx.validate(requireSection, dependencies, 'Social')
+        const account = yield* Fx.validate(requiredText, url.searchParams.get('accountId'), 'account', 100)
+        const media = url.searchParams.get('mediaType')
+        if (media !== 'image' && media !== 'video')
+          return yield* new HttpError(400, 'Choose a TikTok media format.')
+        const optionsResult = yield* Effect.result(
+          Effect.gen(function* () {
+            return reply(Contracts.TikTokOptions, yield* Fx.wait(getTikTokOptions(env, account, media)))
+          }),
+        )
+        if (Result.isSuccess(optionsResult)) return optionsResult.success
+        const error = optionsResult.failure
+        return yield* Effect.fail(
+          error instanceof ProviderError ? new HttpError(error.status, error.message) : error,
+        )
       }
+      case '/api/outbox': {
+        yield* Fx.validate(requireMethod, request, 'GET')
+        yield* Fx.validate(requireSection, dependencies, 'Workflows')
+        const items = yield* listAutomationOutbox(env, { includeChat: dependencies.isAdmin })
+        if (dependencies.isAdmin) return reply(Contracts.OutboxItems, { items })
+        const contacts = new Set(
+          (yield* Fx.wait(dependencies.readScopedWorkspace(items.map((i) => i.contactId)))).contacts.map(
+            ({ id }) => id,
+          ),
+        )
+        return reply(Contracts.OutboxItems, {
+          items: items.filter(({ contactId }) => contacts.has(contactId)),
+        })
+      }
+      case '/api/automation/preview':
+        yield* Fx.validate(requireMethod, request, 'POST')
+        return yield* handlePreview(request, env, dependencies)
+      case '/api/automation/opt-out': {
+        yield* Fx.validate(requireMethod, request, 'POST')
+        yield* Fx.validate(requireSection, dependencies, 'Contacts')
+        const input = yield* Fx.wait(readJsonObject(request))
+        const recipient = yield* Fx.validate(requiredText, input.recipient, 'recipient', 254)
+        if (input.channel !== 'email' && input.channel !== 'sms')
+          return yield* new HttpError(400, 'Choose email or SMS.')
+        if (!(yield* recordAutomationOptOut(env, input.channel, recipient)))
+          return yield* new HttpError(400, 'Enter a valid recipient.')
+        return reply(Contracts.Ok, { ok: true })
+      }
+      case '/api/checkout':
+        yield* Fx.validate(requireMethod, request, 'POST')
+        return yield* createCheckout(request, env, dependencies)
+      default:
+        return undefined
     }
-    case '/api/outbox': {
-      requireMethod(request, 'GET')
-      requireSection(dependencies, 'Workflows')
-      const items = await listAutomationOutbox(env, { includeChat: dependencies.isAdmin })
-      if (dependencies.isAdmin) return json({ items })
-      const contacts = new Set(
-        (await dependencies.readScopedWorkspace(items.map((i) => i.contactId))).contacts.map(({ id }) => id),
-      )
-      return json({ items: items.filter(({ contactId }) => contacts.has(contactId)) })
-    }
-    case '/api/automation/preview':
-      requireMethod(request, 'POST')
-      return handlePreview(request, env, dependencies)
-    case '/api/automation/opt-out': {
-      requireMethod(request, 'POST')
-      requireSection(dependencies, 'Contacts')
-      const input = await readJsonObject(request)
-      const recipient = requiredText(input.recipient, 'recipient', 254)
-      if (input.channel !== 'email' && input.channel !== 'sms')
-        throw new HttpError(400, 'Choose email or SMS.')
-      if (!(await recordAutomationOptOut(env, input.channel, recipient)))
-        throw new HttpError(400, 'Enter a valid recipient.')
-      return json({ ok: true })
-    }
-    case '/api/checkout':
-      requireMethod(request, 'POST')
-      return createCheckout(request, env, dependencies)
-    default:
-      return undefined
-  }
+  })
 }
 
 interface SocialOutcome {
@@ -413,52 +461,58 @@ const socialAttemptColumns = `
   CASE WHEN status = 'sending' THEN 'publishing' ELSE status END AS status
 `
 
-async function recordSocialOutcome(env: AutomationEnv, outcome: SocialAttempt) {
-  const result = await env.DB.prepare(
-    `
+function recordSocialOutcome(env: AutomationEnv, outcome: SocialAttempt) {
+  return Effect.gen(function* () {
+    const result = yield* Fx.query(() =>
+      env.DB.prepare(
+        `
     UPDATE social_publish_attempts
     SET status = ?, url = ?, error = ?, updated_at = ?, provider_post_id = ?
     WHERE post_id = ? AND fingerprint = ? AND status = 'sending'
     RETURNING post_id
   `,
-  )
-    .bind(
-      outcome.status === 'publishing' ? 'sending' : outcome.status,
-      outcome.url,
-      outcome.error,
-      Date.now(),
-      outcome.providerPostId ?? null,
-      outcome.postId,
-      outcome.fingerprint,
+      )
+        .bind(
+          outcome.status === 'publishing' ? 'sending' : outcome.status,
+          outcome.url,
+          outcome.error,
+          Date.now(),
+          outcome.providerPostId ?? null,
+          outcome.postId,
+          outcome.fingerprint,
+        )
+        .first(),
     )
-    .first()
-  return Boolean(result)
+    return Boolean(result)
+  })
 }
 
-export async function publishingAccounts(env: AutomationEnv) {
-  const sources = [
-    ...directKeys.map((k) => [k, directNetworks[k], directAccounts(env, k)] as const),
-    ['zernio', 'Zernio', listZernioAccounts(env)],
-    [
-      'adaptlypost',
-      'AdaptlyPost',
-      env.ADAPTLYPOST_API_KEY ? adaptlypost.listAccounts(env.ADAPTLYPOST_API_KEY) : Promise.resolve([]),
-    ],
-    [
-      'robinreach',
-      'RobinReach',
-      env.ROBINREACH_API_KEY ? robinreach.listAccounts(env.ROBINREACH_API_KEY) : Promise.resolve([]),
-    ],
-  ] as const
-  const accounts: SocialAccount[] = []
-  const errors: string[] = []
-  const result = await Promise.allSettled(sources.map((source) => source[2]))
-  result.forEach((r, i) => {
-    const [provider, name] = sources[i]
-    if (r.status === 'rejected') errors.push('Could not load ' + name + ' accounts. Check the connection.')
-    else for (const a of r.value) accounts.push({ ...a, provider })
+export function publishingAccounts(env: AutomationEnv) {
+  return Effect.gen(function* () {
+    const sources = [
+      ...directKeys.map((k) => [k, directNetworks[k], directAccounts(env, k)] as const),
+      ['zernio', 'Zernio', listZernioAccounts(env)],
+      [
+        'adaptlypost',
+        'AdaptlyPost',
+        env.ADAPTLYPOST_API_KEY ? adaptlypost.listAccounts(env.ADAPTLYPOST_API_KEY) : Promise.resolve([]),
+      ],
+      [
+        'robinreach',
+        'RobinReach',
+        env.ROBINREACH_API_KEY ? robinreach.listAccounts(env.ROBINREACH_API_KEY) : Promise.resolve([]),
+      ],
+    ] as const
+    const accounts: SocialAccount[] = []
+    const errors: string[] = []
+    const result = yield* Fx.wait(Promise.allSettled(sources.map((source) => source[2])))
+    result.forEach((r, i) => {
+      const [provider, name] = sources[i]
+      if (r.status === 'rejected') errors.push('Could not load ' + name + ' accounts. Check the connection.')
+      else for (const a of r.value) accounts.push({ ...a, provider })
+    })
+    return { accounts, errors }
   })
-  return { accounts, errors }
 }
 function otherPublisher(env: AutomationEnv, post: SocialPost) {
   if (post.provider === 'adaptlypost' || post.provider === 'robinreach') {
@@ -472,133 +526,163 @@ function otherPublisher(env: AutomationEnv, post: SocialPost) {
     return { api: isAdaptly ? adaptlypost : robinreach, key }
   }
 }
-async function reconcileSocialPosts(env: AutomationEnv, workspace: Workspace, now: number) {
-  const outcomes = new Map<string, SocialAttempt>()
-  // Recover terminal results even if an earlier job committed its provider
-  // outcome and then failed to update the workspace document.
-  const publishing = workspace.posts.filter((p) => p.status === 'publishing').map((p) => p.id)
-  if (publishing.length) {
-    const finished = await env.DB.prepare(
-      `SELECT ${socialAttemptColumns} FROM social_publish_attempts
+function reconcileSocialPosts(env: AutomationEnv, workspace: Workspace, now: number) {
+  return Effect.gen(function* () {
+    const outcomes = new Map<string, SocialAttempt>()
+    // Recover terminal results even if an earlier job committed its provider
+    // outcome and then failed to update the workspace document.
+    const publishing = workspace.posts.filter((p) => p.status === 'publishing').map((p) => p.id)
+    if (publishing.length) {
+      const finished = yield* Fx.query(() =>
+        env.DB.prepare(
+          `SELECT ${socialAttemptColumns} FROM social_publish_attempts
        WHERE status != 'sending' AND post_id IN (SELECT value FROM json_each(?))`,
-    )
-      .bind(JSON.stringify(publishing))
-      .all<SocialAttempt>()
-    for (const attempt of finished.results) outcomes.set(attempt.postId, attempt)
-  }
-  const pending = await env.DB.prepare(
-    `SELECT ${socialAttemptColumns} FROM social_publish_attempts
+        )
+          .bind(JSON.stringify(publishing))
+          .all<SocialAttempt>(),
+      )
+      for (const attempt of finished.results) outcomes.set(attempt.postId, attempt)
+    }
+    const pending = yield* Fx.query(() =>
+      env.DB.prepare(
+        `SELECT ${socialAttemptColumns} FROM social_publish_attempts
       WHERE status = 'sending' AND provider_post_id IS NOT NULL AND updated_at <= ?
       ORDER BY updated_at LIMIT 4`,
-  )
-    .bind(now - 45_000)
-    .all<SocialAttempt>()
-  for (const attempt of pending.results) {
-    const post = workspace.posts.find((item) => item.id === attempt.postId)
-    const claimed = await env.DB.prepare(
-      `UPDATE social_publish_attempts SET updated_at = ? WHERE post_id = ? AND updated_at = ?
-        AND status = 'sending' RETURNING post_id`,
+      )
+        .bind(now - 45_000)
+        .all<SocialAttempt>(),
     )
-      .bind(now, attempt.postId, attempt.updatedAt)
-      .first()
-    if (!claimed) continue
-    let outcome: SocialAttempt
-    if (!post || (await socialFingerprint(post)) !== attempt.fingerprint) {
-      outcome = {
-        ...attempt,
-        status: 'review',
-        error: 'The post changed after dispatch. Check the publishing service for the original version.',
-      }
-    } else {
-      try {
-        const dest = otherPublisher(env, post)
-        const result = isDirect(post.provider)
-          ? await checkDirect(env, post.provider, post, attempt.providerPostId!, async () =>
-              Boolean(
-                await env.DB.prepare(
-                  "UPDATE social_publish_attempts SET provider_post_id=NULL WHERE post_id=? AND fingerprint=? AND status='sending' AND provider_post_id=? AND updated_at=? RETURNING post_id",
+    for (const attempt of pending.results) {
+      const post = workspace.posts.find((item) => item.id === attempt.postId)
+      const claimed = yield* Fx.query(() =>
+        env.DB.prepare(
+          `UPDATE social_publish_attempts SET updated_at = ? WHERE post_id = ? AND updated_at = ?
+        AND status = 'sending' RETURNING post_id`,
+        )
+          .bind(now, attempt.postId, attempt.updatedAt)
+          .first(),
+      )
+      if (!claimed) continue
+      let outcome: SocialAttempt
+      if (!post || (yield* Fx.wait(socialFingerprint(post))) !== attempt.fingerprint) {
+        outcome = {
+          ...attempt,
+          status: 'review',
+          error: 'The post changed after dispatch. Check the publishing service for the original version.',
+        }
+      } else {
+        const reconciliationResult = yield* Effect.result(
+          Effect.gen(function* () {
+            const dest = yield* Fx.validate(otherPublisher, env, post)
+            const result = isDirect(post.provider)
+              ? yield* Fx.wait(
+                  checkDirect(env, post.provider, post, attempt.providerPostId!, async () =>
+                    Boolean(
+                      await env.DB.prepare(
+                        "UPDATE social_publish_attempts SET provider_post_id=NULL WHERE post_id=? AND fingerprint=? AND status='sending' AND provider_post_id=? AND updated_at=? RETURNING post_id",
+                      )
+                        .bind(post.id, attempt.fingerprint, attempt.providerPostId, now)
+                        .first(),
+                    ),
+                  ),
                 )
-                  .bind(post.id, attempt.fingerprint, attempt.providerPostId, now)
-                  .first(),
-              ),
-            )
-          : dest
-            ? await dest.api.checkPost(dest.key, attempt.providerPostId!, post)
-            : await checkZernioPost(env, attempt.providerPostId!, post)
-        outcome = { ...attempt, ...result }
-      } catch (error) {
-        if (!(error instanceof ProviderError) || [408, 429].includes(error.status) || error.status >= 500)
-          continue
-        outcome = { ...attempt, status: 'review', error: error.message }
+              : dest
+                ? yield* Fx.wait(dest.api.checkPost(dest.key, attempt.providerPostId!, post))
+                : yield* Fx.wait(checkZernioPost(env, attempt.providerPostId!, post))
+            return { ...attempt, ...result }
+          }),
+        )
+        if (Result.isFailure(reconciliationResult)) {
+          const error = reconciliationResult.failure
+
+          if (!(error instanceof ProviderError) || [408, 429].includes(error.status) || error.status >= 500)
+            continue
+          outcome = { ...attempt, status: 'review', error: error.message }
+        } else {
+          outcome = reconciliationResult.success
+        }
       }
+      if (yield* recordSocialOutcome(env, outcome)) outcomes.set(attempt.postId, outcome)
     }
-    if (await recordSocialOutcome(env, outcome)) outcomes.set(attempt.postId, outcome)
-  }
-  return outcomes
+    return outcomes
+  })
 }
 
-export async function dispatchSocialPosts(
+export function dispatchSocialPosts(
   env: AutomationEnv & { PUBLIC_URL?: string },
   workspace: Workspace,
   updateWorkspace: UpdateWorkspace,
 ) {
-  const now = Date.now()
-  await env.DB.prepare(
-    `
+  return Effect.gen(function* () {
+    const now = Date.now()
+    yield* Fx.query(() =>
+      env.DB.prepare(
+        `
     UPDATE social_publish_attempts SET status = 'review', error = 'The previous publishing attempt did not finish.',
       updated_at = ? WHERE status = 'sending' AND (
         (provider_post_id IS NULL AND updated_at < ?) OR
         (provider_post_id IS NOT NULL AND started_at <= ?)
       )
   `,
-  )
-    .bind(now, now - 10 * 60_000, now - 24 * 60 * 60_000)
-    .run()
-  const due = workspace.posts
-    .filter((post) => post.status === 'scheduled' && Date.parse(post.scheduledAt) <= now)
-    .sort((first, second) => Date.parse(first.scheduledAt) - Date.parse(second.scheduledAt))
-    .slice(0, 4)
-  const outcomes = await reconcileSocialPosts(env, workspace, now)
-  for (const post of due) {
-    if (outcomes.has(post.id)) continue
-    const fingerprint = await socialFingerprint(post)
-    const existing = await env.DB.prepare(
-      `
+      )
+        .bind(now, now - 10 * 60_000, now - 24 * 60 * 60_000)
+        .run(),
+    )
+    const due = workspace.posts
+      .filter((post) => post.status === 'scheduled' && Date.parse(post.scheduledAt) <= now)
+      .sort((first, second) => Date.parse(first.scheduledAt) - Date.parse(second.scheduledAt))
+      .slice(0, 4)
+    const outcomes = yield* reconcileSocialPosts(env, workspace, now)
+    for (const post of due) {
+      if (outcomes.has(post.id)) continue
+      const fingerprint = yield* Fx.wait(socialFingerprint(post))
+      const existing = yield* Fx.query(() =>
+        env.DB.prepare(
+          `
       SELECT ${socialAttemptColumns} FROM social_publish_attempts
       WHERE post_id = ? AND (status != 'sending' OR provider_post_id IS NOT NULL)
     `,
-    )
-      .bind(post.id)
-      .first<SocialAttempt>()
-    if (existing && (existing.status !== 'failed' || existing.fingerprint === fingerprint)) {
-      outcomes.set(post.id, existing)
-      continue
-    }
-    if (env.SOCIAL_PUBLISH_ENABLED !== 'true') continue
-    let prepared: Awaited<ReturnType<typeof prepareZernioPost>> | undefined
-    let alternate: ((requestId: string) => Promise<string>) | undefined
-    let preparationError: string | undefined
-    try {
-      const blockedOrigins = [env.PUBLIC_URL, env.AUTOMATION_PUBLIC_URL]
-      const validationError =
-        socialPostError(post, blockedOrigins) ?? (await hostedSocialMediaError(env, post))
-      if (validationError) throw new ProviderError(validationError, 400)
-      if (post.provider === 'zernio' && isSocialPlatform(post.platform))
-        prepared = await prepareZernioPost(env, { ...post, platform: post.platform }, blockedOrigins)
-      else {
-        const dest = otherPublisher(env, post)
-        if (dest) {
-          const body = await dest.api.preparePost(dest.key, post)
-          alternate = (id) => dest.api.submitPost(dest.key, body, id)
-        } else if (post.provider && post.provider !== 'composio' && !isDirect(post.provider))
-          throw new ProviderError('Unsupported publisher.', 400)
+        )
+          .bind(post.id)
+          .first<SocialAttempt>(),
+      )
+      if (existing && (existing.status !== 'failed' || existing.fingerprint === fingerprint)) {
+        outcomes.set(post.id, existing)
+        continue
       }
-    } catch (error) {
-      preparationError =
-        error instanceof ProviderError ? error.message : 'Could not validate the scheduled post.'
-    }
-    const claimed = await env.DB.prepare(
-      `
+      if (env.SOCIAL_PUBLISH_ENABLED !== 'true') continue
+      let prepared: Awaited<ReturnType<typeof prepareZernioPost>> | undefined
+      let alternate: ((requestId: string) => Promise<string>) | undefined
+      let preparationError: string | undefined
+      const preparationResult = yield* Effect.result(
+        Effect.gen(function* () {
+          const blockedOrigins = [env.PUBLIC_URL, env.AUTOMATION_PUBLIC_URL]
+          const validationError =
+            socialPostError(post, blockedOrigins) ?? (yield* hostedSocialMediaError(env, post))
+          if (validationError) return yield* Effect.fail(new ProviderError(validationError, 400))
+          if (post.provider === 'zernio' && isSocialPlatform(post.platform))
+            prepared = yield* Fx.wait(
+              prepareZernioPost(env, { ...post, platform: post.platform }, blockedOrigins),
+            )
+          else {
+            const dest = yield* Fx.validate(otherPublisher, env, post)
+            if (dest) {
+              const body = yield* Fx.wait(dest.api.preparePost(dest.key, post))
+              alternate = (id) => dest.api.submitPost(dest.key, body, id)
+            } else if (post.provider && post.provider !== 'composio' && !isDirect(post.provider))
+              return yield* Effect.fail(new ProviderError('Unsupported publisher.', 400))
+          }
+        }),
+      )
+      if (Result.isFailure(preparationResult)) {
+        const error = preparationResult.failure
+
+        preparationError =
+          error instanceof ProviderError ? error.message : 'Could not validate the scheduled post.'
+      }
+      const claimed = yield* Fx.query(() =>
+        env.DB.prepare(
+          `
       INSERT INTO social_publish_attempts (post_id, fingerprint, status, updated_at, started_at)
       SELECT ?, ?, 'sending', ?, ?
       WHERE EXISTS (
@@ -620,87 +704,108 @@ export async function dispatchSocialPosts(
       WHERE social_publish_attempts.status = 'failed' AND social_publish_attempts.fingerprint != excluded.fingerprint
       RETURNING post_id
     `,
-    )
-      .bind(
-        post.id,
-        fingerprint,
-        Date.now(),
-        now,
-        post.id,
-        post.text,
-        post.scheduledAt,
-        post.platform,
-        post.fileId,
-        post.provider ?? null,
-        post.accountId ?? null,
-        post.mediaUrl ?? null,
-        post.mediaApproved === undefined ? null : Number(post.mediaApproved),
-        post.tiktok ? JSON.stringify(post.tiktok) : null,
+        )
+          .bind(
+            post.id,
+            fingerprint,
+            Date.now(),
+            now,
+            post.id,
+            post.text,
+            post.scheduledAt,
+            post.platform,
+            post.fileId,
+            post.provider ?? null,
+            post.accountId ?? null,
+            post.mediaUrl ?? null,
+            post.mediaApproved === undefined ? null : Number(post.mediaApproved),
+            post.tiktok ? JSON.stringify(post.tiktok) : null,
+          )
+          .first(),
       )
-      .first()
-    if (!claimed) continue
+      if (!claimed) continue
 
-    let outcome: SocialAttempt
-    try {
-      if (preparationError) throw new ProviderError(preparationError, 400)
-      if (isDirect(post.provider)) {
-        outcome = { postId: post.id, fingerprint, ...(await submitDirect(env, post.provider, post)) }
-      } else if (prepared || alternate) {
-        const requestId = await digest(post.id + ':' + fingerprint)
-        const providerPostId = alternate
-          ? await alternate(requestId)
-          : await submitZernioPost(env, prepared!, requestId)
+      let outcome: SocialAttempt
+      const publicationResult = yield* Effect.result(
+        Effect.gen(function* () {
+          if (preparationError) return yield* Effect.fail(new ProviderError(preparationError, 400))
+          if (isDirect(post.provider)) {
+            return {
+              postId: post.id,
+              fingerprint,
+              ...(yield* Fx.wait(submitDirect(env, post.provider, post))),
+            }
+          } else if (prepared || alternate) {
+            const requestId = yield* Fx.wait(digest(post.id + ':' + fingerprint))
+            const providerPostId = alternate
+              ? yield* Fx.wait(alternate(requestId))
+              : yield* Fx.wait(submitZernioPost(env, prepared!, requestId))
+            return {
+              postId: post.id,
+              fingerprint,
+              status: 'publishing',
+              providerPostId,
+              url: null,
+              error: null,
+            } satisfies SocialAttempt
+          } else {
+            const url = yield* Fx.wait(publishLinkedIn(env, post.text))
+            return {
+              postId: post.id,
+              fingerprint,
+              status: 'published',
+              url,
+              error: null,
+            } satisfies SocialAttempt
+          }
+        }),
+      )
+      if (Result.isFailure(publicationResult)) {
+        const error = publicationResult.failure
+
+        const definitive = error instanceof ProviderError && error.kind === 'permanent'
         outcome = {
           postId: post.id,
           fingerprint,
-          status: 'publishing',
-          providerPostId,
+          status: definitive ? 'failed' : 'review',
           url: null,
-          error: null,
+          error: error instanceof ProviderError ? error.message : 'Publishing outcome is unknown.',
         }
       } else {
-        const url = await publishLinkedIn(env, post.text)
-        outcome = { postId: post.id, fingerprint, status: 'published', url, error: null }
+        outcome = publicationResult.success
       }
-    } catch (error) {
-      const definitive = error instanceof ProviderError && error.kind === 'permanent'
-      outcome = {
-        postId: post.id,
-        fingerprint,
-        status: definitive ? 'failed' : 'review',
-        url: null,
-        error: error instanceof ProviderError ? error.message : 'Publishing outcome is unknown.',
-      }
+      if (yield* recordSocialOutcome(env, outcome)) outcomes.set(post.id, outcome)
     }
-    if (await recordSocialOutcome(env, outcome)) outcomes.set(post.id, outcome)
-  }
-  if (outcomes.size)
-    await updateWorkspace(async ({ posts }) => {
-      const next = await Promise.all(
-        posts.map(async (post) => {
-          const outcome = outcomes.get(post.id)
-          if (!outcome || post.status === 'published') return post
-          if (outcome.status === 'failed' && post.status !== 'scheduled' && post.status !== 'publishing')
-            return post
-          if (
-            post.status === outcome.status &&
-            post.url === (outcome.url ?? undefined) &&
-            post.error === (outcome.error ?? undefined)
+    if (outcomes.size)
+      yield* Fx.wait(
+        updateWorkspace(async ({ posts }) => {
+          const next = await Promise.all(
+            posts.map(async (post) => {
+              const outcome = outcomes.get(post.id)
+              if (!outcome || post.status === 'published') return post
+              if (outcome.status === 'failed' && post.status !== 'scheduled' && post.status !== 'publishing')
+                return post
+              if (
+                post.status === outcome.status &&
+                post.url === (outcome.url ?? undefined) &&
+                post.error === (outcome.error ?? undefined)
+              )
+                return post
+              if (outcome.fingerprint === (await socialFingerprint(post)))
+                return applySocialOutcome(post, outcome)
+              if (outcome.status === 'failed') return post
+              return applySocialOutcome(post, {
+                ...outcome,
+                status: 'review',
+                error:
+                  outcome.status === 'published'
+                    ? 'An earlier version of this post was published. Check the publishing account.'
+                    : 'An earlier version of this post may have been sent. Check the publishing account.',
+              })
+            }),
           )
-            return post
-          if (outcome.fingerprint === (await socialFingerprint(post)))
-            return applySocialOutcome(post, outcome)
-          if (outcome.status === 'failed') return post
-          return applySocialOutcome(post, {
-            ...outcome,
-            status: 'review',
-            error:
-              outcome.status === 'published'
-                ? 'An earlier version of this post was published. Check the publishing account.'
-                : 'An earlier version of this post may have been sent. Check the publishing account.',
-          })
+          return next.some((post, index) => post !== posts[index]) ? { posts: next } : {}
         }),
       )
-      return next.some((post, index) => post !== posts[index]) ? { posts: next } : {}
-    })
+  })
 }

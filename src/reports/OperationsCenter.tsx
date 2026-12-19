@@ -1,8 +1,11 @@
 import { useEffect, useState } from 'react'
 import DealReviews from './DealReviews'
 import { ArrowUpRight, ChevronRight, Hourglass, RefreshCw } from 'lucide-react'
-import type { PageProps, Rule } from '../model'
-import { api, CopyButton } from '../ui'
+import { Schema } from 'effect'
+import { type PageProps, Rule } from '../model'
+import { http, run } from '../client'
+import { Ok, OperationsAnalysis, StageSamples } from '../contracts'
+import { CopyButton } from '../ui'
 import { clientNames, useDraft } from '../use-draft'
 import { previewAutomation } from '../workflow-template'
 import {
@@ -26,6 +29,7 @@ import './operations.css'
 
 type Props = Pick<PageProps, 'save' | 'data' | 'demo' | 'go' | 'refresh'>
 const path = 'reports/operations'
+const sameRule = Schema.toEquivalence(Rule)
 const cash = (n: number) => n.toLocaleString('en-US', { style: 'currency', currency: 'USD' })
 const date = (n: number) =>
   new Date(n).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
@@ -161,7 +165,7 @@ function Action({ stageId, days, data, save, go }: Props & { stageId: string; da
   async function undo() {
     if (!created || busy) return
     const original = data.rules.find((r) => r.id === created.id)
-    if (!original || original.enabled || JSON.stringify(original) !== JSON.stringify(created)) {
+    if (!original || original.enabled || !sameRule(original, created)) {
       fail('The draft changed. Review it in Workflows.')
       return
     }
@@ -288,13 +292,15 @@ function Evidence({ s, q, ...props }: Props & { s: StageStats; q: Question }) {
           .map((d) => ({ ...d, since: Date.parse(d.updatedAt), measured: 0 })),
       )
     } else
-      void api<StageSample[]>(
-        path,
-        { action: 'sample', query: q, stageId: s.stageId },
-        'POST',
-        controller.signal,
+      void run(
+        http.post(
+          StageSamples,
+          path,
+          { action: 'sample', query: q, stageId: s.stageId },
+          controller.signal,
+        ),
       )
-        .then(set)
+        .then((rows) => set(rows))
         .catch((e) => {
           if (!controller.signal.aborted) fail(problem(e))
         })
@@ -348,7 +354,7 @@ export default function Operations(props: Props & { chart?: (q: Question) => voi
     set(undefined)
     if (demo) set(localOperations(data, query, Date.now()))
     else
-      void api<Analysis>(path, { action: 'analyze', query }, 'POST', c.signal)
+      void run(http.post(OperationsAnalysis, path, { action: 'analyze', query }, c.signal))
         .then((v) => {
           if (!c.signal.aborted) set(v)
         })
@@ -383,7 +389,7 @@ export default function Operations(props: Props & { chart?: (q: Question) => voi
     busy(true)
     fail('')
     try {
-      await api(path, { action, confirm: erase })
+      await run(http.post(Ok, path, { action, confirm: erase }))
       confirm(false)
       refresh((v) => v + 1)
     } catch (e) {

@@ -6,7 +6,7 @@ Run one workspace per installation. Use a separate test domain, sandbox keys and
 
 ## Cloudflare Workers
 
-Use the repository's pinned Wrangler dependency for Worker builds, bindings, migrations and deployment. A local rehearsal needs no Cloudflare account.
+The Cloudflare installation is defined by the repository's Alchemy stack in `alchemy.run.ts` and `infra/config.ts`. It owns the CRM Worker, its built assets, D1 database and migrations, private R2 bucket, `EMAIL` binding, minute cron, environment variables and secrets, and the optional email relay and diagnostics receiver. `hosted-demo/wrangler.jsonc` is a separate demo and is not managed by it. A local rehearsal needs no Cloudflare account.
 
 ```sh
 npm ci
@@ -14,24 +14,41 @@ npm run setup -- --worker
 npm run cf:dev
 ```
 
-Local development uses `.dev.vars` and local D1 and R2. Sign in with the local admin token. For a first hosted installation, authenticate Wrangler in the desired account, enable R2 and create two resources.
+`npm run cf:dev` builds the web app and runs `alchemy dev` against `.dev.vars` with local D1 (migrations applied), local R2, local email capture under `.alchemy/local/email/` and state in `.alchemy/`. Sign in with the local admin token. Stages named `dev_*` and `test_*` are local; every other stage deploys to Cloudflare.
+
+For a hosted installation, authenticate Alchemy to the intended Cloudflare account with a scoped API token and account ID, or an interactive Alchemy profile:
 
 ```sh
-npx wrangler login
-npx wrangler whoami
-npx wrangler d1 create execution-managment
-npx wrangler r2 bucket create execution-managment-files
+npx alchemy profile create
+# or export CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID
 ```
 
-Set `database_id` on the existing `DB` entry in `wrangler.jsonc` to the returned UUID. Keep `FILES` private. Use unique Worker, database and bucket names for multiple installations. Configure [Email Sending](https://developers.cloudflare.com/email-service/api/send-emails/workers-api/) for the sending domain. The default config includes an unrestricted `EMAIL` binding to allow per-member senders. Restrict its senders where appropriate. Remove the `send_email` entry if using REST credentials or skipping mail.
+Create a git-ignored `deploy.env` for the deployment's settings and secrets. All settings are optional. Plain values set configuration; credentials and tokens are bound as Worker secrets. The complete list and their defaults live in `infra/config.ts`. At minimum set the production URL and origin, the two required secrets, and confirm sending and publishing remain off until tested:
 
 ```sh
+PUBLIC_URL=https://crm.example.org
+APP_DOMAIN=crm.example.org
+ENVIRONMENT=production
+EMAIL_FROM=staff@example.org
+INBOX_SEND_DOMAIN=example.org
+AUTOMATION_SEND_ENABLED=false
+SOCIAL_PUBLISH_ENABLED=false
+ADMIN_TOKEN=<independent random secret, 32+ characters>
+CREDENTIALS_KEY=<independent random secret, 32+ characters>
+```
+
+`APP_DOMAIN` adds the custom domain; omit it to use the Worker's `workers.dev` URL, or set `WORKERS_DEV=false` to disable that URL. `PUBLIC_URL` remains the canonical HTTPS origin used in links and callbacks. A value removed from `deploy.env` is removed from the next deploy. Keep `deploy.env` out of source control and back up `CREDENTIALS_KEY` separately: changing it without re-encrypting or removing saved provider credentials prevents decryption. Leave `MCP_TOKEN` unset for [personal MCP keys](docs/personal-mcp.md) only; an optional shared `MCP_TOKEN` enables the legacy service connection independently of member grants. Keep `ADMIN_TOKEN` and `CREDENTIALS_KEY` separate from every provider secret.
+
+Plan and deploy a stage. Alchemy applies all pending D1 migrations before the new Worker goes live. The minute cron, built assets and all bindings are published with it:
+
+```sh
+npx alchemy plan --stage prod --env-file deploy.env
 npm run cf:deploy
-npx wrangler secret put ADMIN_TOKEN
-npx wrangler secret put CREDENTIALS_KEY
 ```
 
-The deploy script applies remote D1 migrations and publishes the Worker, built assets and minute cron. Set independent, high-entropy production secrets using your password manager. The admin token and encryption key each require at least 32 characters. Leave MCP_TOKEN unset for [personal MCP keys](docs/personal-mcp.md) only. An optional shared MCP_TOKEN enables the legacy service connection independently of member grants. Local development secrets are separate. Check `/api/health` and sign in via HTTPS. Set non-secret configuration under `vars` in the Wrangler file and redeploy. Keep secrets out of source control. For a build-only check run `npm run build:web` then `npx wrangler deploy --dry-run`.
+`npm run cf:deploy` builds the web app and deploys the `prod` stage with `deploy.env`. Use another stage for a second installation in the same account. Every physical resource is stage-scoped: for `prod` the Worker is `execution-managment-prod`, with D1 database `execution-managment-prod-db` and private R2 bucket `execution-managment-prod-files`. There are no lookups and no implicit adoption. An existing Wrangler-named Worker, database, bucket or relay (`execution-managment`, `execution-managment-files`, `execution-email-relay`, `execution-diagnostics*`) is never adopted or overwritten; back up its data and transfer it to the stage-scoped resources before cutting traffic over, then remove the old resources yourself.
+
+Configure [Email Sending](https://developers.cloudflare.com/email-service/api/send-emails/workers-api/) for the sending domain. The stack includes an unrestricted `EMAIL` binding to allow per-member senders; restrict its senders in `alchemy.run.ts` where appropriate. Use REST credentials instead if skipping the binding. Check `/api/health` and sign in via HTTPS. For a build-only check run `npm run build:web` then `npm run check`, then preview changes with `npx alchemy plan --stage prod --env-file deploy.env`. Keep secrets out of source control and out of command arguments.
 
 ## VM or Docker Compose
 
@@ -52,12 +69,7 @@ Terminate TLS at a reverse proxy and forward to `http://127.0.0.1:8787`. Preserv
 
 **Receiving.** Configure [Cloudflare Email Routing](https://developers.cloudflare.com/email-routing/email-workers/) to send messages to the main Worker. A catch-all on a dedicated domain enables automatic routing when a member is created. Unknown or inactive addresses are rejected. Individual routing rules also work and require updating when addresses change. Receiving is independent of outbound provider choice.
 
-**Receiving on a VM.** Use the included relay Worker as the routing destination. Set `INBOUND_EMAIL_URL` in the relay's `vars` to `https://crm.example.org/api/inbound`. Generate a separate, random 32+ character `INBOUND_EMAIL_SECRET` and add it to the VM environment. Restart the VM, then publish the relay and provide the same secret.
-
-```sh
-npx wrangler deploy --config relay/wrangler.jsonc
-npx wrangler secret put INBOUND_EMAIL_SECRET --config relay/wrangler.jsonc
-```
+**Receiving on a VM.** Use the optional relay Worker in the same Alchemy stack as the routing destination. Set `INBOUND_EMAIL_URL=https://crm.example.org/api/inbound` and a separate, random 32+ character `INBOUND_EMAIL_SECRET` in `deploy.env`. Add the same `INBOUND_EMAIL_SECRET` to the VM environment and restart the VM, then deploy the stack. The relay is created only when `INBOUND_EMAIL_URL` is set; it has no public route, and Email Routing targets it directly. Its name is `execution-managment-<stage>-email-relay` (for example `execution-managment-prod-email-relay`). Do not use this relay when Email Routing points directly at the Cloudflare CRM Worker.
 
 The VM verifies the signed timestamp, envelope and message digest. Keep the server clock synchronized. Original messages remain private and count toward the member quota. Messages up to 3 MiB get a text preview of up to 10,000 characters when parsing succeeds. [Inbox](docs/inbox.md) opens the original for formatted reading and individual attachment downloads. Sending attachments requires Files access.
 
@@ -67,7 +79,7 @@ The VM verifies the signed timestamp, envelope and message digest. Keep the serv
 
 ## Connect providers
 
-Use **Settings → Integrations** to enter credentials or set these server variables. Configured means the fields are present. Verify the provider accepts your account and domain before using real data. Stored values take precedence over deployment variables, are encrypted using AES-GCM with `CREDENTIALS_KEY`, and are never displayed by the API. Removing a saved key restores any underlying environment configuration. Back up the key separately. Changing it without re-encrypting or removing existing credentials prevents decryption.
+Use **Settings → Integrations** to enter credentials or set these server variables in `deploy.env` for Cloudflare, or the private environment for a VM. Configured means the fields are present. Verify the provider accepts your account and domain before using real data. Stored values take precedence over deployment variables, are encrypted using AES-GCM with `CREDENTIALS_KEY`, and are never displayed by the API. Removing a saved key restores any underlying environment configuration. Back up the key separately. Changing it without re-encrypting or removing existing credentials prevents decryption.
 
 - **Cloudflare Email** uses `EMAIL_FROM` with the Worker binding. On a VM or without a binding, also supply `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_EMAIL_API_TOKEN` scoped to Email Sending Write. Free accounts can send to verified destinations. Workers Paid includes 3,000 per account each month and charges $0.35 per additional 1,000 as of December 2026. Check [pricing](https://developers.cloudflare.com/email-service/platform/pricing/) and [daily limits or increase requests](https://developers.cloudflare.com/email-service/platform/limits/).
 - **Resend** uses `RESEND_FROM` and `RESEND_API_KEY`. [Verify the domain](https://resend.com/docs/dashboard/domains/introduction), issue a sending-only key and choose Resend on the desired workflow. Providers are chosen explicitly to avoid duplicate delivery.
@@ -75,11 +87,11 @@ Use **Settings → Integrations** to enter credentials or set these server varia
 - **Gmail app password** uses `GMAIL_USER` and `GMAIL_APP_PASSWORD` on eligible accounts with [2-Step Verification](https://support.google.com/accounts/answer/185833). Allow outbound TLS to smtp.gmail.com on port 465. OAuth takes priority when both methods are configured. Gmail is a single workspace workflow sender. It does not synchronize Google mail or calendars.
 - **Twilio** uses `TWILIO_ACCOUNT_SID`, `TWILIO_API_KEY_SID`, `TWILIO_API_KEY_SECRET` and `TWILIO_FROM`. Alternatively provide `TWILIO_MESSAGING_SERVICE_SID` on the host. **TextLink** uses `TEXTLINK_API_KEY` and requires a connected sending device.
 - **Social publishing** supports `ADAPTLYPOST_API_KEY`, `ROBINREACH_API_KEY` or `ZERNIO_API_KEY` for TikTok videos, Instagram, Facebook Pages and LinkedIn. For [direct publishing](docs/direct-connections.md), configure `FACEBOOK_PAGE_TOKEN`, `INSTAGRAM_USER_TOKEN`, `LINKEDIN_MEMBER_TOKEN` or `X_USER_TOKEN` individually, preferably through Settings. Existing Composio LinkedIn text publishing uses `COMPOSIO_API_KEY`, `COMPOSIO_LINKEDIN_CONNECTED_ACCOUNT_ID` and `COMPOSIO_LINKEDIN_AUTHOR_URN`. Set `SOCIAL_PUBLISH_ENABLED=true` to dispatch scheduled posts. Review pending dates before enabling. See the [social publishing guide](docs/social.md).
-- **Upgrades** can be scheduled on a trusted host using the [stable release updater](docs/updates.md). Source customizations require manual review. Ensure backup and restore work before enabling unattended upgrades.
+- **Upgrades** can be scheduled on a trusted host using the [stable release updater](docs/updates.md). Cloudflare deployments now go through Alchemy; confirm the updater's Cloudflare target supports the Alchemy deployment before enabling unattended upgrades. Source customizations require manual review. Ensure backup and restore work before enabling unattended upgrades.
 - **Optional voice** uses the existing `CREDENTIALS_KEY` and public HTTPS CRM URL. Allow POST to the selected carrier’s `/api/voice/<provider>/answer` and `/api/voice/<provider>/turn` callbacks. Preserve query strings, signed headers and the exact body. Keep the admin route `/api/voice` private. Follow the [voice setup guide](docs/voice-agents.md) before routing calls.
 - **Upgrade requirements** include migrations 0016 for [scheduled media](docs/social.md), 0017 for private chatbot practice, 0018 for delayed workflow checks, 0019 for [voice](docs/voice-agents.md), 0020 for [personal folders](docs/files.md) 0021 for [in-place document saves](docs/office.md), 0022 for [contact and deal records](docs/import.md), 0023 for Drive history, 0024 for workflow conditions, 0025 for signatures, 0026 for [report feeds](docs/reports.md) and 0027 for [stage timing](docs/reports.md#stage-timing). Apply 0027 even when tracking is off because deal writes check the timing setting. Back up data and apply all migrations before using this build. Route `/social-media/*` to the application over public HTTPS and allow 96 MiB requests on `/api/social/media` for video uploads.
-- **Customer support** uses [chat configuration](docs/support.md) and [channel credentials](docs/support-channels.md). Keep public routes `/support` and `/support/chat` accessible and keep the admin API private. See [diagnostics](docs/diagnostics.md) before enabling external counts.
-- **Optional modules** include [the website builder and domain planner](docs/website.md), [AI studio and MCP permissions](docs/studio.md) and [team chat workflows](docs/workflows.md). Back up your database and apply all pending migrations when upgrading. For a dedicated public hostname, configure both HTTPS origins and set `assets.run_worker_first` to `true` on Workers before routing public traffic.
+- **Customer support** uses [chat configuration](docs/support.md) and [channel credentials](docs/support-channels.md). Keep public routes `/support` and `/support/chat` accessible and keep the admin API private. See [diagnostics](docs/diagnostics.md) before enabling external counts. The optional diagnostics collector is part of the same Alchemy stack: set `DIAGNOSTICS_HOST=diagnostics.example.org` and a random 32+ character `READ_TOKEN` in `deploy.env` before deploying, then point the CRM's `DIAGNOSTICS_URL` at `https://diagnostics.example.org/v1/report`. It creates a database and a logs-off Worker with a daily cleanup cron; add a Cloudflare rate limit for `/v1/report`. Remove `DIAGNOSTICS_HOST` only when you also intend to retire that receiver and its database.
+- **Optional modules** include [the website builder and domain planner](docs/website.md), [AI studio and MCP permissions](docs/studio.md) and [team chat workflows](docs/workflows.md). Back up your database and apply all pending migrations when upgrading. For a dedicated public hostname, configure both HTTPS origins and set `runWorkerFirst` to `true` in `alchemy.run.ts` before routing public traffic, then redeploy.
 - **Stripe** uses `STRIPE_SECRET_KEY` with Checkout Session creation permission and `STRIPE_WEBHOOK_SECRET`. Configure the signed webhook at `/api/stripe/webhook` for `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.expired` and `checkout.session.async_payment_failed`. The last two mark an unpaid request `failed` so its link stops being offered; a paid record is never downgraded. Start with test keys. Link a contact to a deal to request USD payments. Share the generated link manually. Only a verified paid event updates payment status.
 
 ## Receive text messages in Inbox
@@ -88,7 +100,7 @@ Incoming Twilio messages are optional and disabled by default. One phone number 
 
 1. Set `TWILIO_ACCOUNT_SID` and `TWILIO_FROM` in the environment or through the Twilio sending settings. Use the actual destination phone number in international format, for example `+12025550121`. A Messaging Service SID alone cannot identify the receiving number.
 2. Set `TWILIO_INBOX_EMAIL` on the host to the member's exact work email. Set `PUBLIC_URL` to the public HTTPS origin, such as `https://crm.example.org`. The Worker can use `AUTOMATION_PUBLIC_URL` if `PUBLIC_URL` is unset.
-3. Store that Twilio account's primary Auth Token separately as `TWILIO_AUTH_TOKEN` using `npx wrangler secret put TWILIO_AUTH_TOKEN` or the VM's private environment. The [Twilio signature check](https://www.twilio.com/docs/usage/security) requires this token. Keep the sending API key separate. Restart or redeploy after updating the environment.
+3. Store that Twilio account's primary Auth Token separately as `TWILIO_AUTH_TOKEN` in `deploy.env` (Cloudflare) or the VM's private environment. The [Twilio signature check](https://www.twilio.com/docs/usage/security) requires this token. Keep the sending API key separate. Restart or redeploy after updating the environment.
 4. In Twilio, configure the number's [incoming message webhook](https://www.twilio.com/docs/messaging/guides/webhook-request) to use HTTP POST to `https://crm.example.org/api/twilio/inbound`, substituting the exact configured origin. Omit query parameters and redirects. Test with a consenting sender, then refresh the designated member's Inbox.
 
 The app stores text from international-format phone numbers, omits media, and ignores duplicate deliveries by message SID. It sends no automatic reply. Configure carrier STOP handling at the provider. When Twilio forwards a STOP keyword or [Advanced Opt-Out](https://www.twilio.com/docs/messaging/tutorials/advanced-opt-out) STOP event, this workspace also suppresses SMS workflows for that number across providers. START does not automatically restore consent. TextLink supports workflow sending only.

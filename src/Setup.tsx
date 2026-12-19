@@ -2,7 +2,9 @@ import { interview, staging } from './cutover'
 import { useState, type ReactNode } from 'react'
 import { ArrowLeft, ArrowRight, Bot, Check, ListChecks, RefreshCw, SquareDashed, Upload } from 'lucide-react'
 import { newId, type PageProps, type Snapshot } from './model'
-import { api, CopyButton, Field } from './ui'
+import { run } from './client'
+import { changePassword, login } from './workspace'
+import { CopyButton, Field } from './ui'
 import { makeStages } from './CRM'
 
 function Frame({ children }: { children: ReactNode }) {
@@ -55,10 +57,7 @@ export function PasswordSettings({ email }: { email: string }) {
         setBusy(true)
         setError('')
         try {
-          await api('password', {
-            currentPassword: values.get('currentPassword'),
-            newPassword: values.get('newPassword'),
-          })
+          await run(changePassword(values.get('currentPassword'), values.get('newPassword')))
           setDone(true)
           setOpen(false)
         } catch (e) {
@@ -137,13 +136,14 @@ export function Login({ onLogin, tryDemo }: { onLogin: (s: Snapshot) => void; tr
           setBusy(true)
           setError('')
           try {
-            const result = await api<Snapshot>(
-              'login',
-              first || mode === 'email'
-                ? { email, passphrase }
-                : mode === 'token'
-                  ? { token }
-                  : { token, passphrase },
+            const result = await run(
+              login(
+                first || mode === 'email'
+                  ? { email, passphrase }
+                  : mode === 'token'
+                    ? { token }
+                    : { token, passphrase },
+              ),
             )
             history.replaceState(null, '', location.pathname)
             onLogin(result)

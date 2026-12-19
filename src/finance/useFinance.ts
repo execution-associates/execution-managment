@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api } from '../ui'
+import { http, run } from '../client'
+import { FinanceStatus as FinanceStatusSchema } from '../contracts'
 import type { Member } from '../model'
 import { financeEligible, type FinanceStatus, type FinanceRole } from './access'
 
@@ -16,7 +17,7 @@ export function useFinance(member: Member | undefined, demo: boolean, section: s
       return
     }
     try {
-      const data = await api<FinanceStatus>('finance/status')
+      const data = await run(http.get(FinanceStatusSchema, 'finance/status'))
       if (sequence.current === request) set({ id, data })
     } catch (e) {
       if (sequence.current === request) set({ id, error: (e as Error).message })
@@ -36,7 +37,12 @@ export function useFinance(member: Member | undefined, demo: boolean, section: s
     if (!id || state?.data?.version === undefined) throw Error('Refresh to check your Finance access.')
     const request = ++sequence.current
     try {
-      const data = await api<FinanceStatus>('finance/status', { ...change, version: state.data.version })
+      const data = await run(
+        http.post(FinanceStatusSchema, 'finance/status', {
+          ...change,
+          version: state.data.version,
+        }),
+      )
       if (sequence.current === request) set({ id, data })
       else await reload()
     } catch (e) {

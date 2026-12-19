@@ -1,3 +1,4 @@
+import * as Fx from './effects'
 import { createHmac, randomUUID } from 'node:crypto'
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -152,13 +153,13 @@ describe('Twilio SMS on SQLite', () => {
       replyMemberId: 'administrator',
     }))
     const state = async () =>
-      Object.fromEntries((await listAutomationOutbox(env)).map((row) => [row.channel, row.status]))
+      Object.fromEntries((await Fx.run(listAutomationOutbox(env))).map((row) => [row.channel, row.status]))
     expect(
-      await enqueueAutomation(env, workspace, {
+      await Fx.run(enqueueAutomation(env, workspace, {
         id: 'welcome',
         trigger: 'contact.created',
         contactId: contact.id,
-      }),
+      })),
     ).toBe(2)
     expect(await state()).toEqual({ sms: 'queued', email: 'queued' })
     expect((await submit()).status).toBe(200)
@@ -166,7 +167,7 @@ describe('Twilio SMS on SQLite', () => {
     const raw = new TextEncoder().encode(
       `From: ${contact.email}\r\nTo: ${env.ADMIN_EMAIL}\r\nSubject: Hello\r\n\r\nHi`,
     ).buffer
-    await storeInboundEmail(
+    await Fx.run(storeInboundEmail(
       env,
       {
         recipient: env.ADMIN_EMAIL,
@@ -176,7 +177,7 @@ describe('Twilio SMS on SQLite', () => {
         transferEncoding: '7bit',
       },
       raw,
-    )
+    ))
     expect(await state()).toEqual({ sms: 'skipped', email: 'skipped' })
   })
 
@@ -197,7 +198,7 @@ describe('Twilio SMS on SQLite', () => {
     expect((await submit()).status).toBe(404)
     expect((await (await admin('integrations')).json()).inboxSmsReceiving).toBe(false)
     expect(await messages()).toEqual([])
-    expect(await isAutomationOptedOut(env, 'sms', incoming.From)).toBe(false)
+    expect(await Fx.run(isAutomationOptedOut(env, 'sms', incoming.From))).toBe(false)
   })
 
   it('respects the selected private inbox and records STOP even when the member loses access', async () => {
@@ -225,7 +226,7 @@ describe('Twilio SMS on SQLite', () => {
       members: [...initial.workspace.members, { ...owner, active: false }],
     })
     expect((await submit({ MessageSid: 'SM' + '6'.repeat(32), Body: ' stop ' })).status).toBe(503)
-    expect(await isAutomationOptedOut(env, 'sms', incoming.From)).toBe(true)
+    expect(await Fx.run(isAutomationOptedOut(env, 'sms', incoming.From))).toBe(true)
     expect(await messages()).toHaveLength(1)
   })
 })
@@ -272,7 +273,7 @@ it('accepts signed form data on a Worker with D1 and honors Advanced Opt-Out', a
     await initializeWorkspace({ DB, ADMIN_EMAIL: credentials.TWILIO_INBOX_EMAIL })
     const response = await worker.dispatchFetch(endpoint, webhook({ OptOutType: 'STOP', Body: 'Baja' }))
     expect(response.status).toBe(200)
-    expect(await isAutomationOptedOut({ DB }, 'sms', incoming.From)).toBe(true)
+    expect(await Fx.run(isAutomationOptedOut({ DB }, 'sms', incoming.From))).toBe(true)
     expect(await DB.prepare('SELECT count(*) FROM mailbox').first('count(*)')).toBe(1)
   } finally {
     await worker.dispose()

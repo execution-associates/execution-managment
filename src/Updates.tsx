@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { Download, RefreshCw, ShieldCheck } from 'lucide-react'
 import { version } from '../package.json'
-import { api, CopyButton } from './ui'
+import { http, run } from './client'
+import { UpdateInfo } from './contracts'
+import { CopyButton } from './ui'
 import {
   categories,
   compareStable,
@@ -29,9 +31,10 @@ export default function Updates({ sample, focus }: { sample: boolean; focus: boo
     fail('')
     if (github) remote('')
     try {
-      const result = await api<InstallInfo & { latest?: string }>(
-        'updates',
-        github ? { action: 'check' } : undefined,
+      const result = await run(
+        github
+          ? http.post(UpdateInfo, 'updates', { action: 'check' })
+          : http.get(UpdateInfo, 'updates'),
       )
       if (github && !stableVersion(result.latest)) throw Error('Unable to verify a stable release.')
       const receipt = readReceipt(JSON.stringify(result.receipt))

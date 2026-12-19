@@ -11,7 +11,9 @@ import {
   X,
 } from 'lucide-react'
 import type { PageProps } from './model'
-import { api, CopyButton, Field, Toggle } from './ui'
+import { http, run } from './client'
+import { WebsiteSettings as WebsiteSettingsSchema } from './contracts'
+import { CopyButton, Field, Toggle } from './ui'
 import {
   defaultWebsite,
   renderWebsite,
@@ -133,7 +135,7 @@ export default function SiteBuilder({
   useEffect(() => {
     if (demo) return
     let active = true
-    api<WebsiteSettings>('website' + suffix)
+    void run(http.get(WebsiteSettingsSchema, 'website' + suffix))
       .then((result) => {
         if (!active) return
         setSettings(result)
@@ -228,8 +230,11 @@ export default function SiteBuilder({
     setWorking(true)
     setError('')
     try {
-      const result = await api<WebsiteSettings>(
-        'website' + suffix + (before ? (page ? '&' : '?') + 'before=' + encodeURIComponent(before) : ''),
+      const result = await run(
+        http.get(
+          WebsiteSettingsSchema,
+          'website' + suffix + (before ? (page ? '&' : '?') + 'before=' + encodeURIComponent(before) : ''),
+        ),
       )
       updateInbox(result)
     } catch (error) {
@@ -241,11 +246,13 @@ export default function SiteBuilder({
 
   async function persist(action: 'save' | 'publish' | 'unpublish', base: WebsiteSettings) {
     setError('')
-    const result = await api<WebsiteSettings>('website' + suffix, {
-      action,
-      draft,
-      revision: base.revision,
-    })
+    const result = await run(
+      http.post(WebsiteSettingsSchema, 'website' + suffix, {
+        action,
+        draft,
+        revision: base.revision,
+      }),
+    )
     if (result.revision !== base.revision + 1) throw Error('The page changed. Reload before continuing.')
     setSettings(result)
     if (action !== 'unpublish' && result.draft) setDraft(result.draft)
@@ -278,7 +285,11 @@ export default function SiteBuilder({
     setWorking(true)
     setError('')
     try {
-      updateInbox(await api<WebsiteSettings>(`website/bookings/${id}` + suffix, { action }))
+      updateInbox(
+        await run(
+          http.post(WebsiteSettingsSchema, `website/bookings/${id}` + suffix, { action }),
+        ),
+      )
       if (action === 'confirm') await refresh()
       notify(action === 'confirm' ? 'Appointment added to the calendar' : 'Booking request declined')
     } catch (error) {

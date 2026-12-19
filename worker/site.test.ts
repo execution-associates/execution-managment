@@ -1,3 +1,4 @@
+import * as Fx from './effects'
 import { readFile, readdir } from 'node:fs/promises'
 import { build } from 'esbuild'
 import { Miniflare } from 'miniflare'
@@ -198,11 +199,11 @@ describe('CRM website', () => {
     expect(fallback.status).toBe(308)
     expect(fallback.headers.get('Location')).toBe(siteOrigin + '/')
     const db = (await runtime.getD1Database('DB')) as unknown as Env['DB']
-    const local = await handleWebsite(
+    const local = await Fx.run(handleWebsite(
       new Request(crmOrigin + '/site'),
       { DB: db, PUBLIC_URL: crmOrigin } as Env,
       null,
-    )
+    ))
     expect(local?.status).toBe(200)
 
     const { html, token } = await getForm()

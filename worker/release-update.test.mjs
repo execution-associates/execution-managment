@@ -14,11 +14,13 @@ beforeEach(() => {
   root = join(tmp, 'crm')
   mkdirSync(root)
   writeFileSync(join(root, 'package.json'), '{"version":"0.1.0"}')
-  writeFileSync(join(root, 'wrangler.jsonc'), '{"database_id":"01234567-1234-1234-1234-123456789012"}')
+  writeFileSync(join(root, 'alchemy.run.ts'), '')
+  writeFileSync(join(root, 'deploy.env'), 'PUBLIC_URL=https://crm.example.org')
   env = {
     CRM_UPDATE_BACKUP: process.execPath,
     CRM_UPDATE_ORIGIN: 'https://crm.example.org',
     CLOUDFLARE_ACCOUNT_ID: 'test',
+    CRM_UPDATE_STAGE: 'prod',
     CLOUDFLARE_API_TOKEN: 'test',
   }
   release = { tag_name: 'v0.10.0', draft: false, prerelease: false }
@@ -96,7 +98,7 @@ it.each([
   { branch: 'fork' },
   { 'merge-base': next },
   { resolved: old },
-  { status: ' M wrangler.jsonc' },
+  { status: ' M alchemy.run.ts' },
 ])('preserves local work and rejects moved tags %o', async (patch) => {
   Object.assign(git, patch)
   await expect(run(['apply', 'vm'], options)).rejects.toThrow()
@@ -122,8 +124,10 @@ it('requires an external backup, verified host setup and successful backup befor
 })
 
 it('keeps Cloudflare bindings local and refuses updates changing the template', async () => {
-  git.status = ' M wrangler.jsonc'
-  git.diff = 'wrangler.jsonc'
+  delete env.CRM_UPDATE_STAGE
+  await expect(run(['apply', 'cloudflare'], options)).rejects.toThrow(/existing Alchemy/)
+  env.CRM_UPDATE_STAGE = 'prod'
+  git.diff = 'alchemy.run.ts'
   await expect(run(['apply', 'cloudflare'], options)).rejects.toThrow(/configuration/)
   git.diff = ''
   expect((await run(['apply', 'cloudflare'], options)).status).toBe('Updated')

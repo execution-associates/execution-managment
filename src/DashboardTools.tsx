@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { Effect } from 'effect'
 import { createPortal } from 'react-dom'
 import {
   Activity,
@@ -15,7 +16,16 @@ import {
 import type { Member, PageProps } from './model'
 import { hostedDemo } from './AIConnections'
 import { names, type Provider } from './providers'
-import { api, dayKey, Modal } from './ui'
+import { http, run } from './client'
+import {
+  AssistantClientStatus,
+  AssistantStatus,
+  IntegrationStatus,
+  OutboxItems,
+  StorageStatus,
+  VoiceInfo,
+} from './contracts'
+import { dayKey, Modal } from './ui'
 import {
   deliveryAlerts,
   has,
@@ -24,10 +34,8 @@ import {
   readLayout,
   setupAlerts,
   workspaceAlerts,
-  type DeliverySummary,
   type HealthSnapshot,
   type Layout,
-  type ServiceStatus,
 } from './dashboard'
 import './dashboard.css'
 
@@ -37,28 +45,48 @@ type Close = { close: () => void }
 
 // Keep configuration flags only. No provider test, send or model call is made.
 async function readHealth(signal: AbortSignal): Promise<HealthSnapshot> {
-  const get = <T,>(path: string) => api<T>(path, undefined, 'GET', signal)
-  const [services, gmail, assistant, client, phone] = await Promise.all([
-    get<ServiceStatus>('integrations')
-      .then((status) => (status.configured ? status : undefined))
-      .catch(() => undefined),
-    get<{ oauth: boolean; client: boolean }>('providers/status')
-      .then(({ oauth, client }) => ({ oauth, client }))
-      .catch(() => undefined),
-    get<{ connections: Record<string, { configured: boolean }> }>('assistant')
-      .then(({ connections }) => Object.values(connections).some((item) => item.configured))
-      .catch(() => undefined),
-    get<NonNullable<HealthSnapshot['client']>>('assistant/client')
-      .then(({ client, online }) => ({ client, online }))
-      .catch(() => undefined),
-    get<NonNullable<HealthSnapshot['phone']>>('voice')
-      .then(({ prepared, saved }) => ({
-        prepared,
-        saved: saved && { provider: saved.provider, enabled: saved.enabled },
-      }))
-      .catch(() => undefined),
-  ])
-  return { services, gmail, assistant, client, phone }
+  return run(
+    Effect.gen(function* () {
+      const { services, gmail, assistant, client, phone } = yield* Effect.all({
+        services: http
+          .get(IntegrationStatus, 'integrations', signal)
+          .pipe(
+            Effect.map((status) => (status.configured ? status : undefined)),
+            Effect.orElseSucceed(() => undefined),
+          ),
+        gmail: http
+          .get(StorageStatus, 'providers/status', signal)
+          .pipe(
+            Effect.map(({ oauth, client }) => ({ oauth, client })),
+            Effect.orElseSucceed(() => undefined),
+          ),
+        assistant: http
+          .get(AssistantStatus, 'assistant', signal)
+          .pipe(
+            Effect.map(({ connections }) =>
+              Object.values(connections).some((item) => item.configured),
+            ),
+            Effect.orElseSucceed(() => undefined),
+          ),
+        client: http
+          .get(AssistantClientStatus, 'assistant/client', signal)
+          .pipe(
+            Effect.map(({ client, online }) => ({ client, online })),
+            Effect.orElseSucceed(() => undefined),
+          ),
+        phone: http
+          .get(VoiceInfo, 'voice', signal)
+          .pipe(
+            Effect.map(({ prepared, saved }) => ({
+              prepared,
+              saved: saved && { provider: saved.provider, enabled: saved.enabled },
+            })),
+            Effect.orElseSucceed(() => undefined),
+          ),
+      })
+      return { services, gmail, assistant, client, phone }
+    }),
+  )
 }
 
 const setup: Record<Provider, string> = {
@@ -231,7 +259,7 @@ function ActivityPanel({ data, go, me, demo, voice, close, alerts }: Tools & Clo
     void Promise.all([
       admin ? readHealth(controller.signal) : undefined,
       log
-        ? api<{ items: DeliverySummary[] }>('outbox', undefined, 'GET', controller.signal)
+        ? run(http.get(OutboxItems, 'outbox', controller.signal))
             .then(({ items }) => deliveryAlerts(items, Date.now()))
             .catch(() => undefined)
         : undefined,

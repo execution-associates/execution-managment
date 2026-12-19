@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
 import type { Member } from './model'
 import { eligible, permissions, personalTools, type AccessInfo, type PersonalTool } from './mcp-policy'
-import { api, CopyButton, Modal } from './ui'
+import { http, run } from './client'
+import { AccessInfo as AccessInfoSchema, TokenResult } from './contracts'
+import { CopyButton, Modal } from './ui'
 import './mcp-access.css'
 
 const groups = [...new Set(personalTools.map((k) => permissions[k].group))]
@@ -63,10 +65,10 @@ function Controls({
   }
   useEffect(() => {
     const controller = new AbortController()
-    api<AccessInfo>(path, undefined, 'GET', controller.signal)
-      .then(accept)
+    void run(http.get(AccessInfoSchema, path, controller.signal))
+      .then((data) => accept(data))
       .catch((e) => {
-        if (!controller.signal.aborted) fail(e.message)
+        if (!controller.signal.aborted) fail(e instanceof Error ? e.message : 'Could not check access.')
       })
     return () => controller.abort()
   }, [path])
@@ -76,11 +78,13 @@ function Controls({
     fail('')
     say('')
     try {
-      const result = await api<{ token?: string; invitation?: { token: string } }>(path, {
-        action,
-        version: info.version,
-        ...extra,
-      })
+      const result = await run(
+        http.post(TokenResult, path, {
+          action,
+          version: info.version,
+          ...extra,
+        }),
+      )
       if (action === 'issue' || action === 'revoke') show(result.token ?? '')
       if (result.invitation)
         setInvite(location.origin + '/#invite=' + encodeURIComponent(result.invitation.token))
@@ -95,7 +99,7 @@ function Controls({
                 ? 'Request dismissed.'
                 : 'Updated.',
       )
-      accept(await api<AccessInfo>(path))
+      accept(await run(http.get(AccessInfoSchema, path)))
       if (action === 'approve') await refresh?.()
     } catch (e) {
       fail(e instanceof Error ? e.message : 'Could not save access.')
@@ -316,7 +320,7 @@ function Controls({
   async function actRefresh() {
     wait(true)
     try {
-      const data = await api<AccessInfo>(path)
+      const data = await run(http.get(AccessInfoSchema, path))
       if (data.version !== info?.version) show('')
       accept(data)
       say(data.pending ? 'Review the request below.' : 'No pending requests.')

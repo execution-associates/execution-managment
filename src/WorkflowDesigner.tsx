@@ -21,7 +21,8 @@ import {
 import type { Contact, Deal, PageProps, Rule } from './model'
 import ContactSelect from './ContactSelect'
 import WorkflowReplies, { replyLabel } from './WorkflowReplies'
-import { api } from './ui'
+import { http, run } from './client'
+import { AutomationPreview } from './contracts'
 import {
   channelLabels,
   chatStarterMessages,
@@ -226,14 +227,16 @@ export default function WorkflowDesigner({
         // workspace, so an example deal with a minimum is rendered locally.
         const serverCanJudge = !filters || Boolean(deal) || payment || rule.minimumAmount === undefined
         if (!demo && (chat || contactId) && serverCanJudge) {
-          results[step.id] = await api<Preview>('automation/preview', {
-            rule: { ...rule, stageId },
-            contactId: chat ? undefined : contactId,
-            dealId: deal?.id,
-            projectId: values.projectId,
-            projectName: values.projectName,
-            amount: values.amount,
-          })
+          results[step.id] = await run(
+            http.post(AutomationPreview, 'automation/preview', {
+              rule: { ...rule, stageId },
+              contactId: chat ? undefined : contactId,
+              dealId: deal?.id,
+              projectId: values.projectId,
+              projectName: values.projectName,
+              amount: values.amount,
+            }),
+          )
           continue
         }
         const person = contact ?? exampleContact

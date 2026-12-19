@@ -1,18 +1,10 @@
 import { hostedDemo } from '../AIConnections'
 import { useEffect, useState } from 'react'
-import { api, Field } from '../ui'
+import { http, run } from '../client'
+import { Ok, RecurringList, type RecurringSeries as Series } from '../contracts'
+import { Field } from '../ui'
 
 const route = 'finance/invoices/recurring'
-type Series = {
-  id: string
-  invoice_id: string
-  number: number
-  customer: string
-  next_date: string
-  remaining: number
-  terms: number
-  total: number
-}
 export default function Recurring({
   series,
   invoice,
@@ -30,7 +22,7 @@ export default function Recurring({
     save(true)
     fail('')
     try {
-      await api(route, body)
+      await run(http.post(Ok, route, body))
       onChange()
     } catch (e) {
       fail((e as Error).message)
@@ -112,7 +104,7 @@ export function useRecurring(admin: boolean, revision: number) {
   useEffect(() => {
     if (!admin) return
     const c = new AbortController()
-    void api<{ series: Series[] }>(route, undefined, 'GET', c.signal)
+    void run(http.get(RecurringList, route, c.signal))
       .then((r) => {
         if (!c.signal.aborted) {
           set(r.series)

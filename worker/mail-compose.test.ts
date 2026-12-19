@@ -1,3 +1,4 @@
+import * as Fx from './effects'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -161,7 +162,7 @@ describe('mailbox conversations, signatures and copies', () => {
       )
   }
   const get = async (path: string, as = auth) =>
-    (await mailboxRoute(new Request(origin + path), env, as)).json() as Promise<Record<string, unknown>>
+    (await Fx.run(mailboxRoute(new Request(origin + path), env, as))).json() as Promise<Record<string, unknown>>
   const post = (path: string, body: unknown) =>
     new Request(origin + path, {
       method: 'POST',
@@ -216,25 +217,25 @@ describe('mailbox conversations, signatures and copies', () => {
 
   it('keeps one private signature per member', async () => {
     expect(await get('/api/mail?signature=1')).toEqual({ signature: '', available: true })
-    await mailboxRoute(post('/api/mail', { signature: ' Ada\nExample ' }), env, auth)
+    await Fx.run(mailboxRoute(post('/api/mail', { signature: ' Ada\nExample ' }), env, auth))
     expect(await get('/api/mail?signature=1')).toEqual({ signature: 'Ada\nExample', available: true })
     expect(await get('/api/mail?signature=1', { ...auth, member: { ...other } })).toEqual({
       signature: '',
       available: true,
     })
     await expect(
-      mailboxRoute(post('/api/mail', { signature: 'x'.repeat(1001) }), env, auth),
+      Fx.run(mailboxRoute(post('/api/mail', { signature: 'x'.repeat(1001) }), env, auth)),
     ).rejects.toMatchObject({
       status: 400,
     })
-    await mailboxRoute(post('/api/mail', { signature: '' }), env, auth)
+    await Fx.run(mailboxRoute(post('/api/mail', { signature: '' }), env, auth))
     expect(await get('/api/mail?signature=1')).toMatchObject({ signature: '' })
   })
 
   it('reports a missing signature table instead of failing the Inbox', async () => {
     sqlite.exec('DROP TABLE mail_signatures')
     expect(await get('/api/mail?signature=1')).toEqual({ signature: '', available: false })
-    await expect(mailboxRoute(post('/api/mail', { signature: 'Ada' }), env, auth)).rejects.toMatchObject({
+    await expect(Fx.run(mailboxRoute(post('/api/mail', { signature: 'Ada' }), env, auth))).rejects.toMatchObject({
       status: 503,
     })
   })
@@ -259,7 +260,7 @@ describe('mailbox conversations, signatures and copies', () => {
 
   it('delivers Cc and Bcc through the Cloudflare binding, never as a header', async () => {
     const send = (body: Record<string, unknown>) =>
-      sendMail(
+      Fx.run(sendMail(
         post('/api/mail/send', {
           to: 'pat@example.net',
           subject: 'Hi',
@@ -269,7 +270,7 @@ describe('mailbox conversations, signatures and copies', () => {
         }),
         env,
         auth,
-      )
+      ))
     await expect(send({ cc: 'lee@example.org' })).rejects.toMatchObject({ status: 400 })
     await expect(send({ cc: ['nope'] })).rejects.toMatchObject({ status: 400 })
     expect(provider).not.toHaveBeenCalled()
@@ -288,7 +289,7 @@ describe('mailbox conversations, signatures and copies', () => {
   it('refuses a reply link to a message outside the member’s mailbox', async () => {
     store(mail({ id: 'theirs', memberId: other.id, to: other.email }), other.id)
     await expect(
-      sendMail(
+      Fx.run(sendMail(
         post('/api/mail/send', {
           to: 'pat@example.net',
           subject: 'Re: Proposal',
@@ -298,7 +299,7 @@ describe('mailbox conversations, signatures and copies', () => {
         }),
         env,
         auth,
-      ),
+      )),
     ).rejects.toMatchObject({ status: 404 })
     expect(provider).not.toHaveBeenCalled()
   })

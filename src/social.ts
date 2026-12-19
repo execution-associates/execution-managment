@@ -1,3 +1,4 @@
+import { Schema, Struct } from 'effect'
 import { isDirect, directNetworks, type DirectNetwork } from './providers'
 import type { SocialPost } from './model'
 
@@ -66,13 +67,15 @@ export type SocialUploadType = keyof typeof socialUploadTypes
 export const socialUploadLimits = { image: 20 * 1024 * 1024, video: 95 * 1024 * 1024 } as const
 export const hostedSocialMediaPath = /^\/social-media\/([A-Za-z0-9_-]{43})\.(jpg|png|webp|mp4|mov|webm)$/
 
-export interface UploadedSocialMedia {
-  id: string
-  url: string
-  name: string
-  type: SocialUploadType
-  size: number
-}
+export const UploadedSocialMedia = Schema.Struct({
+  id: Schema.String,
+  url: Schema.String,
+  name: Schema.String,
+  type: Schema.Literals(Struct.keys(socialUploadTypes)),
+  size: Schema.Int,
+})
+export type UploadedSocialMedia = typeof UploadedSocialMedia.Type
+export const SocialUpload = Schema.Struct({ media: UploadedSocialMedia })
 
 /** Returns the upload token when the URL points at CRM-hosted post media. */
 export function hostedSocialMediaId(value: string | undefined) {

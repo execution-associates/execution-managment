@@ -1,3 +1,6 @@
+import { Effect, Result } from 'effect'
+import * as Fx from './effects'
+import { ImportError } from './effects'
 import { type AuthContext, type Env } from './platform'
 import { HttpError, isObject, json, readJsonObject, requireSameOrigin } from './http'
 import { readSecret, seal } from './credentials'
@@ -62,23 +65,20 @@ export const importSourceSetup = {
   },
 } as const
 
-// A failure that is safe to show. Provider text is never put in the message.
-class ImportError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-    readonly retryAfter?: number,
-  ) {
-    super(message)
-  }
-}
-
 const isSource = (value: unknown): value is ImportSource => value === 'highlevel' || value === 'hubspot'
 
 function text(value: unknown, max = 500) {
-  const raw = typeof value === 'string' ? value : typeof value === 'number' && Number.isFinite(value) ? String(value) : ''
+  const raw =
+    typeof value === 'string'
+      ? value
+      : typeof value === 'number' && Number.isFinite(value)
+        ? String(value)
+        : ''
   // eslint-disable-next-line no-control-regex
-  return raw.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim().slice(0, max)
+  return raw
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
+    .trim()
+    .slice(0, max)
 }
 
 // Canonical keys are always present. Extra fields appear only when the provider returned a value.
@@ -94,33 +94,35 @@ function wait(seconds: number) {
   return `${Math.ceil(seconds / 3600)} hours`
 }
 
-async function readBounded(response: Response): Promise<unknown> {
-  if (Number(response.headers.get('content-length')) > maxResponseBytes) return null
-  const reader = response.body?.getReader()
-  if (!reader) return null
-  const chunks: Uint8Array[] = []
-  let size = 0
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    size += value.byteLength
-    if (size > maxResponseBytes) {
-      await reader.cancel().catch(() => undefined)
+function readBounded(response: Response): Effect.Effect<unknown, Fx.RequestError> {
+  return Effect.gen(function* () {
+    if (Number(response.headers.get('content-length')) > maxResponseBytes) return null
+    const reader = response.body?.getReader()
+    if (!reader) return null
+    const chunks: Uint8Array[] = []
+    let size = 0
+    for (;;) {
+      const { done, value } = yield* Fx.wait(reader.read())
+      if (done) break
+      size += value.byteLength
+      if (size > maxResponseBytes) {
+        yield* Fx.wait(reader.cancel().catch(() => undefined))
+        return null
+      }
+      chunks.push(value)
+    }
+    const bytes = new Uint8Array(size)
+    let offset = 0
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset)
+      offset += chunk.byteLength
+    }
+    try {
+      return JSON.parse(new TextDecoder().decode(bytes))
+    } catch {
       return null
     }
-    chunks.push(value)
-  }
-  const bytes = new Uint8Array(size)
-  let offset = 0
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset)
-    offset += chunk.byteLength
-  }
-  try {
-    return JSON.parse(new TextDecoder().decode(bytes))
-  } catch {
-    return null
-  }
+  })
 }
 
 const number = (value: string | null) =>
@@ -137,7 +139,9 @@ function rateLimited(source: ImportSource, headers: Headers, body: unknown): Imp
       const seconds = reset === undefined ? undefined : clampSeconds(reset / 1000)
       return new ImportError(
         `${label}'s daily API limit for this sub-account is used up.` +
-          (seconds ? ` Resume the import from the same page in about ${wait(seconds)}.` : ' Resume the import from the same page tomorrow.'),
+          (seconds
+            ? ` Resume the import from the same page in about ${wait(seconds)}.`
+            : ' Resume the import from the same page tomorrow.'),
         429,
         seconds,
       )
@@ -165,60 +169,96 @@ function rateLimited(source: ImportSource, headers: Headers, body: unknown): Imp
   )
 }
 
-async function send(
+function send(
   source: ImportSource,
   key: string,
   path: string,
   options: { query?: Record<string, string>; body?: object; need: string },
-): Promise<Record<string, unknown>> {
-  const label = labels[source]
-  const url = new URL(path, origins[source])
-  if (url.origin !== origins[source]) throw new ImportError('Import request was blocked.', 400)
-  for (const [name, value] of Object.entries(options.query ?? {})) if (value) url.searchParams.set(name, value)
-  let response: Response
-  let data: unknown
-  try {
-    response = await fetch(url.href, {
-      method: options.body ? 'POST' : 'GET',
-      headers: {
-        Authorization: 'Bearer ' + key,
-        Accept: 'application/json',
-        ...(source === 'highlevel' ? { Version: highlevelVersion } : {}),
-        ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-      },
-      ...(options.body ? { body: JSON.stringify(options.body) } : {}),
-      signal: AbortSignal.timeout(timeoutMs),
-      redirect: 'error',
-    })
-    data = await readBounded(response)
-  } catch {
-    throw new ImportError(`${label} did not respond. Try again; the import continues from the same page.`, 502)
-  }
-  if (!response.ok) {
-    const { status } = response
-    if (status === 429) throw rateLimited(source, response.headers, data)
-    if (status === 401)
-      throw new ImportError(
-        `${label} rejected the key. Check that it is correct, active and not expired, and that it has the ${options.need} permission.`,
-        422,
-      )
-    if (status === 403)
-      throw new ImportError(`${label} denied access. Give the key the read-only ${options.need} permission.`, 422)
-    if (status >= 500 || status === 408)
-      throw new ImportError(`${label} is unavailable right now (HTTP ${status}). Try again; the import continues from the same page.`, 502)
-    throw new ImportError(
-      `${label} rejected the request (HTTP ${status}). Check the key, its permissions${source === 'highlevel' ? ' and the Location ID' : ''}.`,
-      422,
+): Effect.Effect<Record<string, unknown>, Fx.RequestError> {
+  return Effect.gen(function* () {
+    const label = labels[source]
+    const url = new URL(path, origins[source])
+    if (url.origin !== origins[source])
+      return yield* Effect.fail(new ImportError('Import request was blocked.', 400))
+    for (const [name, value] of Object.entries(options.query ?? {}))
+      if (value) url.searchParams.set(name, value)
+    let response: Response
+    let data: unknown
+    const pageResult = yield* Effect.result(
+      Effect.gen(function* () {
+        const response = yield* Fx.wait(
+          fetch(url.href, {
+            method: options.body ? 'POST' : 'GET',
+            headers: {
+              Authorization: 'Bearer ' + key,
+              Accept: 'application/json',
+              ...(source === 'highlevel' ? { Version: highlevelVersion } : {}),
+              ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+            },
+            ...(options.body ? { body: JSON.stringify(options.body) } : {}),
+            signal: AbortSignal.timeout(timeoutMs),
+            redirect: 'error',
+          }),
+        )
+        const data = yield* readBounded(response)
+
+        return { response, data }
+      }),
     )
-  }
-  if (!isObject(data)) throw new ImportError(`${label} returned an unreadable response. Try again later.`, 502)
-  return data
+    if (Result.isFailure(pageResult)) {
+      return yield* Effect.fail(
+        new ImportError(`${label} did not respond. Try again; the import continues from the same page.`, 502),
+      )
+    } else {
+      response = pageResult.success.response
+      data = pageResult.success.data
+    }
+    if (!response.ok) {
+      const { status } = response
+      if (status === 429) return yield* Effect.fail(rateLimited(source, response.headers, data))
+      if (status === 401)
+        return yield* Effect.fail(
+          new ImportError(
+            `${label} rejected the key. Check that it is correct, active and not expired, and that it has the ${options.need} permission.`,
+            422,
+          ),
+        )
+      if (status === 403)
+        return yield* Effect.fail(
+          new ImportError(
+            `${label} denied access. Give the key the read-only ${options.need} permission.`,
+            422,
+          ),
+        )
+      if (status >= 500 || status === 408)
+        return yield* Effect.fail(
+          new ImportError(
+            `${label} is unavailable right now (HTTP ${status}). Try again; the import continues from the same page.`,
+            502,
+          ),
+        )
+      return yield* Effect.fail(
+        new ImportError(
+          `${label} rejected the request (HTTP ${status}). Check the key, its permissions${source === 'highlevel' ? ' and the Location ID' : ''}.`,
+          422,
+        ),
+      )
+    }
+    if (!isObject(data))
+      return yield* Effect.fail(
+        new ImportError(`${label} returned an unreadable response. Try again later.`, 502),
+      )
+    return data
+  })
 }
 
 // Cursors are opaque to the UI and carry only paging markers from the provider.
 const base64 = (value: unknown) => {
   const bytes = new TextEncoder().encode(JSON.stringify(value))
-  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+  return btoa(String.fromCharCode(...bytes))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '')
 }
 const badCursor = () => new ImportError('The import position is not valid. Restart from the first page.', 400)
 function readCursor(cursor: string | undefined): unknown {
@@ -226,7 +266,9 @@ function readCursor(cursor: string | undefined): unknown {
   try {
     const padded = cursor.replace(/-/g, '+').replace(/_/g, '/')
     const binary = atob(padded + '='.repeat((4 - (padded.length % 4)) % 4))
-    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(binary, (c) => c.charCodeAt(0))))
+    return JSON.parse(
+      new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(binary, (c) => c.charCodeAt(0))),
+    )
   } catch {
     throw badCursor()
   }
@@ -238,14 +280,29 @@ const marker = (value: unknown): value is string | number =>
 function ghlContactCursor(cursor: string | undefined): (string | number)[] | undefined {
   const value = readCursor(cursor)
   if (value === undefined) return undefined
-  if (!isObject(value) || value.e !== 'c' || !Array.isArray(value.a) || !value.a.length || value.a.length > 4 || !value.a.every(marker))
+  if (
+    !isObject(value) ||
+    value.e !== 'c' ||
+    !Array.isArray(value.a) ||
+    !value.a.length ||
+    value.a.length > 4 ||
+    !value.a.every(marker)
+  )
     throw badCursor()
   return value.a as (string | number)[]
 }
-function ghlDealCursor(cursor: string | undefined): { startAfter: string | number; startAfterId: string } | undefined {
+function ghlDealCursor(
+  cursor: string | undefined,
+): { startAfter: string | number; startAfterId: string } | undefined {
   const value = readCursor(cursor)
   if (value === undefined) return undefined
-  if (!isObject(value) || value.e !== 'd' || !marker(value.a) || typeof value.i !== 'string' || !marker(value.i))
+  if (
+    !isObject(value) ||
+    value.e !== 'd' ||
+    !marker(value.a) ||
+    typeof value.i !== 'string' ||
+    !marker(value.i)
+  )
     throw badCursor()
   return { startAfter: value.a, startAfterId: value.i }
 }
@@ -260,7 +317,13 @@ const list = (value: unknown, label: string, source: ImportSource) => {
   return value.filter(isObject)
 }
 const joined = (value: unknown) =>
-  Array.isArray(value) ? value.map((item) => text(item, 80)).filter(Boolean).slice(0, 50).join(', ') : ''
+  Array.isArray(value)
+    ? value
+        .map((item) => text(item, 80))
+        .filter(Boolean)
+        .slice(0, 50)
+        .join(', ')
+    : ''
 const fullName = (...parts: string[]) => parts.filter(Boolean).join(' ')
 
 // ---------------------------------------------------------------- GoHighLevel
@@ -304,283 +367,356 @@ function ghlContact(c: Record<string, unknown>): Row | undefined {
   )
 }
 
-async function highlevelPipelines(conn: Connection): Promise<Pipeline[]> {
-  const data = await send('highlevel', conn.key, '/opportunities/pipelines', {
-    query: { locationId: conn.locationId ?? '' },
-    need: scopes.highlevel.deals,
+function highlevelPipelines(conn: Connection): Effect.Effect<Pipeline[], Fx.RequestError> {
+  return Effect.gen(function* () {
+    const data = yield* send('highlevel', conn.key, '/opportunities/pipelines', {
+      query: { locationId: conn.locationId ?? '' },
+      need: scopes.highlevel.deals,
+    })
+    const byPosition = (a: Record<string, unknown>, b: Record<string, unknown>) =>
+      (typeof a.position === 'number' ? a.position : 0) - (typeof b.position === 'number' ? b.position : 0)
+    return (yield* Fx.validate(list, data.pipelines, 'pipeline', 'highlevel'))
+      .sort(byPosition)
+      .slice(0, 200)
+      .flatMap((p) => {
+        const id = text(p.id, 100)
+        if (!id) return []
+        const stages = (Array.isArray(p.stages) ? p.stages.filter(isObject) : [])
+          .sort(byPosition)
+          .slice(0, 200)
+        return [
+          {
+            id,
+            name: text(p.name, 200) || id,
+            stages: stages.flatMap((s) => {
+              const stageId = text(s.id, 100)
+              return stageId ? [{ id: stageId, name: text(s.name, 200) || stageId }] : []
+            }),
+          },
+        ]
+      })
   })
-  const byPosition = (a: Record<string, unknown>, b: Record<string, unknown>) =>
-    (typeof a.position === 'number' ? a.position : 0) - (typeof b.position === 'number' ? b.position : 0)
-  return list(data.pipelines, 'pipeline', 'highlevel')
-    .sort(byPosition)
-    .slice(0, 200)
-    .flatMap((p) => {
-      const id = text(p.id, 100)
-      if (!id) return []
-      const stages = (Array.isArray(p.stages) ? p.stages.filter(isObject) : []).sort(byPosition).slice(0, 200)
+}
+
+function highlevelContacts(
+  conn: Connection,
+  cursor: string | undefined,
+): Effect.Effect<Page, Fx.RequestError> {
+  return Effect.gen(function* () {
+    const searchAfter = yield* Fx.validate(ghlContactCursor, cursor)
+    // POST /contacts/search is a read. GoHighLevel's plain GET /contacts list is deprecated.
+    const data = yield* send('highlevel', conn.key, '/contacts/search', {
+      body: { locationId: conn.locationId, pageLimit: pageSize, ...(searchAfter ? { searchAfter } : {}) },
+      need: scopes.highlevel.contacts,
+    })
+    const contacts = yield* Fx.validate(list, data.contacts, 'contact', 'highlevel')
+    const rows = contacts.flatMap((c) => {
+      const item = ghlContact(c)
+      return item ? [item] : []
+    })
+    // Without a count to rely on, keep paging until an empty page. That costs one extra request but can
+    // never stop early if GoHighLevel returns fewer rows than asked for.
+    const last = contacts.at(-1)
+    const after = last && Array.isArray(last.searchAfter) ? last.searchAfter : undefined
+    const next =
+      after && after.length && after.length <= 4 && after.every(marker)
+        ? base64({ e: 'c', a: after })
+        : undefined
+    return next ? { rows, next } : { rows }
+  })
+}
+
+function highlevelDeals(conn: Connection, cursor: string | undefined): Effect.Effect<Page, Fx.RequestError> {
+  return Effect.gen(function* () {
+    const position = yield* Fx.validate(ghlDealCursor, cursor)
+    const data = yield* send('highlevel', conn.key, '/opportunities/search', {
+      query: {
+        locationId: conn.locationId ?? '',
+        limit: String(pageSize),
+        status: 'all',
+        startAfter: position ? String(position.startAfter) : '',
+        startAfterId: position?.startAfterId ?? '',
+      },
+      need: scopes.highlevel.deals,
+    })
+    const opportunities = yield* Fx.validate(list, data.opportunities, 'opportunity', 'highlevel')
+    // Names are a convenience. Any failure except a rate limit falls back to the IDs.
+    let names = new Map<string, Pipeline>()
+    if (opportunities.length) {
+      const pipelinesResult = yield* Effect.result(
+        Effect.gen(function* () {
+          names = new Map((yield* highlevelPipelines(conn)).map((p) => [p.id, p]))
+        }),
+      )
+      if (Result.isFailure(pipelinesResult)) {
+        const error = pipelinesResult.failure
+
+        if (error instanceof ImportError && error.status === 429) return yield* Effect.fail(Fx.failure(error))
+      }
+    }
+    const rows = opportunities.flatMap((o) => {
+      const externalId = text(o.id, 100)
+      if (!externalId) return []
+      const pipelineId = text(o.pipelineId, 100)
+      const stageId = text(o.pipelineStageId, 100)
+      const pipeline = names.get(pipelineId)
+      const contact = isObject(o.contact) ? o.contact : {}
       return [
-        {
-          id,
-          name: text(p.name, 200) || id,
-          stages: stages.flatMap((s) => {
-            const stageId = text(s.id, 100)
-            return stageId ? [{ id: stageId, name: text(s.name, 200) || stageId }] : []
-          }),
-        },
+        row(
+          {
+            externalId,
+            contactExternalId: text(o.contactId, 100) || text(contact.id, 100),
+            title: text(o.name, 300),
+            pipeline: pipeline?.name ?? pipelineId,
+            stage: pipeline?.stages.find((s) => s.id === stageId)?.name ?? stageId,
+            value: text(o.monetaryValue, 40),
+            notes: '',
+          },
+          {
+            pipelineId,
+            stageId,
+            status: text(o.status, 40),
+            source: text(o.source, 120),
+            ownerId: text(o.assignedTo, 100),
+            createdAt: text(o.createdAt, 60),
+            updatedAt: text(o.updatedAt, 60),
+          },
+        ),
       ]
     })
-}
-
-async function highlevelContacts(conn: Connection, cursor: string | undefined): Promise<Page> {
-  const searchAfter = ghlContactCursor(cursor)
-  // POST /contacts/search is a read. GoHighLevel's plain GET /contacts list is deprecated.
-  const data = await send('highlevel', conn.key, '/contacts/search', {
-    body: { locationId: conn.locationId, pageLimit: pageSize, ...(searchAfter ? { searchAfter } : {}) },
-    need: scopes.highlevel.contacts,
+    const meta = isObject(data.meta) ? data.meta : {}
+    // The nextPageUrl is never followed. Only its paging markers are reused, against the fixed origin.
+    const more = typeof meta.nextPageUrl === 'string' && meta.nextPageUrl !== '' && opportunities.length > 0
+    const next =
+      more && marker(meta.startAfter) && typeof meta.startAfterId === 'string' && marker(meta.startAfterId)
+        ? base64({ e: 'd', a: meta.startAfter, i: meta.startAfterId })
+        : undefined
+    return next ? { rows, next } : { rows }
   })
-  const contacts = list(data.contacts, 'contact', 'highlevel')
-  const rows = contacts.flatMap((c) => {
-    const item = ghlContact(c)
-    return item ? [item] : []
-  })
-  // Without a count to rely on, keep paging until an empty page. That costs one extra request but can
-  // never stop early if GoHighLevel returns fewer rows than asked for.
-  const last = contacts.at(-1)
-  const after = last && Array.isArray(last.searchAfter) ? last.searchAfter : undefined
-  const next = after && after.length && after.length <= 4 && after.every(marker) ? base64({ e: 'c', a: after }) : undefined
-  return next ? { rows, next } : { rows }
-}
-
-async function highlevelDeals(conn: Connection, cursor: string | undefined): Promise<Page> {
-  const position = ghlDealCursor(cursor)
-  const data = await send('highlevel', conn.key, '/opportunities/search', {
-    query: {
-      locationId: conn.locationId ?? '',
-      limit: String(pageSize),
-      status: 'all',
-      startAfter: position ? String(position.startAfter) : '',
-      startAfterId: position?.startAfterId ?? '',
-    },
-    need: scopes.highlevel.deals,
-  })
-  const opportunities = list(data.opportunities, 'opportunity', 'highlevel')
-  // Names are a convenience. Any failure except a rate limit falls back to the IDs.
-  let names = new Map<string, Pipeline>()
-  if (opportunities.length)
-    try {
-      names = new Map((await highlevelPipelines(conn)).map((p) => [p.id, p]))
-    } catch (error) {
-      if (error instanceof ImportError && error.status === 429) throw error
-    }
-  const rows = opportunities.flatMap((o) => {
-    const externalId = text(o.id, 100)
-    if (!externalId) return []
-    const pipelineId = text(o.pipelineId, 100)
-    const stageId = text(o.pipelineStageId, 100)
-    const pipeline = names.get(pipelineId)
-    const contact = isObject(o.contact) ? o.contact : {}
-    return [
-      row(
-        {
-          externalId,
-          contactExternalId: text(o.contactId, 100) || text(contact.id, 100),
-          title: text(o.name, 300),
-          pipeline: pipeline?.name ?? pipelineId,
-          stage: pipeline?.stages.find((s) => s.id === stageId)?.name ?? stageId,
-          value: text(o.monetaryValue, 40),
-          notes: '',
-        },
-        {
-          pipelineId,
-          stageId,
-          status: text(o.status, 40),
-          source: text(o.source, 120),
-          ownerId: text(o.assignedTo, 100),
-          createdAt: text(o.createdAt, 60),
-          updatedAt: text(o.updatedAt, 60),
-        },
-      ),
-    ]
-  })
-  const meta = isObject(data.meta) ? data.meta : {}
-  // The nextPageUrl is never followed. Only its paging markers are reused, against the fixed origin.
-  const more = typeof meta.nextPageUrl === 'string' && meta.nextPageUrl !== '' && opportunities.length > 0
-  const next =
-    more && marker(meta.startAfter) && typeof meta.startAfterId === 'string' && marker(meta.startAfterId)
-      ? base64({ e: 'd', a: meta.startAfter, i: meta.startAfterId })
-      : undefined
-  return next ? { rows, next } : { rows }
 }
 
 // -------------------------------------------------------------------- HubSpot
 
 const hubspotContactProperties = [
-  'firstname', 'lastname', 'email', 'phone', 'mobilephone', 'company', 'jobtitle', 'website', 'address',
-  'city', 'state', 'zip', 'country', 'lifecyclestage', 'hs_lead_status', 'hubspot_owner_id', 'createdate',
+  'firstname',
+  'lastname',
+  'email',
+  'phone',
+  'mobilephone',
+  'company',
+  'jobtitle',
+  'website',
+  'address',
+  'city',
+  'state',
+  'zip',
+  'country',
+  'lifecyclestage',
+  'hs_lead_status',
+  'hubspot_owner_id',
+  'createdate',
   'lastmodifieddate',
 ].join(',')
 const hubspotDealProperties = [
-  'dealname', 'amount', 'pipeline', 'dealstage', 'closedate', 'description', 'dealtype', 'hubspot_owner_id',
-  'createdate', 'hs_lastmodifieddate',
+  'dealname',
+  'amount',
+  'pipeline',
+  'dealstage',
+  'closedate',
+  'description',
+  'dealtype',
+  'hubspot_owner_id',
+  'createdate',
+  'hs_lastmodifieddate',
 ].join(',')
 
 const properties = (record: Record<string, unknown>) => (isObject(record.properties) ? record.properties : {})
 const nextAfter = (data: Record<string, unknown>) => {
   const paging = isObject(data.paging) ? data.paging : {}
   const next = isObject(paging.next) ? paging.next : {}
-  const after = typeof next.after === 'string' ? next.after : typeof next.after === 'number' ? String(next.after) : ''
+  const after =
+    typeof next.after === 'string' ? next.after : typeof next.after === 'number' ? String(next.after) : ''
   return /^[\w.:-]{1,200}$/.test(after) ? after : undefined
 }
 
-async function hubspotPipelines(conn: Connection): Promise<Pipeline[]> {
-  const data = await send('hubspot', conn.key, '/crm/v3/pipelines/deals', { need: scopes.hubspot.deals })
-  const byOrder = (a: Record<string, unknown>, b: Record<string, unknown>) =>
-    (typeof a.displayOrder === 'number' ? a.displayOrder : 0) - (typeof b.displayOrder === 'number' ? b.displayOrder : 0)
-  return list(data.results, 'pipeline', 'hubspot')
-    .sort(byOrder)
-    .slice(0, 200)
-    .flatMap((p) => {
-      const id = text(p.id, 100)
-      if (!id) return []
-      const stages = (Array.isArray(p.stages) ? p.stages.filter(isObject) : []).sort(byOrder).slice(0, 200)
+function hubspotPipelines(conn: Connection): Effect.Effect<Pipeline[], Fx.RequestError> {
+  return Effect.gen(function* () {
+    const data = yield* send('hubspot', conn.key, '/crm/v3/pipelines/deals', { need: scopes.hubspot.deals })
+    const byOrder = (a: Record<string, unknown>, b: Record<string, unknown>) =>
+      (typeof a.displayOrder === 'number' ? a.displayOrder : 0) -
+      (typeof b.displayOrder === 'number' ? b.displayOrder : 0)
+    return (yield* Fx.validate(list, data.results, 'pipeline', 'hubspot'))
+      .sort(byOrder)
+      .slice(0, 200)
+      .flatMap((p) => {
+        const id = text(p.id, 100)
+        if (!id) return []
+        const stages = (Array.isArray(p.stages) ? p.stages.filter(isObject) : []).sort(byOrder).slice(0, 200)
+        return [
+          {
+            id,
+            name: text(p.label, 200) || id,
+            stages: stages.flatMap((s) => {
+              const stageId = text(s.id, 100)
+              return stageId ? [{ id: stageId, name: text(s.label, 200) || stageId }] : []
+            }),
+          },
+        ]
+      })
+  })
+}
+
+function hubspotContacts(conn: Connection, cursor: string | undefined): Effect.Effect<Page, Fx.RequestError> {
+  return Effect.gen(function* () {
+    const data = yield* send('hubspot', conn.key, '/crm/v3/objects/contacts', {
+      query: {
+        limit: String(pageSize),
+        properties: hubspotContactProperties,
+        after: (yield* Fx.validate(hubspotCursor, cursor)) ?? '',
+      },
+      need: scopes.hubspot.contacts,
+    })
+    const rows = (yield* Fx.validate(list, data.results, 'contact', 'hubspot')).flatMap((c) => {
+      const externalId = text(c.id, 100)
+      if (!externalId) return []
+      const p = properties(c)
+      const email = text(p.email, 320)
+      const phone = text(p.phone, 60)
+      const mobile = text(p.mobilephone, 60)
       return [
-        {
-          id,
-          name: text(p.label, 200) || id,
-          stages: stages.flatMap((s) => {
-            const stageId = text(s.id, 100)
-            return stageId ? [{ id: stageId, name: text(s.label, 200) || stageId }] : []
-          }),
-        },
+        row(
+          {
+            externalId,
+            name: fullName(text(p.firstname, 120), text(p.lastname, 120)) || email,
+            company: text(p.company, 300),
+            phone: phone || mobile,
+            email,
+            // HubSpot notes are separate engagement records, not contact properties.
+            notes: '',
+            tags: '',
+          },
+          {
+            firstName: text(p.firstname, 120),
+            lastName: text(p.lastname, 120),
+            mobilePhone: phone && mobile !== phone ? mobile : '',
+            jobTitle: text(p.jobtitle, 200),
+            website: text(p.website, 300),
+            address: text(p.address, 300),
+            city: text(p.city, 120),
+            state: text(p.state, 120),
+            postalCode: text(p.zip, 40),
+            country: text(p.country, 60),
+            lifecycleStage: text(p.lifecyclestage, 60),
+            leadStatus: text(p.hs_lead_status, 60),
+            ownerId: text(p.hubspot_owner_id, 100),
+            createdAt: text(p.createdate, 60) || text(c.createdAt, 60),
+            updatedAt: text(p.lastmodifieddate, 60) || text(c.updatedAt, 60),
+          },
+        ),
       ]
     })
+    const next = nextAfter(data)
+    return next ? { rows, next } : { rows }
+  })
 }
 
-async function hubspotContacts(conn: Connection, cursor: string | undefined): Promise<Page> {
-  const data = await send('hubspot', conn.key, '/crm/v3/objects/contacts', {
-    query: { limit: String(pageSize), properties: hubspotContactProperties, after: hubspotCursor(cursor) ?? '' },
-    need: scopes.hubspot.contacts,
-  })
-  const rows = list(data.results, 'contact', 'hubspot').flatMap((c) => {
-    const externalId = text(c.id, 100)
-    if (!externalId) return []
-    const p = properties(c)
-    const email = text(p.email, 320)
-    const phone = text(p.phone, 60)
-    const mobile = text(p.mobilephone, 60)
-    return [
-      row(
-        {
-          externalId,
-          name: fullName(text(p.firstname, 120), text(p.lastname, 120)) || email,
-          company: text(p.company, 300),
-          phone: phone || mobile,
-          email,
-          // HubSpot notes are separate engagement records, not contact properties.
-          notes: '',
-          tags: '',
-        },
-        {
-          firstName: text(p.firstname, 120),
-          lastName: text(p.lastname, 120),
-          mobilePhone: phone && mobile !== phone ? mobile : '',
-          jobTitle: text(p.jobtitle, 200),
-          website: text(p.website, 300),
-          address: text(p.address, 300),
-          city: text(p.city, 120),
-          state: text(p.state, 120),
-          postalCode: text(p.zip, 40),
-          country: text(p.country, 60),
-          lifecycleStage: text(p.lifecyclestage, 60),
-          leadStatus: text(p.hs_lead_status, 60),
-          ownerId: text(p.hubspot_owner_id, 100),
-          createdAt: text(p.createdate, 60) || text(c.createdAt, 60),
-          updatedAt: text(p.lastmodifieddate, 60) || text(c.updatedAt, 60),
-        },
-      ),
-    ]
-  })
-  const next = nextAfter(data)
-  return next ? { rows, next } : { rows }
-}
+function hubspotDeals(conn: Connection, cursor: string | undefined): Effect.Effect<Page, Fx.RequestError> {
+  return Effect.gen(function* () {
+    const data = yield* send('hubspot', conn.key, '/crm/v3/objects/deals', {
+      query: {
+        limit: String(pageSize),
+        properties: hubspotDealProperties,
+        associations: 'contacts',
+        after: (yield* Fx.validate(hubspotCursor, cursor)) ?? '',
+      },
+      need: scopes.hubspot.deals,
+    })
+    const deals = yield* Fx.validate(list, data.results, 'deal', 'hubspot')
+    let names = new Map<string, Pipeline>()
+    if (deals.length) {
+      const pipelinesResult = yield* Effect.result(
+        Effect.gen(function* () {
+          names = new Map((yield* hubspotPipelines(conn)).map((p) => [p.id, p]))
+        }),
+      )
+      if (Result.isFailure(pipelinesResult)) {
+        const error = pipelinesResult.failure
 
-async function hubspotDeals(conn: Connection, cursor: string | undefined): Promise<Page> {
-  const data = await send('hubspot', conn.key, '/crm/v3/objects/deals', {
-    query: {
-      limit: String(pageSize),
-      properties: hubspotDealProperties,
-      associations: 'contacts',
-      after: hubspotCursor(cursor) ?? '',
-    },
-    need: scopes.hubspot.deals,
-  })
-  const deals = list(data.results, 'deal', 'hubspot')
-  let names = new Map<string, Pipeline>()
-  if (deals.length)
-    try {
-      names = new Map((await hubspotPipelines(conn)).map((p) => [p.id, p]))
-    } catch (error) {
-      if (error instanceof ImportError && error.status === 429) throw error
+        if (error instanceof ImportError && error.status === 429) return yield* Effect.fail(Fx.failure(error))
+      }
     }
-  const rows = deals.flatMap((d) => {
-    const externalId = text(d.id, 100)
-    if (!externalId) return []
-    const p = properties(d)
-    const pipelineId = text(p.pipeline, 100)
-    const stageId = text(p.dealstage, 100)
-    const pipeline = names.get(pipelineId)
-    const associations = isObject(d.associations) ? d.associations : {}
-    const contacts = isObject(associations.contacts) && Array.isArray(associations.contacts.results)
-      ? associations.contacts.results.filter(isObject).map((c) => text(c.id, 100)).filter(Boolean)
-      : []
-    return [
-      row(
-        {
-          externalId,
-          contactExternalId: contacts[0] ?? '',
-          title: text(p.dealname, 300),
-          pipeline: pipeline?.name ?? pipelineId,
-          stage: pipeline?.stages.find((s) => s.id === stageId)?.name ?? stageId,
-          value: text(p.amount, 40),
-          notes: text(p.description, 2000),
-        },
-        {
-          pipelineId,
-          stageId,
-          contactExternalIds: contacts.length > 1 ? contacts.slice(0, 20).join(', ') : '',
-          closeDate: text(p.closedate, 60),
-          dealType: text(p.dealtype, 60),
-          ownerId: text(p.hubspot_owner_id, 100),
-          createdAt: text(p.createdate, 60) || text(d.createdAt, 60),
-          updatedAt: text(p.hs_lastmodifieddate, 60) || text(d.updatedAt, 60),
-        },
-      ),
-    ]
+    const rows = deals.flatMap((d) => {
+      const externalId = text(d.id, 100)
+      if (!externalId) return []
+      const p = properties(d)
+      const pipelineId = text(p.pipeline, 100)
+      const stageId = text(p.dealstage, 100)
+      const pipeline = names.get(pipelineId)
+      const associations = isObject(d.associations) ? d.associations : {}
+      const contacts =
+        isObject(associations.contacts) && Array.isArray(associations.contacts.results)
+          ? associations.contacts.results
+              .filter(isObject)
+              .map((c) => text(c.id, 100))
+              .filter(Boolean)
+          : []
+      return [
+        row(
+          {
+            externalId,
+            contactExternalId: contacts[0] ?? '',
+            title: text(p.dealname, 300),
+            pipeline: pipeline?.name ?? pipelineId,
+            stage: pipeline?.stages.find((s) => s.id === stageId)?.name ?? stageId,
+            value: text(p.amount, 40),
+            notes: text(p.description, 2000),
+          },
+          {
+            pipelineId,
+            stageId,
+            contactExternalIds: contacts.length > 1 ? contacts.slice(0, 20).join(', ') : '',
+            closeDate: text(p.closedate, 60),
+            dealType: text(p.dealtype, 60),
+            ownerId: text(p.hubspot_owner_id, 100),
+            createdAt: text(p.createdate, 60) || text(d.createdAt, 60),
+            updatedAt: text(p.hs_lastmodifieddate, 60) || text(d.updatedAt, 60),
+          },
+        ),
+      ]
+    })
+    const next = nextAfter(data)
+    return next ? { rows, next } : { rows }
   })
-  const next = nextAfter(data)
-  return next ? { rows, next } : { rows }
 }
 
 // --------------------------------------------------------------------- storage
 
-async function load(env: SourceEnv, source: ImportSource): Promise<Connection | null> {
-  let stored: string | null
-  try {
-    stored = await readSecret(env, secretNames[source])
-  } catch (error) {
-    // A missing CREDENTIALS_KEY is the operator's to fix. An unreadable row is treated as not connected.
-    if (error instanceof HttpError) throw error
+function load(env: SourceEnv, source: ImportSource): Effect.Effect<Connection | null, Fx.RequestError> {
+  return Effect.gen(function* () {
+    let stored: string | null
+    const connectionResult = yield* Effect.result(readSecret(env, secretNames[source]))
+    if (Result.isFailure(connectionResult)) {
+      const error = connectionResult.failure
+
+      // A missing CREDENTIALS_KEY is the operator's to fix. An unreadable row is treated as not connected.
+      if (error instanceof HttpError) return yield* Effect.fail(Fx.failure(error))
+      return null
+    } else {
+      stored = connectionResult.success
+    }
+    if (!stored) return null
+    try {
+      const value: unknown = JSON.parse(stored)
+      if (isObject(value) && typeof value.key === 'string' && value.key)
+        return {
+          key: value.key,
+          ...(typeof value.locationId === 'string' ? { locationId: value.locationId } : {}),
+        }
+    } catch {
+      // Fall through to not connected.
+    }
     return null
-  }
-  if (!stored) return null
-  try {
-    const value: unknown = JSON.parse(stored)
-    if (isObject(value) && typeof value.key === 'string' && value.key)
-      return { key: value.key, ...(typeof value.locationId === 'string' ? { locationId: value.locationId } : {}) }
-  } catch {
-    // Fall through to not connected.
-  }
-  return null
+  })
 }
 
 const status = (conn: Connection | null) => ({
@@ -588,72 +724,110 @@ const status = (conn: Connection | null) => ({
   ...(conn?.locationId ? { locationId: conn.locationId } : {}),
 })
 
-async function connect(env: SourceEnv, source: ImportSource, input: Record<string, unknown>) {
-  if ((env.CREDENTIALS_KEY?.length ?? 0) < 32)
-    throw new HttpError(503, 'Set CREDENTIALS_KEY to a random secret of at least 32 characters on your server.')
-  const key = typeof input.key === 'string' ? input.key.trim() : ''
-  if (!/^[\x21-\x7e]{16,2048}$/.test(key))
-    throw new ImportError(`Paste the ${labels[source]} key exactly as shown, without spaces or line breaks.`, 400)
-  let locationId: string | undefined
-  if (source === 'highlevel') {
-    locationId = typeof input.locationId === 'string' ? input.locationId.trim() : ''
-    if (!/^[A-Za-z0-9_-]{8,64}$/.test(locationId)) throw new ImportError('Enter the GoHighLevel Location ID.', 400)
-  }
-  const conn: Connection = { key, ...(locationId ? { locationId } : {}) }
-  // One read-only request proves the key (and Location ID) before anything is stored.
-  if (source === 'highlevel')
-    await send('highlevel', key, '/contacts/search', {
-      body: { locationId, pageLimit: 1 },
-      need: scopes.highlevel.contacts,
-    })
-  else
-    await send('hubspot', key, '/crm/v3/objects/contacts', {
-      query: { limit: '1' },
-      need: scopes.hubspot.contacts,
-    })
-  await (await seal(env, secretNames[source], JSON.stringify(conn))).run()
-  return status(conn)
+function connect(env: SourceEnv, source: ImportSource, input: Record<string, unknown>) {
+  return Effect.gen(function* () {
+    if ((env.CREDENTIALS_KEY?.length ?? 0) < 32)
+      return yield* new HttpError(
+        503,
+        'Set CREDENTIALS_KEY to a random secret of at least 32 characters on your server.',
+      )
+    const key = typeof input.key === 'string' ? input.key.trim() : ''
+    if (!/^[\x21-\x7e]{16,2048}$/.test(key))
+      return yield* Effect.fail(
+        new ImportError(
+          `Paste the ${labels[source]} key exactly as shown, without spaces or line breaks.`,
+          400,
+        ),
+      )
+    let locationId: string | undefined
+    if (source === 'highlevel') {
+      locationId = typeof input.locationId === 'string' ? input.locationId.trim() : ''
+      if (!/^[A-Za-z0-9_-]{8,64}$/.test(locationId))
+        return yield* Effect.fail(new ImportError('Enter the GoHighLevel Location ID.', 400))
+    }
+    const conn: Connection = { key, ...(locationId ? { locationId } : {}) }
+    // One read-only request proves the key (and Location ID) before anything is stored.
+    if (source === 'highlevel')
+      yield* send('highlevel', key, '/contacts/search', {
+        body: { locationId, pageLimit: 1 },
+        need: scopes.highlevel.contacts,
+      })
+    else
+      yield* send('hubspot', key, '/crm/v3/objects/contacts', {
+        query: { limit: '1' },
+        need: scopes.hubspot.contacts,
+      })
+    yield* Fx.wait((yield* seal(env, secretNames[source], JSON.stringify(conn))).run())
+    return status(conn)
+  })
 }
 
-async function action(env: SourceEnv, input: Record<string, unknown>) {
-  const source = input.source
-  if (!isSource(source)) throw new HttpError(400, 'Choose GoHighLevel or HubSpot.')
-  const name = input.action
-  if (name === 'connect') return connect(env, source, input)
-  if (name === 'disconnect') {
-    await env.DB.prepare('DELETE FROM provider_credentials WHERE name=?').bind(secretNames[source]).run()
-    return status(null)
-  }
-  if (name === 'status') return status(await load(env, source))
-  if (name !== 'page' && name !== 'pipelines') throw new HttpError(400, 'Unknown import action.')
+function action(env: SourceEnv, input: Record<string, unknown>) {
+  return Effect.gen(function* () {
+    const source = input.source
+    if (!isSource(source)) return yield* new HttpError(400, 'Choose GoHighLevel or HubSpot.')
+    const name = input.action
+    if (name === 'connect') return yield* connect(env, source, input)
+    if (name === 'disconnect') {
+      yield* Fx.query(() =>
+        env.DB.prepare('DELETE FROM provider_credentials WHERE name=?').bind(secretNames[source]).run(),
+      )
+      return status(null)
+    }
+    if (name === 'status') return status(yield* load(env, source))
+    if (name !== 'page' && name !== 'pipelines') return yield* new HttpError(400, 'Unknown import action.')
 
-  const conn = await load(env, source)
-  if (!conn) throw new ImportError(`Connect ${labels[source]} first.`, 409)
-  if (input.locationId !== undefined && input.locationId !== null && input.locationId !== '' && input.locationId !== conn.locationId)
-    throw new ImportError('The Location ID does not match the connected account.', 400)
-  if (name === 'pipelines')
-    return { pipelines: source === 'highlevel' ? await highlevelPipelines(conn) : await hubspotPipelines(conn) }
+    const conn = yield* load(env, source)
+    if (!conn) return yield* Effect.fail(new ImportError(`Connect ${labels[source]} first.`, 409))
+    if (
+      input.locationId !== undefined &&
+      input.locationId !== null &&
+      input.locationId !== '' &&
+      input.locationId !== conn.locationId
+    )
+      return yield* Effect.fail(new ImportError('The Location ID does not match the connected account.', 400))
+    if (name === 'pipelines')
+      return {
+        pipelines: source === 'highlevel' ? yield* highlevelPipelines(conn) : yield* hubspotPipelines(conn),
+      }
 
-  const entity: Entity | undefined =
-    input.entity === undefined || input.entity === 'contacts' ? 'contacts' : input.entity === 'deals' ? 'deals' : undefined
-  if (!entity) throw new HttpError(400, 'Import contacts or deals.')
-  if (input.cursor !== undefined && (typeof input.cursor !== 'string' || input.cursor.length > 600)) throw badCursor()
-  const cursor = typeof input.cursor === 'string' && input.cursor ? input.cursor : undefined
-  if (source === 'highlevel')
-    return entity === 'contacts' ? highlevelContacts(conn, cursor) : highlevelDeals(conn, cursor)
-  return entity === 'contacts' ? hubspotContacts(conn, cursor) : hubspotDeals(conn, cursor)
+    const entity: Entity | undefined =
+      input.entity === undefined || input.entity === 'contacts'
+        ? 'contacts'
+        : input.entity === 'deals'
+          ? 'deals'
+          : undefined
+    if (!entity) return yield* new HttpError(400, 'Import contacts or deals.')
+    if (input.cursor !== undefined && (typeof input.cursor !== 'string' || input.cursor.length > 600))
+      return yield* Effect.fail(badCursor())
+    const cursor = typeof input.cursor === 'string' && input.cursor ? input.cursor : undefined
+    if (source === 'highlevel')
+      return yield* entity === 'contacts' ? highlevelContacts(conn, cursor) : highlevelDeals(conn, cursor)
+    return yield* entity === 'contacts' ? hubspotContacts(conn, cursor) : hubspotDeals(conn, cursor)
+  })
 }
 
-export async function importSourceRoute(request: Request, env: Env, auth: AuthContext): Promise<Response> {
-  requireSameOrigin(request)
-  if (new URL(request.url).pathname !== '/api/import/source') throw new HttpError(404, 'Endpoint not found.')
-  if (request.method !== 'POST') throw new HttpError(405, 'Use POST.')
-  if (auth.member.role !== 'admin') throw new HttpError(403, 'Administrator access required.')
-  const input = await readJsonObject(request, 4096)
-  try {
-    return json(await action(env as SourceEnv, input))
-  } catch (error) {
-    if (!(error instanceof ImportError)) throw error
+export function importSourceRoute(
+  request: Request,
+  env: Env,
+  auth: AuthContext,
+): Effect.Effect<Response, Fx.RequestError> {
+  return Effect.gen(function* () {
+    yield* Fx.validate(requireSameOrigin, request)
+    if (new URL(request.url).pathname !== '/api/import/source')
+      return yield* new HttpError(404, 'Endpoint not found.')
+    if (request.method !== 'POST') return yield* new HttpError(405, 'Use POST.')
+    if (auth.member.role !== 'admin') return yield* new HttpError(403, 'Administrator access required.')
+    const input = yield* Fx.wait(readJsonObject(request, 4096))
+    const importedResult = yield* Effect.result(
+      Effect.gen(function* () {
+        return json(yield* action(env as SourceEnv, input))
+      }),
+    )
+    if (Result.isSuccess(importedResult)) return importedResult.success
+    const error = importedResult.failure
+
+    if (!(error instanceof ImportError)) return yield* Effect.fail(Fx.failure(error))
     // The client's own cursor is returned with retryable failures so the import can resume exactly there.
     const cursor = typeof input.cursor === 'string' && input.cursor.length <= 600 ? input.cursor : undefined
     const retryable = error.status === 429 || error.status === 502
@@ -666,5 +840,5 @@ export async function importSourceRoute(request: Request, env: Env, auth: AuthCo
       error.status,
       error.retryAfter ? { 'Retry-After': String(error.retryAfter) } : undefined,
     )
-  }
+  })
 }

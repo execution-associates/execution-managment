@@ -1,3 +1,4 @@
+import * as Fx from './effects'
 import { it, expect, vi } from 'vitest'
 import { DatabaseSync } from 'node:sqlite'
 import { testDatabase } from './mail-fixture'
@@ -91,12 +92,12 @@ it('enforces Pipeline access, ownership, age and stage across the whole SQL tabl
     }
     const env = { DB: testDatabase(db) } as Env
     const req = new Request('https://example.org/api/briefing?days=7')
-    const rows = (await (await briefingRoute(req, env, auth)).json()) as Array<{ id: string }>
+    const rows = (await (await Fx.run(briefingRoute(req, env, auth))).json()) as Array<{ id: string }>
     expect(rows.length).toBe(10)
     expect(rows[0].id).toBe('d201')
     expect(JSON.stringify(rows)).not.toContain('private')
     await expect(
-      briefingRoute(req, env, { ...auth, member: { ...member, access: [] } }),
+      Fx.run(briefingRoute(req, env, { ...auth, member: { ...member, access: [] } })),
     ).rejects.toMatchObject({ status: 403 })
   } finally {
     db.close()
@@ -113,7 +114,7 @@ it('shares no CRM data when drafting a preference', async () => {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ provider: 'openrouter', briefing: true, message: 'Tasks first please' }),
     })
-    const response = await assistantRoute(
+    const response = await Fx.run(assistantRoute(
       request,
       { OPENROUTER_API_KEY: 'demo', OPENROUTER_MODEL: 'demo' } as unknown as Env,
       {
@@ -121,7 +122,7 @@ it('shares no CRM data when drafting a preference', async () => {
         member: { ...member, role: 'admin' },
         state: { ...auth.state, workspace: { ...workspace, company: 'Private business', members: [member] } },
       },
-    )
+    ))
     expect(await response.json()).toEqual({ policy: standard })
     expect(JSON.stringify(provider.mock.calls)).not.toMatch(/private/i)
   } finally {

@@ -14,23 +14,10 @@ import {
 } from 'lucide-react'
 import { agentKeys, agentRights, hasStudio } from './agent-permissions'
 import { newId, type Member, type PageProps, type Role, type Section } from './model'
-import { api, Avatar, CopyButton, Modal, PageHeader, sections } from './ui'
+import { http, run } from './client'
+import { Empty, Invitation, InvitationResult, InvitesResult } from './contracts'
+import { Avatar, CopyButton, Modal, PageHeader, sections } from './ui'
 import './modules/work.css'
-
-interface Invitation {
-  id: string
-  memberId: string
-  createdAt: string
-  expiresAt: string
-  usedAt?: string | null
-  revokedAt?: string | null
-}
-
-interface InvitationResult {
-  id: string
-  token: string
-  expiresAt: string
-}
 
 const primaryAdminId = 'administrator'
 const roles: Record<Role, string> = { admin: 'Administrator', manager: 'Manager', member: 'Member' }
@@ -89,7 +76,7 @@ export default function Team({ data, me, save, notify, demo }: PageProps) {
   useEffect(() => {
     if (demo || me.role !== 'admin' || busy) return
     let current = true
-    void api<{ invites: Invitation[] }>('invites')
+    void run(http.get(InvitesResult, 'invites'))
       .then((result) => {
         if (current) setInvites(result.invites)
       })
@@ -123,7 +110,7 @@ export default function Team({ data, me, save, notify, demo }: PageProps) {
     const now = new Date()
     const response = demo
       ? { id: newId(), token: '', expiresAt: new Date(now.getTime() + 72 * 60 * 60 * 1000).toISOString() }
-      : await api<InvitationResult>('invites', { memberId: member.id })
+      : await run(http.post(InvitationResult, 'invites', { memberId: member.id }))
     const created: Invitation = {
       id: response.id,
       memberId: member.id,
@@ -238,10 +225,13 @@ export default function Team({ data, me, save, notify, demo }: PageProps) {
         if (!(await changeActive(confirm.member, false))) return
       } else if (confirm.type === 'sessions') {
         if (!demo)
-          await api('members/' + encodeURIComponent(confirm.member.id) + '/sessions', undefined, 'DELETE')
+          await run(
+            http.delete(Empty, 'members/' + encodeURIComponent(confirm.member.id) + '/sessions'),
+          )
         notify(demo ? 'Session revocation simulated' : 'Sessions revoked')
       } else if (confirm.type === 'invite') {
-        if (!demo) await api('invites/' + encodeURIComponent(confirm.invite.id), undefined, 'DELETE')
+        if (!demo)
+          await run(http.delete(Empty, 'invites/' + encodeURIComponent(confirm.invite.id)))
         setInvites((previous) =>
           previous.map((invite) =>
             invite.id === confirm.invite.id ? { ...invite, revokedAt: new Date().toISOString() } : invite,

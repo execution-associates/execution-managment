@@ -17,7 +17,7 @@ export type VoiceInfo = {
   }
   calls: number
   transfers: number
-  last?: number
+  last?: number | null
 }
 export const voiceOptions = ['browser', 'twilio', 'vonage'] as const
 export const voiceLinks = {

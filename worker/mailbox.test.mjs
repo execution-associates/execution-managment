@@ -1,3 +1,4 @@
+import * as Fx from './effects'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -22,7 +23,7 @@ afterEach(() => {
 async function page(query = {}, member = admin) {
   const url = new URL('https://example.org/api/mail')
   url.search = new URLSearchParams(query)
-  return (await mailboxRoute(new Request(url), { DB }, { member })).json()
+  return (await Fx.run(mailboxRoute(new Request(url), { DB }, { member }))).json()
 }
 
 function mail(id, time, member = admin, sent = false, channel) {

@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Download } from 'lucide-react'
 import type { FileEntry, PageProps } from '../model'
-import { api, sessionFetch } from '../ui'
+import { binaryResponse, http, run, sendResponse } from '../client'
+import { DriveListing, FileWriteResult } from '../contracts'
 import Office, { type Session } from './Office'
 import { officeLimit, reopenOffice, type OfficeKind } from './office-format'
 import './office.css'
@@ -13,12 +14,6 @@ function blank(kind: OfficeKind): Session {
   return kind === 'docx'
     ? { name: 'Untitled document', data: { kind, paragraphs: [{ style: 'p', runs: [] }] }, existing: false }
     : { name: 'Untitled spreadsheet', data: { kind, cells: {} }, existing: false }
-}
-
-async function checkResponse(response: Response, fallback: string) {
-  if (response.ok) return
-  const body = (await response.json().catch(() => null)) as { error?: string } | null
-  throw Error(typeof body?.error === 'string' ? body.error : fallback)
 }
 
 // The shell keys this component by route. Keep the revision that we opened or
@@ -53,8 +48,9 @@ export default function OfficePage({
         throw Error('Open this file from Files to use the right editor.')
       if (initial.size > officeLimit)
         throw Error('This editor supports files up to 2 MB. Download to open in another application.')
-      const response = await sessionFetch(url, { signal: controller.signal })
-      await checkResponse(response, 'Could not open this file.')
+      const response = await run(
+        binaryResponse(url, { signal: controller.signal }, 'Could not open this file.'),
+      )
       const content = reopenOffice(await response.arrayBuffer(), kind)
       if (!controller.signal.aborted) {
         const fileVersion = response.headers.get('X-File-Version')
@@ -79,9 +75,14 @@ export default function OfficePage({
       if (version.fileVersion) form.append('expectedVersion', version.fileVersion)
     } else form.append('shared', String(!version.file && !copy && shared))
     const path = replace ? '/api/files/' + encodeURIComponent(replace.id) + '/replace' : '/api/files'
-    const response = await sessionFetch(path, { method: 'POST', body: form })
-    await checkResponse(response, 'Could not save. Download a copy before closing.')
-    const result: { file: FileEntry; revision: number; fileVersion?: string } = await response.json()
+    const result = await run(
+      sendResponse(
+        FileWriteResult,
+        path,
+        { method: 'POST', body: form },
+        'Could not save. Download a copy before closing.',
+      ),
+    )
     if (
       !result.file?.id ||
       result.file.ownerId !== me.id ||
@@ -93,7 +94,14 @@ export default function OfficePage({
     history.replaceState(null, '', '#office/' + kind + '/' + encodeURIComponent(result.file.id))
     if (!version.file && folderId) {
       try {
-        await api('drive', { action: 'file', fileId: result.file.id, folderId, starred: false })
+        await run(
+          http.post(DriveListing, 'drive', {
+            action: 'file',
+            fileId: result.file.id,
+            folderId,
+            starred: false,
+          }),
+        )
       } catch {
         notify('Your file was saved. Check My Drive before moving it into the folder.')
       }

@@ -1,3 +1,4 @@
+import * as Fx from './effects'
 import { mkdtempDisposableSync, readdirSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -105,11 +106,11 @@ describe.each(['VM SQLite', 'Cloudflare D1'])('Personal drive on %s', (adapter) 
             body: JSON.stringify(input),
           },
     )
-    const response = await driveRoute(
+    const response = await Fx.run(driveRoute(
       request,
       { DB },
       { member, state: snapshot, sessionHash: member.id + '-hash' },
-    )
+    ))
     expect(response.status).toBe(200)
     expect(response.headers.get('Cache-Control')).toBe('no-store')
     return response.json()

@@ -15,8 +15,26 @@ beforeEach(async () => {
   await initializeWorkspace(env)
   const state = await requireWorkspace(env)
   auth = { state, member: state.workspace.members[0] }
-  const contact = { id: 'client', name: 'Iris', company: 'Co', email: 'iris@example.test' }
-  const deal = { id: 'deal', contactId: 'client', ownerId: auth.member.id, title: 'Service', value: 100 }
+  const contact = {
+    id: 'client',
+    name: 'Iris',
+    company: 'Co',
+    email: 'iris@example.test',
+    phone: '',
+    smsConsent: false,
+    emailConsent: false,
+    notes: '',
+  }
+  const deal = {
+    id: 'deal',
+    contactId: 'client',
+    ownerId: auth.member.id,
+    title: 'Service',
+    value: 100,
+    stageId: 'service',
+    updatedAt: date(),
+    notes: '',
+  }
   await env.DB.batch([
     env.DB.prepare('INSERT INTO crm_contacts(id,data,updated) VALUES (?,?,?)').bind(
       contact.id,

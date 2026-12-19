@@ -57,6 +57,32 @@ afterEach(() => {
   env.DB.close()
   rmSync(dir, { recursive: true, force: true })
 })
+it('distinguishes a rejected write from an unavailable database without leaking SQL', async () => {
+  const cookie = session(await login({ token: env.ADMIN_TOKEN }))
+  const { workspace: document, revision } = await (await workspace(cookie)).json()
+  const response = await runtime.fetch(
+    new Request(origin + '/api/workspace', {
+      method: 'PUT',
+      headers: { origin, cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        revision,
+        workspace: { ...document, members: [{ ...document.members[0], role: 'owner' }] },
+      }),
+    }),
+    env,
+    {},
+  )
+  expect(response.status).toBe(400)
+  expect(await (await workspace(cookie)).json()).toMatchObject({ revision, workspace: document })
+
+  // Simulate an incomplete migration in this test's disposable SQLite database.
+  await env.DB.prepare('ALTER TABLE member_sessions RENAME TO unavailable_sessions').run()
+  const unavailable = await workspace(cookie)
+  expect(unavailable.status).toBe(503)
+  expect(unavailable.headers.get('Retry-After')).toBe('1')
+  expect(await unavailable.json()).toEqual({ error: 'Database temporarily unavailable.' })
+})
+
 it('creates one private file only with an explicit destination and prints no password', async () => {
   const run = (...args) =>
     spawnSync(process.execPath, ['scripts/first-access.mjs', origin, email, ...args], {

@@ -1,10 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
-import { api } from './ui'
-import type { Policy } from './briefing'
-import type { Question } from './reports/operations'
-import type { Card } from './reports/spec'
+import { Effect } from 'effect'
+import { http, run } from './client'
+import {
+  AssistantClientStatus,
+  AssistantStatus,
+  AssistantTurnId,
+  DraftAnswer,
+  DraftAnswerResponse,
+  Ok,
+} from './contracts'
 
-type Answer = { query?: Question; report?: Card; policy?: Policy }
 export function useDraft(enabled: boolean) {
   const [clients, setClients] = useState<string[]>([])
   const active = useRef<AbortController | null>(null)
@@ -15,23 +20,23 @@ export function useDraft(enabled: boolean) {
     if (!enabled) return
     const controller = new AbortController()
     const { signal } = controller
-    void Promise.all([
-      api<{ client: string; online: boolean }>('assistant/client', undefined, 'GET', signal).catch(
-        () => null,
-      ),
-      api<{ connections: Record<string, { configured: boolean }> }>(
-        'assistant',
-        undefined,
-        'GET',
-        signal,
-      ).catch(() => null),
-    ]).then(([cli, status]) => {
-      if (!signal.aborted)
-        setClients([
-          ...(cli?.online && ['claude', 'codex'].includes(cli.client) ? [cli.client] : []),
-          ...['openrouter', 'cheaperinference'].filter((k) => status?.connections?.[k]?.configured),
+    void run(
+      Effect.gen(function* () {
+        const [cli, status] = yield* Effect.all([
+          http
+            .get(AssistantClientStatus, 'assistant/client', signal)
+            .pipe(Effect.orElseSucceed(() => null)),
+          http.get(AssistantStatus, 'assistant', signal).pipe(Effect.orElseSucceed(() => null)),
         ])
-    })
+        if (!signal.aborted)
+          setClients([
+            ...(cli?.online && cli.client && ['claude', 'codex'].includes(cli.client) ? [cli.client] : []),
+            ...(['openrouter', 'cheaperinference'] as const).filter(
+              (k) => status?.connections[k]?.configured,
+            ),
+          ])
+      }),
+    )
     return () => {
       controller.abort()
       cancel()
@@ -41,35 +46,53 @@ export function useDraft(enabled: boolean) {
     provider: string,
     kind: 'briefing' | 'report' | 'operations',
     message: string,
-  ): Promise<Answer> {
+  ): Promise<DraftAnswer> {
     if (!clients.includes(provider)) throw Error('Connect AI and choose a provider first.')
     cancel()
     const controller = new AbortController()
     active.current = controller
     const { signal } = controller
     let id = ''
-    try {
-      if (provider !== 'claude' && provider !== 'codex')
-        return await api<Answer>('assistant', { provider, message, [kind]: true }, 'POST', signal)
+    const program = Effect.gen(function* () {
+      if (provider !== 'claude' && provider !== 'codex') {
+        return yield* http.post(
+          DraftAnswer,
+          'assistant',
+          { provider, message, [kind]: true },
+          signal,
+        )
+      }
       const live = { client: provider }
-      id = (await api<{ id: string }>('assistant/live', { ...live, action: 'ask', kind, message })).id
+      const asked = yield* http.post(
+        AssistantTurnId,
+        'assistant/live',
+        { ...live, action: 'ask', kind, message },
+        signal,
+      )
+      id = asked.id
       for (let n = 0; n < 60 && !signal.aborted; n++) {
-        await new Promise((resolve) => setTimeout(resolve, 2000))
+        yield* Effect.sleep(2000)
         if (signal.aborted) break
-        const data = await api<{ answer?: Answer }>(
+        const data = yield* http.post(
+          DraftAnswerResponse,
           'assistant/live',
           { ...live, action: 'poll', id },
-          'POST',
           signal,
         )
         if (data.answer) return data.answer
       }
-      throw Error('No CLI reply after two minutes. Check the runner.')
-    } catch (e) {
+      return yield* Effect.fail(new Error('No CLI reply after two minutes. Check the runner.'))
+    })
+    try {
+      return await run(program)
+    } catch (error) {
       if (signal.aborted) throw Error('Draft cancelled.')
-      throw e
+      throw error
     } finally {
-      if (id) void api('assistant/live', { client: provider, action: 'cancel', id }).catch(() => {})
+      if (id)
+        void run(
+          http.post(Ok, 'assistant/live', { client: provider, action: 'cancel', id }),
+        ).catch(() => {})
       if (active.current === controller) active.current = null
     }
   }

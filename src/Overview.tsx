@@ -1,7 +1,9 @@
 import { useEffect, useState, lazy, Suspense } from 'react'
 import { ArrowUpRight, Check, ChevronLeft, ChevronRight, Mail, MessageSquare, Plus } from 'lucide-react'
 import type { Message, PageProps, Section } from './model'
-import { api, dayKey, initials, money } from './ui'
+import { http, run } from './client'
+import { MailPage } from './contracts'
+import { dayKey, initials, money } from './ui'
 import { has, metrics, panels, type MetricKey } from './dashboard'
 import { useDashboard } from './DashboardTools'
 import './overview.css'
@@ -19,7 +21,7 @@ function useRecentMessages({ data, demo, me }: Pick<PageProps, 'data' | 'demo' |
   useEffect(() => {
     if (demo || !enabled) return
     let active = true
-    void api<{ messages: Message[] }>('mail?folder=messages&channel=all')
+    void run(http.get(MailPage, 'mail?folder=messages&channel=all'))
       .then(({ messages }) => {
         if (active) setResult(messages.slice(0, 6))
       })

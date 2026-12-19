@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { ArrowUpRight, UploadCloud, Globe2, Code2, Sparkles, PanelsTopLeft } from 'lucide-react'
-import { api, CopyButton, Modal } from './ui'
+import { http, run } from './client'
+import { WebsitePagesListing, WebsiteReadResult } from './contracts'
+import { CopyButton, Modal } from './ui'
 import { agentBrief, catalog } from './module-catalog'
 import { AgentLinks } from './Marketplace'
 import type { WebsiteDraft } from './website-template'
@@ -17,10 +19,7 @@ export type PageChoice = {
   >
   tab?: 'Content' | 'Bookings' | 'Domains' | 'Lead routing' | 'Edit with AI' | 'GitHub'
 }
-interface Listing {
-  home: string
-  pages: { id: string; headline: string; publishedAt: string | null; leads: number; pending: number }[]
-}
+type Listing = WebsitePagesListing
 const paths = [
   ['site', 'Start fresh'],
   ['migration', 'Bring my site'],
@@ -86,7 +85,7 @@ export default function WebsiteHome({
   const [imported, loaded] = useState<Awaited<ReturnType<typeof readExport>>>()
   useEffect(() => {
     if (!demo)
-      void api<Listing>('website/pages')
+      void run(http.get(WebsitePagesListing, 'website/pages'))
         .then(show)
         .catch((e) => fail(e.message))
   }, [demo])
@@ -117,7 +116,7 @@ export default function WebsiteHome({
     fail('')
     loaded(undefined)
     try {
-      const { html } = await api<{ html: string }>('website/read', { url: url.href })
+      const { html } = await run(http.post(WebsiteReadResult, 'website/read', { url: url.href }))
       loaded(await readExport(new File([html], 'public.html', { type: 'text/html' })))
     } catch (e) {
       fail((e as Error).message)

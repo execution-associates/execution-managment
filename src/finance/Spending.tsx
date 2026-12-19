@@ -1,7 +1,20 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { ArrowLeft, ArrowRight, CheckCircle2, FileDown, Landmark, Receipt, Upload } from 'lucide-react'
 import type { PageProps } from '../model'
-import { api, dayKey, Modal, sessionFetch } from '../ui'
+import { http, run, sendResponse } from '../client'
+import {
+  LedgerAccounts,
+  SpendingAccepted,
+  SpendingCandidates,
+  SpendingImported,
+  SpendingList,
+  SpendingReconciled,
+  SpendingSaved,
+  type LedgerAccount as Account,
+  type SpendingCandidate as Candidate,
+  type SpendingRow as Row,
+} from '../contracts'
+import { dayKey, Modal } from '../ui'
 import { bankCsv, usdCents, type BankInput } from './bank-csv'
 import './spending.css'
 
@@ -11,27 +24,7 @@ type Props = PageProps & {
   revision: number
   onChange: () => void
 }
-type Row = {
-  id: string
-  date: string
-  cents: number
-  vendor?: string
-  category?: string
-  projectId?: string
-  memo?: string
-  receipt?: number
-  reason?: string
-  reversedOn?: string
-  account?: string
-  description?: string
-  reference?: string
-  eventId?: string
-  entryId?: string
-  posted?: string
-}
 type List<T> = { rows: T[]; more: boolean }
-type Candidate = { id: string; date: string; source: string; memo: string }
-type Account = { name: string; type: string; code: string }
 type Action = { kind: 'expense' | 'import' } | { kind: 'reverse' | 'match' | 'unmatch'; row: Row }
 type Preview = { account: string; rows: BankInput[]; accepted: Set<number> }
 const path = 'finance/spending/'
@@ -87,7 +80,7 @@ function EntryDialog({
   useEffect(() => {
     let active = true
     if (kind === 'expense')
-      api<{ accounts: Account[] }>('finance/ledger/accounts')
+      void run(http.get(LedgerAccounts, 'finance/ledger/accounts'))
         .then((result) => {
           if (active) setAccounts(result.accounts.filter((a) => a.type === 'expense'))
         })
@@ -96,7 +89,7 @@ function EntryDialog({
         })
     if (kind === 'match') {
       setOptions(undefined)
-      api<List<Candidate>>(path + 'matches?id=' + row!.id + '&offset=' + offset)
+      void run(http.get(SpendingCandidates, path + 'matches?id=' + row!.id + '&offset=' + offset))
         .then((r) => {
           if (active) setOptions(r)
         })
@@ -134,12 +127,15 @@ function EntryDialog({
           const body = new FormData()
           body.append('expense', JSON.stringify(expense))
           body.append('receipt', receipt)
-          const result = await sessionFetch('/api/' + path + 'expenses', { method: 'POST', body })
-          if (!result.ok) {
-            const details = (await result.json().catch(() => ({}))) as { error?: string }
-            throw new Error(details.error || 'Unable to save the receipt.')
-          }
-        } else await api(path + 'expenses', expense)
+          await run(
+            sendResponse(
+              SpendingSaved,
+              '/api/' + path + 'expenses',
+              { method: 'POST', body },
+              'Unable to save the receipt.',
+            ),
+          )
+        } else await run(http.post(SpendingSaved, path + 'expenses', expense))
         done('Expense posted to the ledger.')
       } else if (kind === 'import') {
         if (!preview) {
@@ -148,24 +144,30 @@ function EntryDialog({
             throw new Error('Choose a CSV up to 1 MB.')
           const account = value('account'),
             rows = bankCsv(await file.text())
-          const { accepted } = await api<{ accepted: number[] }>(path + 'preview', { account, rows })
+          const { accepted } = await run(
+            http.post(SpendingAccepted, path + 'preview', { account, rows }),
+          )
           setPreview({ account, rows, accepted: new Set(accepted) })
         } else {
-          const { added, skipped } = await api<{ added: number; skipped: number }>(path + 'import', {
-            account: preview.account,
-            rows: preview.rows,
-          })
+          const { added, skipped } = await run(
+            http.post(SpendingImported, path + 'import', {
+              account: preview.account,
+              rows: preview.rows,
+            }),
+          )
           done(added + ' imported · ' + skipped + ' duplicates skipped.')
         }
       } else if (kind === 'reverse') {
-        await api(path + 'void', { id: row!.id, date: value('date'), reason: value('reason') })
+        await run(http.post(SpendingSaved, path + 'void', { id: row!.id, date: value('date'), reason: value('reason') }))
         done('Expense reversed. The original and reversal remain in the journal.')
       } else {
-        await api(path + kind, {
-          id: row!.id,
-          entryId: kind === 'match' ? value('entryId') : row!.entryId,
-          eventId: row!.eventId,
-        })
+        await run(
+          http.post(SpendingReconciled, path + kind, {
+            id: row!.id,
+            entryId: kind === 'match' ? value('entryId') : row!.entryId,
+            eventId: row!.eventId,
+          }),
+        )
         done(kind === 'match' ? 'Transaction matched.' : 'Transaction unmatched.')
       }
     } catch (e) {
@@ -424,11 +426,12 @@ export default function Spending({ mode, canWrite, revision, onChange, data, not
     setError('')
     const timer = setTimeout(
       () => {
-        api<List<Row>>(
-          path + mode + '?' + new URLSearchParams({ offset: String(offset), state, q: query.trim() }),
-          undefined,
-          'GET',
-          controller.signal,
+        void run(
+          http.get(
+            SpendingList,
+            path + mode + '?' + new URLSearchParams({ offset: String(offset), state, q: query.trim() }),
+            controller.signal,
+          ),
         )
           .then((r) => {
             if (!controller.signal.aborted) set(r)

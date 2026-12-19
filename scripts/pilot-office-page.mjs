@@ -1,7 +1,7 @@
 // Intercepted browser pilot. No server, accounts, credentials or real files.
 import assert from 'node:assert/strict'
 import { build } from 'esbuild'
-import { chromium } from 'playwright-core'
+import { launchChromium } from './pilot-lib.mjs'
 
 const { outputFiles } = await build({
   stdin: {
@@ -34,7 +34,7 @@ const { outputFiles } = await build({
   external: ['/coast.webp', '/mark.png'],
 })
 
-const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_PATH })
+const browser = await launchChromium()
 try {
   const page = await browser.newPage()
   page.setDefaultTimeout(6000)
@@ -88,6 +88,7 @@ try {
             type: file.type,
             size: file.size,
             ownerId: member,
+            createdAt: prev?.createdAt ?? new Date().toISOString(),
             shared: prev?.shared ?? form.get('shared') === 'true',
           }
           contents.set(entry.id, Buffer.from(await file.arrayBuffer()))

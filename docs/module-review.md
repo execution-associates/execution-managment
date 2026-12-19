@@ -21,6 +21,6 @@ The review used synthetic records, temporary VM databases, emulated Cloudflare b
 
 ## Verification and rollout
 
-Run `npm run pilot` with a headless Chromium installation, then `npx wrangler deploy --dry-run`. The full pilot passed locally. The pilot uses simulated remote services. Cloudflare D1 and R2 were emulated locally, including ranged video playback requests.
+Run `npm run pilot` with a headless Chromium installation. The pilot uses simulated remote services. Cloudflare D1 and R2 are emulated locally, including ranged video playback requests. To exercise the local Alchemy stack, follow the [Cloudflare rehearsal](cloudflare.md#3-rehearse-locally).
 
 Back up the database and storage before rollout. Apply migrations **0016–0021** and the route and webhook changes in [Deployment](../DEPLOYMENT.md). New Google or GitHub credentials belong in the relevant connection screens. Keep separate test and production credentials. Test one controlled delivery per enabled integration before turning on unattended automation.

@@ -2,6 +2,7 @@ import { isDirect } from './providers'
 import { useDealPicker } from './deal-picker'
 import Updates from './Updates'
 import { useEffect, useState } from 'react'
+import { Effect } from 'effect'
 import {
   ArrowUpRight,
   Bot,
@@ -20,7 +21,9 @@ import {
 } from 'lucide-react'
 import { checkoutLinkUsable, type PageProps } from './model'
 import { searchDestination } from './workspace-search'
-import { api, CopyButton, Field, FormActions, Modal, PageHeader, money } from './ui'
+import { http, run } from './client'
+import { IntegrationStatus, StorageStatus as StorageStatusSchema, UrlResult } from './contracts'
+import { CopyButton, Field, FormActions, Modal, PageHeader, money } from './ui'
 import { names, type Provider, type Status } from './providers'
 import Diagnostics from './Diagnostics'
 import { AIConnections, hostedDemo, type Connection } from './AIConnections'
@@ -78,10 +81,12 @@ export default function Settings({
   async function load() {
     if (demo || me.role !== 'admin') return
     try {
-      const [status, secrets] = await Promise.all([
-        api<Status>('integrations'),
-        api<StorageStatus>('providers/status'),
-      ])
+      const { status, secrets } = await run(
+        Effect.all({
+          status: http.get(IntegrationStatus, 'integrations'),
+          secrets: http.get(StorageStatusSchema, 'providers/status'),
+        }),
+      )
       setInfo(status)
       setVault(secrets)
     } catch (e) {
@@ -430,7 +435,9 @@ export function Payments({
                 e.preventDefault()
                 setBusy(true)
                 try {
-                  const link = await api<{ url: string }>('checkout', { dealId: id, amount: Number(amount) })
+                  const link = await run(
+                    http.post(UrlResult, 'checkout', { dealId: id, amount: Number(amount) }),
+                  )
                   setUrl(link.url)
                   await refresh()
                 } catch (e) {

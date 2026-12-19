@@ -1,7 +1,7 @@
 import { createElement, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Download, MailOpen } from 'lucide-react'
 import { attachmentName } from '../mail-attachments'
-import { sessionFetch } from '../ui'
+import { binaryResponse, run } from '../client'
 import type { Message } from '../model'
 import './mail.css'
 
@@ -70,8 +70,13 @@ function formattedMail(html: string): ReactNode {
 }
 
 async function readEmail(id: string, signal: AbortSignal) {
-  const response = await sessionFetch('/api/files/' + encodeURIComponent(id) + '?download=1', { signal })
-  if (!response.ok) throw new Error('Original email unavailable.')
+  const response = await run(
+    binaryResponse(
+      '/api/files/' + encodeURIComponent(id) + '?download=1',
+      { signal },
+      'Original email unavailable.',
+    ),
+  )
   const { default: PostalMime } = await import('postal-mime')
   const parsed = await PostalMime.parse(await response.arrayBuffer(), {
     maxNestingDepth: 20,
