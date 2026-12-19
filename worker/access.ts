@@ -124,7 +124,7 @@ const collections = {
   posts: shape({
     id: identifier,
     text,
-    platform: option('LinkedIn', 'Instagram', 'Facebook', 'TikTok', 'X'),
+    platform: option('LinkedIn', 'Instagram', 'Facebook', 'TikTok', 'X', 'Google Business Profile'),
     scheduledAt: text,
     status: option('draft', 'scheduled', 'publishing', 'published', 'failed', 'review'),
     fileId: text,

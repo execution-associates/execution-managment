@@ -96,7 +96,7 @@ export interface TikTokSettings {
 export interface SocialPost {
   id: string
   text: string
-  platform: 'LinkedIn' | 'Instagram' | 'Facebook' | 'TikTok' | 'X'
+  platform: 'LinkedIn' | 'Instagram' | 'Facebook' | 'TikTok' | 'X' | 'Google Business Profile'
   scheduledAt: string
   status: 'draft' | 'scheduled' | 'publishing' | 'published' | 'failed' | 'review'
   fileId: string

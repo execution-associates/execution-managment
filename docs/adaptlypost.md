@@ -12,7 +12,7 @@ Sources (read 2026-12-18): `https://adaptlypost.com/docs/` pages `introduction`,
 
 | Export | Behaviour |
 | --- | --- |
-| `listAccounts(key)` | Active Facebook Page, Instagram, TikTok and LinkedIn accounts, each with `provider: 'adaptlypost'`. |
+| `listAccounts(key)` | Active Facebook Page, Instagram, TikTok, LinkedIn, X and Google Business Profile accounts, each with `provider: 'adaptlypost'`. |
 | `preparePost(key, post)` | Validates the post, verifies the account ID and platform, runs the provider dry run, returns the request body. |
 | `submitPost(key, prepared, requestId)` | Rebuilds the body from allowed fields, creates the post, returns the remote post ID. |
 | `checkPost(key, id, post)` | Returns `publishing`, `published` or `review` for the submitted account. |
@@ -44,7 +44,7 @@ The create body holds exactly one destination:
 }
 ```
 
-- Facebook uses `pageIds`, Instagram uses `instagramConnectionIds`, LinkedIn uses `linkedinConnectionIds`.
+- Facebook uses `pageIds`, Instagram uses `instagramConnectionIds`, LinkedIn uses `linkedinConnectionIds`, X uses `twitterConnectionIds`, and Google Business Profile uses `googleBusinessConnectionIds`.
 - `contentType` is `TEXT`, `IMAGE` or `VIDEO`. Media posts add `mediaUrls` with the single `post.mediaUrl`.
 - `scheduledAt` is never sent, so AdaptlyPost publishes immediately. `timezone` is required by the API.
 - Only TikTok sends a per-platform config. AdaptlyPost defaults apply on the other networks.
@@ -58,6 +58,8 @@ send `X-Workspace-Id`; the key's default workspace is used.
 | --- | --- | --- |
 | Facebook Pages | Yes | Yes |
 | LinkedIn | Yes | Yes |
+| X | Yes | Yes |
+| Google Business Profile | Yes | One JPEG or PNG with text |
 | Instagram | No | Yes (required) |
 | TikTok | No | Video only |
 

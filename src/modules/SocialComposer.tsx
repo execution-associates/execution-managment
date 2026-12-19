@@ -294,6 +294,7 @@ export function SocialComposer({
           <option>Facebook</option>
           <option>TikTok</option>
           <option>X</option>
+          <option>Google Business Profile</option>
         </select>
       </label>
       {isSocialPlatform(post.platform) && (
@@ -355,6 +356,15 @@ export function SocialComposer({
           </a>
           .
         </small>
+      )}
+      {post.platform === 'Google Business Profile' && (
+        <small className="span-2">
+          Standard update for the selected business location. Add up to 1,500 characters and one optional JPEG
+          or PNG.
+        </small>
+      )}
+      {post.platform === 'X' && post.provider !== 'x' && (
+        <small className="span-2">Check your plan for X usage charges and posting limits.</small>
       )}
       {post.provider === 'instagram' && (
         <small className="span-2">

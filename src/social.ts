@@ -2,7 +2,8 @@ import { isDirect, directNetworks, type DirectNetwork } from './providers'
 import type { SocialPost } from './model'
 
 export const socialPlatforms = {
-  X: 'x',
+  X: 'twitter',
+  'Google Business Profile': 'googlebusiness',
   Instagram: 'instagram',
   TikTok: 'tiktok',
   Facebook: 'facebook',
@@ -36,13 +37,15 @@ export interface TikTokOptions {
 
 export const captionLimits = {
   X: 280,
+  'Google Business Profile': 1500,
   Instagram: 2200,
   TikTok: 2200,
   Facebook: 63206,
   LinkedIn: 3000,
 } as const
 const formats: Record<SocialPlatform, { image: string[]; video: string[] }> = {
-  X: { image: [], video: [] },
+  X: { image: ['jpg', 'jpeg', 'png'], video: ['mp4', 'mov'] },
+  'Google Business Profile': { image: ['jpg', 'jpeg', 'png'], video: [] },
   Instagram: { image: ['jpg', 'jpeg', 'png'], video: ['mov', 'mp4'] },
   TikTok: { image: ['jpg', 'jpeg', 'png', 'webp'], video: ['mov', 'mp4', 'webm'] },
   Facebook: { image: ['jpg', 'jpeg', 'png'], video: ['mov', 'mp4'] },
@@ -124,6 +127,29 @@ export function socialMediaType(platform: SocialPlatform, url: string): 'image' 
   if (formats[platform].video.includes(ext)) return 'video'
 }
 
+export function socialPermalink(value: unknown, platform: SocialPlatform) {
+  if (typeof value !== 'string' || value.length > 2048) return null
+  const url = URL.parse(value)
+  if (!url || url.protocol !== 'https:' || url.username || url.password || url.port) return null
+  const host = url.hostname
+  if (platform === 'Google Business Profile')
+    return [
+      'google.com',
+      'www.google.com',
+      'maps.google.com',
+      'business.google.com',
+      'posts.gle',
+      'maps.app.goo.gl',
+    ].includes(host)
+      ? url.href
+      : null
+  const domains = platform === 'X' ? ['x.com', 'twitter.com'] : [platform.toLowerCase() + '.com']
+  return domains.some((d) => host === d || host.endsWith('.' + d)) ||
+    (platform === 'Facebook' && host === 'fb.watch')
+    ? url.href
+    : null
+}
+
 export function socialPostError(
   post: SocialPost,
   blockedOrigins: (string | undefined)[] = [],
@@ -137,7 +163,9 @@ export function socialPostError(
       ? 'LinkedIn post text must contain 1 to 3,000 characters.'
       : undefined
   }
-  if (post.platform === 'X' && post.provider !== 'x') return 'Choose a direct X account.'
+  if (post.provider === 'x' && post.mediaUrl) return 'Direct X supports text only.'
+  if (post.platform === 'Google Business Profile' && !post.text.trim())
+    return 'Enter text for your Google Business Profile update.'
   if (isDirect(post.provider) && directNetworks[post.provider] !== post.platform)
     return 'Select the matching network.'
   if (!post.accountId) return 'Select a publishing account.'

@@ -1,5 +1,9 @@
 ﻿# Updating an existing CRM
 
+## v0.5.1 social publishing
+
+No new migrations since 0.5.0. In **Social calendar**, open **Connect accounts** or **Manage accounts** for pricing and a guided comparison. AdaptlyPost, RobinReach and Zernio can now show X accounts and Google Business Profile locations. Check which accounts are in scope for your API keys before granting Social access. Review X fees and the selected location before scheduling. Existing drafts and connections are unchanged. See [publishing options](social.md).
+
 ## v0.5.0 optional Finance
 
 Back up the database and stored files. Apply migrations 0029–0032 before deploying the Worker. VM startup applies the migrations. [Finance](finance.md) stays off until a workspace admin enables it. No historical activity is posted. Review permissions, opening balances and reports before using it for live bookkeeping.

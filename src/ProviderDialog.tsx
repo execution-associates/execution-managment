@@ -1,7 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
 import type { PageProps } from './model'
 import { api, CopyButton, Field, Modal } from './ui'
-import { isDirect, names, docs, providerGuide, providerFields, type Provider, type Status } from './providers'
+import {
+  publisherPrices,
+  type Publisher,
+  isDirect,
+  names,
+  docs,
+  providerGuide,
+  providerFields,
+  type Provider,
+  type Status,
+} from './providers'
 
 export type StorageStatus = {
   editable: boolean
@@ -128,6 +138,19 @@ export function ProviderDialog({ provider, me, demo, notify, initialVault, onClo
           <a className="link" target="_blank" rel="noreferrer" href={docs[provider][0]}>
             Open {provider === 'google' ? 'Google Cloud' : names[provider]} ↗
           </a>
+          {Object.hasOwn(publisherPrices, provider) && (
+            <>
+              {' '}
+              <a
+                className="link"
+                href={publisherPrices[provider as Publisher]}
+                target="_blank"
+                rel="noreferrer"
+              >
+                View pricing ↗
+              </a>
+            </>
+          )}
         </p>
         {['stripe', 'google'].includes(provider) && (
           <div className="copy-line">

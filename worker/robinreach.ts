@@ -1,6 +1,7 @@
 import type { SocialPost } from '../src/model'
 import {
   socialPostError,
+  socialPermalink,
   publicSocialMediaUrl,
   socialMediaType,
   type SocialAccount,
@@ -18,6 +19,8 @@ const leadMs = 2 * 60_000
 
 // RobinReach uses its own interaction defaults. Only explicitly confirmed, non-commercial video is eligible.
 const platforms = {
+  X: 'twitter',
+  'Google Business Profile': 'google_profile',
   TikTok: 'tiktok',
   Facebook: 'facebook',
   Instagram: 'instagram',
@@ -214,21 +217,6 @@ export async function submitPost(key: string, prepared: object, requestId: strin
   return String(id)
 }
 
-function permalink(value: unknown, platform: Platform) {
-  if (typeof value !== 'string' || value.length > 2048) return null
-  const url = URL.parse(value)
-  const host = platforms[platform] + '.com'
-  return url?.protocol === 'https:' &&
-    !url.username &&
-    !url.password &&
-    !url.port &&
-    (url.hostname === host ||
-      url.hostname.endsWith('.' + host) ||
-      (platform === 'Facebook' && url.hostname === 'fb.watch'))
-    ? url.href
-    : null
-}
-
 export async function checkPost(
   key: string,
   id: string,
@@ -267,7 +255,7 @@ export async function checkPost(
       'RobinReach is holding this post as a draft or for approval. Approve or publish it in RobinReach.',
     )
   if (state === 'published' || (state === null && data.status === 'published'))
-    return { status: 'published', url: permalink(profile.remote_post_url, platform), error: null }
+    return { status: 'published', url: socialPermalink(profile.remote_post_url, platform), error: null }
   if (
     (state === null || state === 'pending') &&
     ['scheduled', 'approved', 'publishing', 'processing', 'published'].includes(data.status as string)

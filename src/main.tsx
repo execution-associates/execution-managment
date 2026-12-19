@@ -170,15 +170,18 @@ function App() {
   const [siteAI, configureSiteAI] = useState(false)
   const [voicePrompt, setVoicePrompt] = useState('')
   const [siteMode, siteStart] = useState<'site' | 'migration' | 'landing'>('site')
-  const [brief, prepare] = useState({ text: '', advanced: false })
+  const [brief, prepare] = useState<{ text: string; advanced: boolean; preferConnected?: boolean }>({
+    text: '',
+    advanced: false,
+  })
   const [designerRequested, designer] = useState(false)
   useDiagnostics(section, !!snapshot && !demo)
   function edit(choice: PageChoice) {
     selectPage(choice)
     setOverlay('editor')
   }
-  function ask(text: string, slug = '', advanced = false) {
-    prepare({ text, advanced })
+  function ask(text: string, slug = '', advanced = false, preferConnected = false) {
+    prepare({ text, advanced, preferConnected })
     selectPage({ slug })
     setOverlay('assistant')
   }
@@ -587,7 +590,13 @@ function App() {
     Projects: <Projects {...props} openId={openId} />,
     Files: <Files {...props} openId={openId} revision={snapshot.revision} />,
     Inbox: <Inbox {...props} openId={openId} />,
-    Social: <Calendar {...props} openId={openId} />,
+    Social: (
+      <Calendar
+        {...props}
+        openId={openId}
+        askPublisher={hasStudio(me) ? (prompt) => ask(prompt, '', false, true) : undefined}
+      />
+    ),
     Calendar: <Calendar {...props} openId={openId} />,
     Workflows: (
       <Workflows
@@ -757,6 +766,7 @@ function App() {
             onClose={close}
             appearance={appearance}
             initialMessage={brief.text}
+            preferConnected={brief.preferConnected}
             initialConnection={overlay === 'assistant' ? undefined : overlay}
             advanced={brief.advanced}
             website={(copy) => (copy ? edit({ slug: choice.slug, copy }) : setOverlay('website'))}

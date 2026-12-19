@@ -3,6 +3,7 @@ import type { SocialPost } from '../src/model'
 import {
   socialPostError,
   tiktokVisibility,
+  socialPermalink,
   publicSocialMediaUrl,
   socialMediaType,
   type SocialAccount,
@@ -17,6 +18,8 @@ const dashboard = 'Check the AdaptlyPost dashboard.'
 
 // Consent is confirmed in the CRM. AdaptlyPost validates the destination before submission.
 const platforms = {
+  X: { name: 'TWITTER', ids: 'twitterConnectionIds', textOnly: true },
+  'Google Business Profile': { name: 'GOOGLE_BUSINESS', ids: 'googleBusinessConnectionIds', textOnly: true },
   TikTok: { name: 'TIKTOK', ids: 'tiktokConnectionIds', textOnly: false },
   Facebook: { name: 'FACEBOOK', ids: 'pageIds', textOnly: true },
   Instagram: { name: 'INSTAGRAM', ids: 'instagramConnectionIds', textOnly: false },
@@ -295,21 +298,6 @@ export async function submitPost(key: string, prepared: object, requestId: strin
   return id
 }
 
-function permalink(value: unknown, platform: Platform) {
-  if (typeof value !== 'string' || value.length > 2048) return null
-  const url = URL.parse(value)
-  const host = platform.toLowerCase() + '.com'
-  return url?.protocol === 'https:' &&
-    !url.username &&
-    !url.password &&
-    !url.port &&
-    (url.hostname === host ||
-      url.hostname.endsWith('.' + host) ||
-      (platform === 'Facebook' && url.hostname === 'fb.watch'))
-    ? url.href
-    : null
-}
-
 export async function checkPost(
   key: string,
   id: string,
@@ -341,7 +329,7 @@ export async function checkPost(
   if (destination.publishManually === true || destination.tiktokDraftFallback === true)
     return review('AdaptlyPost is waiting for this post to be published manually.')
   if (destination.status === 'PUBLISHED')
-    return { status: 'published', url: permalink(destination.postUrl, platform), error: null }
+    return { status: 'published', url: socialPermalink(destination.postUrl, platform), error: null }
   if (destination.status === 'FAILED' || data.status === 'FAILED' || data.status === 'PARTIAL_FAILURE')
     return review(
       'AdaptlyPost reports that publishing failed. Open the post in AdaptlyPost to review or retry it.',

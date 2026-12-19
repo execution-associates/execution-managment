@@ -77,10 +77,12 @@ export default function Assistant({
   appearance,
   website,
   initialMessage = '',
+  preferConnected = false,
   advanced = false,
   initialConnection,
 }: PageProps & {
   initialMessage?: string
+  preferConnected?: boolean
   advanced?: boolean
   initialConnection?: Connection
   onClose: () => void
@@ -153,6 +155,19 @@ export default function Assistant({
   const load = async () => {
     const value = await api<Status>('assistant')
     setStatus(value)
+    if (
+      admin &&
+      preferConnected &&
+      !hostedDemo &&
+      !initialConnection &&
+      !advanced &&
+      !sessionStorage.getItem(preference)
+    ) {
+      const active = (['openrouter', 'cheaperinference'] as const).find(
+        (k) => value.connections[k].configured,
+      )
+      if (active) setMode((prev) => (prev === 'guided' ? active : prev))
+    }
     if (
       !admin &&
       allowed(me, 'api') &&

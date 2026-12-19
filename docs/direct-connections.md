@@ -2,7 +2,11 @@
 
 An admin can open **Social calendar → Connect accounts** (or **Manage accounts**), **Inbox → Connect accounts**, or **Settings → Integrations**. Pick a connection and use **Copy AI setup instructions** for help. With a personal MCP key, an admin can grant the `integration_setup` read tool for the same guidance. It returns field names and setup instructions, never stored values.
 
-## Choose a TikTok publisher
+## Compare social publishing services
+
+AdaptlyPost, RobinReach and Zernio all support Facebook Pages, Instagram, LinkedIn, TikTok, X and Google Business Profile in the CRM. Use **Help me decide** for a guided comparison, or **Copy AI prompt** for another chat. The prompt includes the names of configured services, never connected account IDs or credentials. Check the linked plans for API access, profile limits and X fees. [Composio](https://composio.dev/pricing) supports LinkedIn text here.
+
+### TikTok differences
 
 Connect your TikTok profile in the service you choose. Check whether your plan includes API publishing, how many profiles it covers, and what it costs at your expected volume. Existing subscriptions can change which option costs least.
 

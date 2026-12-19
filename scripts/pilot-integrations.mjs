@@ -382,6 +382,37 @@ async function runPilot() {
     const viewport = page.viewportSize()
     await page.setViewportSize({ width: 375, height: 812 })
     await click('Connect accounts')
+    assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth))
+    await dialog.getByText(/all publish to .*Google Business Profile/).waitFor()
+    for (const name of ['AdaptlyPost', 'RobinReach', 'Zernio', 'Composio']) {
+      const link = dialog.getByRole('link', { name: name + ' pricing' })
+      assert.match(await link.getAttribute('href'), /^https:\/\/[^/]+\/pricing/)
+    }
+    await dialog.getByText('Compare supported post formats').click()
+    await dialog.getByText(/All three support TikTok video/).waitFor()
+    await page.route(
+      '**/api/assistant',
+      (route) =>
+        route.fulfill({
+          json: {
+            editable: true,
+            pair: false,
+            connections: {
+              openrouter: { configured: true, model: 'synthetic', saved: true },
+              cheaperinference: { configured: false, model: '', saved: false },
+            },
+          },
+        }),
+      { times: 1 },
+    )
+    await click('Help me decide', dialog)
+    await button('Manage connection', dialog).waitFor()
+    assert.equal(await dialog.locator('.studio-tools select').first().inputValue(), 'openrouter')
+    const comparison = await page.getByLabel('Message AI studio').inputValue()
+    assert.match(comparison, /X and Google Business Profile/)
+    assert.match(comparison, /Wait for my answers/)
+    await click('Close', dialog)
+    await click('Connect accounts')
     await click('Zernio', dialog)
     await dialog.locator('input[name="ZERNIO_API_KEY"]').waitFor()
     assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth))

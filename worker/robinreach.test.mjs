@@ -34,6 +34,7 @@ it('lists only supported, well-formed accounts over the fixed endpoint',async()=
   {provider:'robinreach',id:'102',platform:'LinkedIn',label:'Northwind LinkedIn'},
   {provider:'robinreach',id:'103',platform:'Facebook',label:'103'},
   {provider:'robinreach',id:'104',platform:'TikTok',label:'Northwind TikTok'},
+  {provider:'robinreach',id:'105',platform:'X',label:'Northwind X'},
  ])
  const {url,init}=calls[0]
  expect(url).toBe(base+'/social_profiles')
@@ -67,8 +68,8 @@ it('verifies the account ID and platform before preparing a text post',async()=>
  expect((await failure(preparePost(key,post()))).status).toBe(400)
 })
 
-it('rejects unconfirmed TikTok posts and unsupported X posts',async()=>{
- for(const patch of [{platform:'TikTok',accountId:'104'},{platform:'X',accountId:'105'}])
+it('rejects unconfirmed TikTok posts and unsupported networks',async()=>{
+ for(const patch of [{platform:'TikTok',accountId:'104'},{platform:'Unsupported',accountId:'105'}])
   expect((await failure(preparePost(key,post(patch)))).status).toBe(400)
  expect(calls).toHaveLength(0)
 })
@@ -166,7 +167,7 @@ it('reports publishing, published and review states for the submitted profile on
   expect(result.error).not.toContain('private detail')
  }
  const before=calls.length
- for(const [id,patch] of [['../brands',{}],['0',{}],['42',{platform:'X'}]])
+ for(const [id,patch] of [['../brands',{}],['0',{}],['42',{platform:'Unsupported'}]])
   expect((await failure(checkPost(key,id,post(patch)))).name).toBe('ProviderError')
  expect(calls).toHaveLength(before)
 })

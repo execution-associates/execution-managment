@@ -12,7 +12,8 @@ import {
 } from 'lucide-react'
 import { newId, type CalendarEvent, type PageProps, type SocialPost } from '../model'
 import { ProviderDialog, useIntegrationStatus } from '../ProviderDialog'
-import { directKeys, names, type Provider } from '../providers'
+import { directKeys, type Provider } from '../providers'
+import PublishingConnections from './PublishingConnections'
 import {
   hostedSocialMediaId,
   isSocialPlatform,
@@ -44,7 +45,7 @@ const postStatuses: Record<SocialPost['status'], { label: string; tone: string }
 }
 
 type Entry = { type: 'event'; value: CalendarEvent } | { type: 'post'; value: SocialPost }
-type CalendarProps = PageProps & { openId?: string }
+type CalendarProps = PageProps & { openId?: string; askPublisher?: (prompt: string) => void }
 
 function localInput(value: string) {
   if (!value) return ''
@@ -103,7 +104,17 @@ const demoAccounts = (Object.keys(socialPlatforms) as SocialAccount['platform'][
   label: 'Sample ' + platform,
 }))
 
-function CalendarScreen({ data, me, save, refresh, section, demo, openId, notify }: CalendarProps) {
+function CalendarScreen({
+  data,
+  me,
+  save,
+  refresh,
+  section,
+  demo,
+  openId,
+  notify,
+  askPublisher,
+}: CalendarProps) {
   const social = section === 'Social'
   const today = new Date()
   const initialEvent = social ? undefined : data.events.find((event) => event.id === openId)
@@ -867,51 +878,13 @@ function CalendarScreen({ data, me, save, refresh, section, demo, openId, notify
         </Modal>
       )}
       {connecting === 'choose' && (
-        <Modal title="Publishing connections" onClose={() => setConnecting(null)}>
-          <div className="stack">
-            <p>
-              Choose a service for TikTok or multiple profiles, or connect directly with credentials from each
-              network. Choose the account on each post.
-            </p>
-            <h3>Publishing services</h3>
-            <div className="result-list">
-              {(['adaptlypost', 'robinreach', 'zernio', 'composio'] as const).map((key) => (
-                <button key={key} aria-label={names[key]} onClick={() => setConnecting(key)}>
-                  <Network size={16} />
-                  {names[key]}
-                  <small>
-                    {status?.configured[key]
-                      ? 'Manage'
-                      : key === 'composio'
-                        ? 'LinkedIn text'
-                        : key === 'zernio'
-                          ? 'TikTok photos & video'
-                          : 'TikTok video'}
-                  </small>
-                </button>
-              ))}
-            </div>
-            <h3>Connect directly</h3>
-            <div className="result-list">
-              {directKeys.map((key) => (
-                <button key={key} aria-label={names[key]} onClick={() => setConnecting(key)}>
-                  <Network size={16} />
-                  {names[key]}
-                  <small>
-                    {status?.configured[key]
-                      ? 'Manage'
-                      : {
-                          instagram: 'JPEG & Reels',
-                          facebook: 'Text & photos',
-                          linkedin: 'Text',
-                          x: 'Text',
-                        }[key]}
-                  </small>
-                </button>
-              ))}
-            </div>
-          </div>
-        </Modal>
+        <PublishingConnections
+          status={status}
+          demo={demo}
+          choose={setConnecting}
+          close={() => setConnecting(null)}
+          ask={askPublisher}
+        />
       )}
       {connecting && connecting !== 'choose' && (
         <ProviderDialog

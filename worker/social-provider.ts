@@ -1,5 +1,6 @@
 import type { SocialPost } from '../src/model'
 import {
+  socialPermalink,
   publicSocialMediaUrl,
   socialMediaType,
   socialPlatforms,
@@ -68,7 +69,7 @@ function socialAccount(value: unknown): SocialAccount | undefined {
   const platform = (Object.keys(socialPlatforms) as SocialPlatform[]).find(
     (name) => socialPlatforms[name] === value.platform,
   )
-  if (!platform || platform === 'X') return
+  if (!platform) return
   return {
     id: value.id,
     platform,
@@ -82,9 +83,7 @@ export async function listZernioAccounts(env: ProviderEnv): Promise<SocialAccoun
   const query = new URLSearchParams({
     limit: '100',
     status: 'connected',
-    platforms: Object.values(socialPlatforms)
-      .filter((p) => p !== 'x')
-      .join(','),
+    platforms: Object.values(socialPlatforms).join(','),
   })
   for (let page = 0; page < 10; page++) {
     const data = await zernio(env, '/accounts?' + query)
@@ -214,21 +213,6 @@ export async function submitZernioPost(env: ProviderEnv, body: object, key: stri
   return data.id
 }
 
-function permalink(value: unknown, platform: SocialPlatform) {
-  if (typeof value !== 'string') return null
-  const url = URL.parse(value)
-  const host = platform.toLowerCase() + '.com'
-  return url?.protocol === 'https:' &&
-    !url.username &&
-    !url.password &&
-    !url.port &&
-    (url.hostname === host ||
-      url.hostname.endsWith('.' + host) ||
-      (platform === 'Facebook' && url.hostname === 'fb.watch'))
-    ? url.href
-    : null
-}
-
 export async function checkZernioPost(
   env: ProviderEnv,
   id: string,
@@ -257,7 +241,7 @@ export async function checkZernioPost(
   if (destination?.status === 'published')
     return {
       status: 'published',
-      url: permalink(destination.platformPostUrl, platform as SocialPlatform),
+      url: socialPermalink(destination.platformPostUrl, platform as SocialPlatform),
       error: null,
     }
   return {

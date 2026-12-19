@@ -128,7 +128,7 @@ it('rejects unsupported posts before contacting AdaptlyPost', async () => {
   const calls = mock({})
   for (const patch of [
     { platform: 'TikTok', mediaUrl: 'https://cdn.acme.org/a.mp4' },
-    { platform: 'X' },
+    { platform: 'Unsupported' },
     { accountId: '../social-posts' },
     { accountId: undefined },
     { text: '' },
@@ -324,7 +324,7 @@ it('maps post status for the submitted account only', async () => {
 it('refuses status checks with unusable identifiers', async () => {
   const calls = mock({})
   await failure(checkPost(key, '../social-accounts', post()))
-  await failure(checkPost(key, 'post_1', post({ platform: 'X' })))
+  await failure(checkPost(key, 'post_1', post({ platform: 'Unsupported' })))
   await failure(checkPost(key, 'post_1', post({ accountId: undefined })))
   expect(calls).toHaveLength(0)
 })

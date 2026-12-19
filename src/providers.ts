@@ -44,6 +44,40 @@ export const names: Record<Provider, string> = {
   adaptlypost: 'AdaptlyPost',
   robinreach: 'RobinReach',
 }
+export const publisherPrices = {
+  adaptlypost: 'https://adaptlypost.com/pricing',
+  robinreach: 'https://robinreach.com/pricing',
+  zernio: 'https://zernio.com/pricing/',
+  composio: 'https://composio.dev/pricing',
+} as const
+export type Publisher = keyof typeof publisherPrices
+export const publishers = Object.keys(publisherPrices) as Publisher[]
+export const publisherNetworks = 'Facebook Pages, Instagram, LinkedIn, TikTok, X and Google Business Profile'
+
+export const publisherDetails = {
+  adaptlypost: 'Checks posts before publishing. API access on every plan.',
+  robinreach: 'Organize profiles by brand. Allow about two extra minutes for scheduled posts.',
+  zernio: 'Scope API access by profile. Check separate X usage fees.',
+  composio: 'LinkedIn text posts only in this calendar.',
+}
+export function publishingPrompt(configured: Publisher[] = []) {
+  return [
+    'Help me choose a social publishing connection for Execution Managment. Ask me first about my networks, number of profiles and brands, posts per month, media formats, budget and existing subscriptions. Wait for my answers.',
+    'The CRM calendar supports ' +
+      publisherNetworks +
+      ' via AdaptlyPost, RobinReach and Zernio. Google supports standard text updates with one optional JPEG or PNG here. Other networks advertised by these providers may require their own dashboard.',
+    'TikTok video works through all three. AdaptlyPost supports interaction settings and commercial disclosures. RobinReach uses profile defaults for noncommercial video only. Zernio checks creator settings and also supports TikTok photos.',
+    ...publishers.map((key) => names[key] + ' ' + publisherPrices[key] + ' - ' + publisherDetails[key]),
+    'Direct connections support one profile per network for Facebook Page text or photos, Instagram JPEG or Reels, LinkedIn text and X text.',
+    configured.length
+      ? 'Already configured here (access unverified): ' + configured.map((key) => names[key]).join(', ') + '.'
+      : '',
+    'Compare the lowest suitable API-enabled plans and direct options, including profile limits, X fees and setup effort. Verify current official prices and cite links or tell me what to check if you cannot browse. Do not guess prices. Recommend one option and one alternative, then walk me through Social calendar > Connect accounts after I choose. Never ask for credentials in chat, change settings, purchase or publish.',
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
 export interface Status {
   configured: Record<Exclude<Provider, 'google'>, boolean>
   socialEnabled: boolean
@@ -107,7 +141,7 @@ export const docs: Record<Provider, [string, string]> = {
   ],
   zernio: [
     'https://zernio.com/dashboard/api-keys',
-    'Connect your Instagram, TikTok, Facebook Page or LinkedIn account in Zernio. AdaptlyPost and RobinReach also support TikTok videos. Use an API key scoped to the CRM’s profile and the connected accounts it can publish to.',
+    'Connect your social accounts or Google Business Profile location in Zernio. Check X usage fees before publishing. Use an API key scoped to the CRM’s profile and the connected accounts it can publish to.',
   ],
 }
 
@@ -135,7 +169,11 @@ export function providerGuide(provider: Provider, origin: string) {
       docs[provider][1] +
       (callback ? ' Use ' + callback + '.' : '') +
       (['robinreach', 'adaptlypost', 'zernio'].includes(provider)
-        ? ' For TikTok, compare AdaptlyPost, RobinReach and Zernio using current API plan costs, volume and media needs. Let me choose. Do not send to drafts.'
+        ? ' Supported here: ' +
+          publisherNetworks +
+          '. Check the API plan and usage fees at ' +
+          publisherPrices[provider as Publisher] +
+          '. Let me choose. Do not send to drafts.'
         : '') +
       (provider === 'google' ? ' Request only the gmail.send scope.' : '') +
       (provider === 'twilio'

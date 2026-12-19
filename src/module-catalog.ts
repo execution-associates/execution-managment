@@ -160,7 +160,7 @@ export const catalog: Listing[] = [
     target: 'social',
     name: 'Social publishing',
     category: 'Integrations',
-    summary: 'Schedule posts for Instagram, TikTok, Facebook Pages, LinkedIn and X.',
+    summary: 'Schedule posts for Instagram, TikTok, Facebook Pages, LinkedIn, X and Google Business Profile.',
     instruction:
       'Use docs/direct-connections.md to compare direct and managed connections. Ask which networks to use. For TikTok, let me choose AdaptlyPost, RobinReach or Zernio and confirm the connected profile before draft_social_post. Leave media and scheduling for review.',
   },

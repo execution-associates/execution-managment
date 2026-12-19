@@ -1,0 +1,125 @@
+﻿.publish-options {
+  font-size: 14px;
+  line-height: 1.45;
+}
+.publish-options h3 {
+  margin: 0;
+  font-size: 16px;
+}
+.publish-options p {
+  color: var(--muted);
+  margin: 4px 0 12px;
+}
+.publish-options small {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.4;
+  margin-top: 2px;
+}
+.publish-assist {
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--wash);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.publish-assist > div:first-child {
+  flex: 1 1 235px;
+}
+.publish-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.publish-assist label {
+  width: 100%;
+}
+.publish-options details {
+  margin-bottom: 12px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.publish-options summary {
+  font-weight: 600;
+  cursor: pointer;
+  color: var(--gold);
+}
+.publish-options ul {
+  padding-left: 20px;
+}
+.publish-options li + li {
+  margin-top: 6px;
+}
+.publish-service {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  border-top: 1px solid var(--line);
+}
+.publish-service button,
+.publish-direct button {
+  flex: 1;
+  text-align: left;
+  padding: 10px 8px;
+  border-radius: 8px;
+  color: var(--ink);
+  background: none;
+  border: none;
+  min-width: 0;
+}
+.publish-service button:hover,
+.publish-direct button:hover {
+  background: var(--wash);
+}
+.publish-service button span,
+.publish-direct span,
+.publish-service a {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.publish-service button span,
+.publish-direct span {
+  font-weight: 600;
+}
+.publish-service a {
+  color: var(--gold);
+  font-size: 13px;
+  min-height: 44px;
+  padding: 4px;
+}
+.publish-service em {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--success);
+  font-style: normal;
+}
+.publish-direct {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 225px), 1fr));
+  gap: 8px;
+}
+.publish-direct button {
+  border: 1px solid var(--line);
+  padding: 10px 12px;
+}
+.publish-direct span {
+  justify-content: space-between;
+}
+@media (max-width: 480px) {
+  .publish-options .publish-actions {
+    gap: 8px;
+  }
+  .publish-service {
+    align-items: flex-start;
+  }
+  .publish-service button {
+    padding-left: 0;
+  }
+  .publish-service button span {
+    flex-wrap: wrap;
+  }
+}
