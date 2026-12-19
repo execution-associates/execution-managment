@@ -1,3 +1,4 @@
+import { useFinance } from './finance/useFinance'
 import McpAccess from './McpAccess'
 import { lazy, Suspense, useState, useEffect, useRef, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -53,6 +54,7 @@ const SiteBuilder = lazy(() => import('./SiteBuilder'))
 import type { Question } from './reports/operations'
 const OperationsCenter = lazy(() => import('./reports/OperationsCenter'))
 const Reports = lazy(() => import('./reports/Reports'))
+const Finance = lazy(() => import('./finance/Finance'))
 const Marketplace = lazy(() => import('./Marketplace'))
 const SupportDesk = lazy(() => import('./SupportDesk'))
 const OfficePage = lazy(() => import('./modules/OfficePage'))
@@ -182,6 +184,11 @@ function App() {
   }
   const [toast, notify] = useState('')
   const memberKey = (demo ? 'demo:' : '') + snapshot?.memberId
+  const finance = useFinance(
+    snapshot?.workspace.members.find((m) => m.id === snapshot.memberId),
+    demo,
+    section,
+  )
   const reportKey = 'execution-reports:v1:' + memberKey
   const [reportsEnabled, toggleReports] = useModulePreference(reportKey, notify)
   const [operationsEnabled, toggleOperations] = useModulePreference(
@@ -189,7 +196,8 @@ function App() {
     notify,
   )
   function launch(target: ModuleTarget) {
-    if (target === 'reports') {
+    if (target === 'finance') go('Payments', 'finance:home')
+    else if (target === 'reports') {
       toggleReports(true)
       setOverlay('reports')
     } else if (target === 'operations') {
@@ -559,6 +567,7 @@ function App() {
           sections.map((section) => ({ section, label: title(section) })),
           reportsEnabled,
           operationsEnabled,
+          finance.active,
         )
       : []
   const pages: Record<Section, ReactNode> = {
@@ -589,7 +598,13 @@ function App() {
         describe={() => setOverlay('assistant')}
       />
     ),
-    Payments: <Payments {...props} openId={openId} />,
+    Payments: finance.active ? (
+      <Suspense fallback={<div role="status">Opening Finance…</div>}>
+        <Finance {...props} control={finance} openId={openId} />
+      </Suspense>
+    ) : (
+      <Payments {...props} openId={openId} />
+    ),
     Team: <Team {...props} />,
     Settings: <Settings {...props} openId={openId} setup={() => setSetup(true)} openStudio={setOverlay} />,
   }
@@ -597,7 +612,13 @@ function App() {
     <div className={'shell' + (active === 'Overview' ? ' home' : '')} data-menu={appearance.position}>
       <div className="surface">
         <header className="topbar">
-          <Navigation {...props} position={appearance.position} can={can} unread={unread} />
+          <Navigation
+            {...props}
+            finance={finance.active}
+            position={appearance.position}
+            can={can}
+            unread={unread}
+          />
           <div className="top-actions">
             {demo && (
               <button className="sample" onClick={() => setOverlay('profile')}>
@@ -662,6 +683,7 @@ function App() {
         {me.role === 'admin' && reportsEnabled && overlay === 'reports' && (
           <Reports
             {...props}
+            openFinance={finance.active ? () => go('Payments', 'finance:reports') : undefined}
             storageKey={reportKey + ':cards'}
             onClose={close}
             openOperations={operationsEnabled ? () => setOverlay('operations') : undefined}
@@ -679,6 +701,7 @@ function App() {
           <Marketplace
             {...props}
             onClose={close}
+            finance={finance}
             launch={launch}
             reportsEnabled={reportsEnabled}
             disableReports={() => toggleReports(false)}

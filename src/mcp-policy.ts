@@ -32,6 +32,12 @@ export const permissions = {
   list_files: define('Files', 'Read', 'File names, sizes and dates only', 'Files'),
   list_mail: define('Inbox', 'Read', 'Your message senders and subjects', 'Inbox'),
   read_mail: define('Inbox', 'Read', 'Your message body by ID', 'Inbox'),
+  finance_summary: define(
+    'Finance',
+    'Read',
+    'Finance totals only, with Finance access. No names or receipts.',
+    'Payments',
+  ),
   list_payments: define('Payments', 'Read', 'Amounts and payment status', 'Payments'),
   list_workflows: define('Automations', 'Read', 'Visible workflow rules and templates', 'Workflows'),
   draft_workflows: define('Automations', 'Write', 'Create paused email rules', 'Workflows'),

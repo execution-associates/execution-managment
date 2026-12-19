@@ -25,6 +25,10 @@ import m23 from '../migrations/0025_mail.sql'
 import m24 from '../migrations/0026_report_feeds.sql'
 import m25 from '../migrations/0027_stage_timing.sql'
 import m26 from '../migrations/0028_member_mcp.sql'
+import m27 from '../migrations/0029_finance.sql'
+import m28 from '../migrations/0030_ledger.sql'
+import m29 from '../migrations/0031_invoices.sql'
+import m30 from '../migrations/0032_spending.sql'
 export default [
   m0,
   m1,
@@ -53,4 +57,8 @@ export default [
   m24,
   m25,
   m26,
+  m27,
+  m28,
+  m29,
+  m30,
 ]

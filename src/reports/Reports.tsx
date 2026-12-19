@@ -45,6 +45,7 @@ function load(key: string) {
 export default function Reports({
   storageKey,
   openOperations,
+  openFinance,
   initialQuery,
   refresh,
   onClose,
@@ -54,6 +55,7 @@ export default function Reports({
   storageKey: string
   onClose: () => void
   openOperations?: () => void
+  openFinance?: () => void
   initialQuery?: Question
 }) {
   const [initial] = useState(() => load(storageKey))
@@ -193,6 +195,11 @@ export default function Reports({
                 <Plus size={15} />
                 New chart
               </button>
+              {openFinance && (
+                <button className="btn" onClick={openFinance}>
+                  Financial reports
+                </button>
+              )}
               {openOperations && (
                 <button className="btn" onClick={openOperations}>
                   Operations center

@@ -1,3 +1,4 @@
+import type { FinanceControl } from './finance/useFinance'
 import { useState } from 'react'
 import {
   ChartColumn,
@@ -27,6 +28,7 @@ const badges = {
   Integrations: Plug,
 }
 const buttons: Record<ModuleTarget, string> = {
+  finance: 'Open Finance',
   reports: 'Open reporting studio',
   operations: 'Open operations center',
   support: 'Open customer support',
@@ -60,6 +62,8 @@ export function AgentLinks({ item, brief = agentBrief(item) }: { item: Listing; 
 }
 export default function Marketplace({
   data,
+  demo,
+  finance,
   save,
   onClose,
   launch,
@@ -70,6 +74,7 @@ export default function Marketplace({
   ask,
 }: PageProps & {
   onClose: () => void
+  finance: FinanceControl
   reportsEnabled: boolean
   disableReports: () => void
   operationsEnabled: boolean
@@ -86,16 +91,31 @@ export default function Marketplace({
   const [busy, working] = useState(false)
   const [error, fail] = useState('')
   const installed = (item: Listing) =>
-    item.target === 'reports'
-      ? reportsEnabled
-      : item.target === 'operations'
-        ? operationsEnabled
-        : item.target === 'kit' && data.pipelines.some((p) => p.id === 'kit-' + item.id)
+    item.target === 'finance'
+      ? finance.active
+      : item.target === 'reports'
+        ? reportsEnabled
+        : item.target === 'operations'
+          ? operationsEnabled
+          : item.target === 'kit' && data.pipelines.some((p) => p.id === 'kit-' + item.id)
   const matches = catalog.filter(
     (m) =>
       (group === 'All' || m.category === group) &&
       (m.name + ' ' + m.summary).toLowerCase().includes(search.trim().toLowerCase()),
   )
+  async function changeFinance(enable: boolean) {
+    if (busy) return
+    working(true)
+    fail('')
+    try {
+      await finance.update({ action: enable ? 'enable' : 'disable' })
+      if (enable) launch('finance')
+    } catch (e) {
+      fail((e as Error).message)
+    } finally {
+      working(false)
+    }
+  }
   async function install(item: Listing) {
     if (busy || installed(item)) return
     const labels = stages
@@ -258,13 +278,61 @@ export default function Marketplace({
                     separately on the host.
                   </p>
                 )}
-                <button className="btn primary" onClick={() => launch(active.target)}>
-                  {active.target === 'reports' && !reportsEnabled
-                    ? 'Enable reporting studio'
-                    : active.target === 'operations' && !operationsEnabled
-                      ? 'Enable operations center'
-                      : buttons[active.target]}
-                </button>
+                {active.target === 'finance' && (
+                  <div className="stack">
+                    <p>
+                      Optional for this workspace. Start with empty USD books. Existing Stripe payments stay
+                      separate until you match them. Admins can give teammates access from Finance.
+                    </p>
+                    {demo ? (
+                      <p>Open a signed-in workspace or the hosted demo to enable Finance.</p>
+                    ) : finance.error ? (
+                      <p role="alert">
+                        {finance.error}{' '}
+                        <button className="btn" onClick={finance.reload}>
+                          Retry
+                        </button>
+                      </p>
+                    ) : !finance.data ? (
+                      <p>Checking Finance access…</p>
+                    ) : finance.active ? (
+                      <>
+                        <button className="btn primary" onClick={() => launch('finance')}>
+                          Open Finance
+                        </button>
+                        <details>
+                          <summary>Disable Finance</summary>
+                          <p>
+                            Keep all records, stop recurring drafts, clear teammate access and return to
+                            Payments. Existing personal AI grants still require Finance access if you enable
+                            it again.
+                          </p>
+                          <button className="btn" disabled={busy} onClick={() => void changeFinance(false)}>
+                            Disable and keep records
+                          </button>
+                        </details>
+                      </>
+                    ) : (
+                      <button
+                        className="btn primary"
+                        disabled={busy}
+                        onClick={() => void changeFinance(true)}
+                      >
+                        Enable Finance
+                      </button>
+                    )}
+                    {error && <p role="alert">{error}</p>}
+                  </div>
+                )}
+                {active.target !== 'finance' && (
+                  <button className="btn primary" onClick={() => launch(active.target)}>
+                    {active.target === 'reports' && !reportsEnabled
+                      ? 'Enable reporting studio'
+                      : active.target === 'operations' && !operationsEnabled
+                        ? 'Enable operations center'
+                        : buttons[active.target]}
+                  </button>
+                )}
                 {active.target === 'operations' && operationsEnabled && (
                   <button className="btn" onClick={disableOperations}>
                     Disable operations center

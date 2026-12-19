@@ -487,3 +487,57 @@ it('checks the granting key again at the write, after a request has started', as
   expect((await get()).workspace.contacts).toEqual([])
   expect(await env.DB.prepare("SELECT id FROM website_landing_pages WHERE id='stale'").first()).toBeNull()
 })
+it('gates Finance across sessions, roles and personal AI, clears access but retains books on disable', async () => {
+  const staff = await create('Pat')
+  const settings = (body, cookie = owner) => api(cookie, 'finance/status', body)
+  const grant = (role, version) => settings({ action: 'grant', version, memberId: 'Pat', role })
+  const view = async (cookie) => await api(cookie, 'finance/summary')
+  expect((await view(owner)).status).toBe(403)
+  expect((await settings({ action: 'enable', version: 0 }, staff)).status).toBe(403)
+  expect((await settings({ action: 'enable', version: 0 })).status).toBe(200)
+  expect((await grant('books', 0)).status).toBe(409)
+  expect((await grant('read', 1)).status).toBe(400)
+  await edit((w) => w.members.find((m) => m.id === 'Pat').access.push('Contacts', 'Payments'))
+  expect((await view(staff)).status).toBe(403)
+  await allow('Pat', ['finance_summary'])
+  const key = await issue(staff)
+  const tools = async () => (await (await rpc(key)).json()).result.tools.map((t) => t.name)
+  expect(await tools()).toEqual([])
+  await expect(run(key, 'finance_summary')).rejects.toThrow()
+  expect((await grant('read', 1)).status).toBe(200)
+  expect(await tools()).toEqual(['finance_summary'])
+  expect(await (await settings(undefined, staff)).json()).toEqual({ role: 'read' })
+  expect((await view(staff)).status).toBe(200)
+  const expense = {
+    id: crypto.randomUUID(),
+    date: new Date().toISOString().slice(0, 10),
+    category: '5100',
+    vendor: 'Confidential printing company',
+    cents: 2705,
+  }
+  const post = () => api(staff, 'finance/spending/expenses', expense)
+  expect((await post()).status).toBe(403)
+  expect((await grant('billing', 2)).status).toBe(200)
+  expect((await post()).status).toBe(403)
+  expect((await grant('spend', 3)).status).toBe(200)
+  expect((await api(staff, 'finance/invoices', {})).status).toBe(403)
+  expect((await api(staff, 'finance/ledger/accounts', {})).status).toBe(403)
+  expect((await post()).ok).toBe(true)
+  const summary = await run(key, 'finance_summary')
+  expect(summary.books).toMatchObject({ cash: -2705, profit: -2705, expenses: 2705 })
+  expect(summary.books.accounts).toBeUndefined()
+  expect(JSON.stringify(summary)).not.toContain(expense.vendor)
+  await expect(run(key, 'finance_summary', { from: '2026-06-31' })).rejects.toThrow()
+  expect((await grant('books', 4)).status).toBe(200)
+  expect(
+    (await api(staff, 'finance/ledger/accounts', { code: '5220', name: 'Services', type: 'expense' })).status,
+  ).toBe(201)
+  expect((await settings({ action: 'disable', version: 5 })).status).toBe(200)
+  expect((await view(owner)).status).toBe(403)
+  expect(await tools()).toEqual([])
+  await expect(run(key, 'finance_summary')).rejects.toThrow()
+  expect((await settings({ action: 'enable', version: 6 })).status).toBe(200)
+  expect((await view(staff)).status).toBe(403)
+  expect((await (await view(owner)).json()).books.expenses).toBe(2705)
+  expect((await (await settings()).json()).history).toHaveLength(7)
+})

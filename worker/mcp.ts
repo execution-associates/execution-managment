@@ -1,3 +1,4 @@
+import { financeRole } from './finance'
 import { draftDestination } from './tiktok-destination'
 import { permissions, type PersonalTool } from '../src/mcp-policy'
 import { identifyMember, recordCall, sharedEnabled } from './member-mcp'
@@ -276,6 +277,13 @@ function personalDefinition(name: PersonalTool) {
   const integer = { type: 'integer', minimum: 0 }
   const id = { id: string }
   switch (name) {
+    case 'finance_summary':
+      return tool(
+        name,
+        label +
+          ' Optional from and to in YYYY-MM-DD limit ledger activity. Invoice and bank totals are current. Amounts are USD cents.',
+        { from: string, to: string },
+      )
     case 'list_contacts':
       return tool(name, label, { q: string, offset: integer })
     case 'get_contact':
@@ -628,7 +636,11 @@ export async function handleMcp(request: Request, env: Env) {
       'WWW-Authenticate': 'Bearer realm="execution-mcp"',
     })
   }
-  const choices = personal ? personal.grants.map(personalDefinition) : availableTools(env)
+  const allowFinance =
+    personal?.grants.includes('finance_summary') && (await financeRole(env, personal.member))
+  const choices = personal
+    ? personal.grants.filter((name) => name !== 'finance_summary' || allowFinance).map(personalDefinition)
+    : availableTools(env)
   if (request.method !== 'POST') return new Response(null, { status: 405, headers: { Allow: 'POST' } })
   const requestedVersion = request.headers.get('MCP-Protocol-Version')
   if (requestedVersion && !versions.includes(requestedVersion))

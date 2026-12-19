@@ -1,5 +1,9 @@
 ﻿# Updating an existing CRM
 
+## v0.5.0 optional Finance
+
+Back up the database and stored files. Apply migrations 0029–0032 before deploying the Worker. VM startup applies the migrations. [Finance](finance.md) stays off until a workspace admin enables it. No historical activity is posted. Review permissions, opening balances and reports before using it for live bookkeeping.
+
 ## v0.4.7 connection choices
 
 No migration is needed from v0.4.6. [Compare the connection options](direct-connections.md) for TikTok, direct social publishing and sending from Gmail. Existing connections stay in place. Check scheduled destinations before changing tokens. Grant the optional `integration_setup` tool to members who want setup guidance from their AI.

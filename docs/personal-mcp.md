@@ -1,5 +1,7 @@
 # Give each person their own MCP access
 
+For [optional Finance](finance.md), grant `finance_summary` separately from checkout and reporting permissions. It requires current Finance access, returns totals in cents and cannot make changes.
+
 The **Integrations** read permission grants `integration_setup` for [connection guidance](direct-connections.md). It exposes setup steps and field names only. It cannot view credentials, save a key or publish.
 
 Use this when teammates already work in an AI app that supports remote MCP over Streamable HTTP with a bearer token. Everyone connects to the same URL. Each account has its own key. No local CLI, model subscription on the host or shared company API key is required for this connection.

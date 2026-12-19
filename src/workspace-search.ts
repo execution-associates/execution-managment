@@ -21,6 +21,7 @@ export function workspaceSearch(
   pages: { section: Section; label: string }[],
   reportsEnabled = false,
   operationsEnabled = false,
+  financeEnabled = false,
 ) {
   const term = query.trim().toLowerCase()
   const matches = (...fields: string[]) => fields.some((value) => value.toLowerCase().includes(term))
@@ -32,6 +33,17 @@ export function workspaceSearch(
     shortcut({ overlay: 'contact', label: 'New contact', detail: 'Create a record' }, 'add person')
   if (term && can('Pipeline'))
     shortcut({ overlay: 'deal', label: 'New deal', detail: 'Create a deal' }, 'add opportunity')
+  if (financeEnabled && term && can('Payments')) {
+    for (const [id, label, aliases] of [
+      ['home', 'Finance', 'accounting'],
+      ['invoices', 'Invoices', 'receivables'],
+      ['expenses', 'Expenses', 'receipts'],
+      ['banking', 'Banking', 'reconcile csv'],
+      ['journal', 'Journal', 'ledger accounts'],
+      ['reports', 'Financial reports', 'profit loss balance sheet cash flow'],
+    ])
+      shortcut({ section: 'Payments', id: 'finance:' + id, label, detail: 'Books' }, aliases)
+  }
   if (can('Settings')) {
     if (term)
       shortcut(
@@ -54,7 +66,7 @@ export function workspaceSearch(
     shortcut({ overlay: 'support', label: 'Customer support', detail: 'Chatbot' }, 'chat bots')
     shortcut(
       { overlay: 'marketplace', label: 'Module marketplace', detail: 'Starter kits' },
-      'modules industry kits',
+      'modules industry kits' + (financeEnabled ? '' : ' accounting finance invoices'),
     )
     if (operationsEnabled)
       shortcut(

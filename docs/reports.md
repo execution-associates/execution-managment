@@ -1,5 +1,7 @@
 # Reporting studio
 
+When [Finance](finance.md) is enabled, choose **Financial reports** to open its posting-date ledger, balance sheet, cash activity and profit and loss. Payment charts in Reporting studio still track checkouts.
+
 An administrator can open **Create → Module marketplace → Reporting studio → Enable reporting studio**. This opt-in applies only to the current admin in this browser. It adds a Create shortcut and a workspace search result. Overview stays unchanged. To hide the shortcut, disable the module in the same place.
 
 The browser saves one dashboard of up to 24 charts. **Export definitions** saves definitions and order for backup or use on another device. Titles and formulas are included, so avoid sensitive names on shared computers. Disabling keeps your definitions. Clearing browser storage removes them. The optional interface uses an authenticated, admin-only aggregate endpoint. Hiding the interface does not revoke administrator permissions.

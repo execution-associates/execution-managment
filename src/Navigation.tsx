@@ -43,11 +43,13 @@ const compact = matchMedia('(max-width: 1000px)')
 export const sectionTitle = (s: Section) => (s === 'Social' ? 'Social calendar' : s)
 type NavProps = Pick<PageProps, 'go' | 'section' | 'me' | 'data'> & {
   position: 'top' | 'side'
+  finance?: boolean
   unread: number
   can: (section: Section) => boolean
 }
 
-export function Navigation({ position, section, go, can, unread, data, me }: NavProps) {
+export function Navigation({ position, section, go, can, unread, data, me, finance }: NavProps) {
+  const labelFor = (s: Section) => (finance && s === 'Payments' ? 'Finance' : sectionTitle(s))
   const small = useMedia(compact)
   const [more, setMore] = useState(false)
   const menu = useRef<HTMLDivElement>(null)
@@ -100,7 +102,7 @@ export function Navigation({ position, section, go, can, unread, data, me }: Nav
         onClick={() => visit(s)}
       >
         <Icon aria-hidden="true" />
-        {rail && s === 'Social' ? 'Social' : sectionTitle(s)}
+        {rail && s === 'Social' ? 'Social' : labelFor(s)}
         {s === 'Inbox' && unread > 0 && <span className="unread">{unread > 99 ? '99+' : unread}</span>}
       </button>
     )
@@ -128,7 +130,7 @@ export function Navigation({ position, section, go, can, unread, data, me }: Nav
         >
           <Menu />
         </button>
-        {onHome ? brand(false) : <b className="mobile-title">{sectionTitle(section)}</b>}
+        {onHome ? brand(false) : <b className="mobile-title">{labelFor(section)}</b>}
         <dialog
           className="nav-drawer"
           ref={drawer}
@@ -159,7 +161,7 @@ export function Navigation({ position, section, go, can, unread, data, me }: Nav
         <div className="crumb">
           <span>{data.company || 'Workspace'}</span>
           <span aria-hidden="true">/</span>
-          <b>{sectionTitle(section)}</b>
+          <b>{labelFor(section)}</b>
         </div>
       </>
     )

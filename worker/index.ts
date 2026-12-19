@@ -1,3 +1,5 @@
+import { prepareMonthlyDrafts } from './recurring'
+import { financeRoute } from './finance'
 import { memberMcpRoute } from './member-mcp'
 import { crmRoute } from './crm'
 import { updateRoute } from './update-check'
@@ -195,6 +197,7 @@ async function api(request: Request, env: Env, pathname: string) {
   }
 
   const auth = await authenticate(request, env)
+  if (pathname.startsWith('/api/finance/')) return financeRoute(request, env, auth)
   if (pathname === '/api/mcp-access') return memberMcpRoute(request, env, auth)
   if (pathname === '/api/password') return changePassword(request, env, auth)
   if (pathname === '/api/updates') return updateRoute(request, env, auth)
@@ -262,6 +265,7 @@ export async function runScheduled(env: Env) {
   const jobs: Promise<unknown>[] = [pruneAuth(env), pruneFiles(env), pruneStudio(env), pruneDiagnostics(env)]
   if (state)
     jobs.push(
+      prepareMonthlyDrafts(env),
       pruneVoice(env),
       dispatchSupport(env),
       dispatchAutomation(env, state.workspace, {

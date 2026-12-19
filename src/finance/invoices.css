@@ -1,0 +1,253 @@
+.ar {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.ar h2,
+.ar h3,
+.ar p {
+  margin: 0;
+}
+.ar p,
+.ar small {
+  color: var(--muted);
+  line-height: 1.55;
+}
+.ar p[role='alert'] {
+  color: var(--danger);
+}
+.ar small {
+  display: block;
+  font-size: 12px;
+}
+.ar-toolbar,
+.ar .actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.ar-toolbar {
+  justify-content: space-between;
+}
+.ar-toolbar input {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.ar-toolbar select {
+  width: auto;
+  max-width: 100%;
+}
+.ar-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.ar-stats button,
+.ar-sheet {
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 18px;
+  text-align: left;
+}
+.ar-stats button:hover,
+.ar-stats button[aria-pressed='true'] {
+  background: var(--accent-bg);
+  border-color: var(--accent-line);
+}
+.ar-stats strong {
+  display: block;
+  font: 500 clamp(20px, 2.6vw, 34px) var(--serif);
+  margin: 8px 0;
+}
+.ar-list {
+  padding: 0;
+  overflow: hidden;
+}
+.ar-list .ar-toolbar {
+  padding: 16px;
+}
+.ar-blank {
+  text-align: center;
+  padding: 36px;
+}
+.ar-blank h3 {
+  margin: 12px 0 4px;
+}
+.ar-row {
+  display: grid;
+  width: 100%;
+  text-align: left;
+  grid-template-columns: 1fr 90px minmax(110px, auto) 18px;
+  gap: 16px;
+  align-items: center;
+  border: none;
+  border-bottom: 1px solid var(--line);
+  padding: 16px;
+  background: transparent;
+  color: var(--ink);
+}
+.ar-row:hover {
+  background: var(--wash);
+}
+.ar-row span:nth-child(3) {
+  text-align: right;
+}
+.ar-status {
+  justify-self: start;
+  font-size: 12px;
+  border-radius: 99px;
+  padding: 5px 10px;
+  background: var(--wash);
+}
+.ar-status[data-state='Overdue'] {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+.ar-status[data-state='Paid'] {
+  background: var(--success-bg);
+  color: var(--success);
+}
+.ar-status[data-state='Open'],
+.ar-status[data-state='Partial'] {
+  background: var(--info-bg);
+  color: var(--info);
+}
+.ar-fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.ar-grid,
+.ar-line {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.ar-line {
+  grid-template-columns: minmax(0, 1fr) 72px minmax(98px, 140px) 38px;
+  align-items: end;
+}
+.ar .field,
+.ar .field input,
+.ar .field select {
+  min-width: 0;
+  max-width: 100%;
+}
+.ar-sheet {
+  display: grid;
+  padding: clamp(14px, 3vw, 32px);
+  gap: 16px;
+}
+.ar-sheet h3 {
+  font: 500 27px var(--serif);
+}
+.ar-sheet header {
+  padding-bottom: 18px;
+  border-bottom: 2px solid currentColor;
+}
+.ar-item {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  break-inside: avoid;
+}
+.ar-totals {
+  display: grid;
+  gap: 10px;
+  padding: 16px;
+  background: var(--wash);
+  border-radius: 9px;
+  break-inside: avoid;
+}
+.ar-totals div {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+.ar-sheet p {
+  white-space: pre-wrap;
+}
+.ar summary {
+  cursor: pointer;
+}
+@media (max-width: 650px) {
+  .ar-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ar-line {
+    grid-template-columns: 1fr 1.5fr 36px;
+  }
+  .ar-line .field:first-child {
+    grid-column: 1/-1;
+  }
+  .ar-stats {
+    gap: 4px;
+  }
+  .ar-stats button {
+    padding: 10px 6px;
+  }
+  .ar-stats strong {
+    font-size: 16px;
+  }
+  .ar-stats small {
+    font-size: 11px;
+  }
+  .ar-row {
+    grid-template-columns: 1fr auto;
+    gap: 8px;
+    padding: 12px;
+  }
+  .ar-row svg {
+    display: none;
+  }
+  .ar-row span:nth-child(3) {
+    text-align: left;
+    display: flex;
+    gap: 6px;
+    align-items: baseline;
+    grid-column: 1/-1;
+  }
+  .ar-status {
+    justify-self: end;
+  }
+}
+@media print {
+  body:has(dialog[open] .ar-sheet) :not(:has(.ar-sheet), .ar-sheet, .ar-sheet *) {
+    display: none !important;
+  }
+  body:has(dialog[open] .ar-sheet),
+  body:has(dialog[open] .ar-sheet) :has(.ar-sheet) {
+    display: block !important;
+    overflow: visible !important;
+    max-height: none !important;
+    height: auto !important;
+    max-width: none !important;
+    width: auto !important;
+    margin: 0 !important;
+    position: static !important;
+    transform: none !important;
+    padding: 0 !important;
+    background: white !important;
+    border: none !important;
+    box-shadow: none !important;
+  }
+  dialog:has(.ar-sheet)::backdrop {
+    background: none;
+    backdrop-filter: none;
+  }
+  .ar-sheet {
+    display: block;
+    background: white;
+    color: black;
+    border: none;
+    --muted: #333;
+    --line: #ddd;
+    --wash: #eee;
+  }
+  .ar-sheet > * {
+    margin-bottom: 16px;
+  }
+}

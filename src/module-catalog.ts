@@ -1,5 +1,6 @@
 import type { Rule } from './model'
 export type ModuleTarget =
+  | 'finance'
   | 'reports'
   | 'operations'
   | 'kit'
@@ -48,6 +49,15 @@ export const catalog: Listing[] = [
     instruction:
       reportGuide +
       ' Help me design a dashboard in the optional Reporting studio. Ask which decisions and metrics matter, how each is calculated and what I want to keep or redesign. Do not request customer records. Review field mappings and check sample totals before switching.',
+  },
+  {
+    id: 'finance',
+    name: 'Finance',
+    category: 'Reporting',
+    target: 'finance',
+    summary: 'Optional accounting for invoices, expenses, receipts, bank matching and double-entry reports.',
+    instruction:
+      'Help me set up the optional Finance module. Ask first if I want to keep my accounting software, start fresh or bring over opening balances. Check that USD and one set of books fit. If I use QuickBooks, Xero or Zoho Books, help me export a trial balance and open invoices. Agree on a cutover date, avoid double-counting receivables or cash, and reconcile before switching. Never request credentials, move money or post entries. For analysis use only finance_summary with an explicit personal grant. See docs/finance.md.',
   },
   {
     id: 'operations',

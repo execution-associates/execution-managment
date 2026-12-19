@@ -1,0 +1,129 @@
+.sp-area {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sp-area h2,
+.sp-area h3 {
+  margin: 0;
+  font-family: var(--serif);
+  font-weight: 500;
+}
+.sp-area small {
+  display: block;
+  color: var(--muted);
+  line-height: 1.5;
+  font-size: 0.83rem;
+}
+.sp-top,
+.sp-controls,
+.sp-highlight,
+.sp-option {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.sp-top,
+.sp-highlight {
+  justify-content: space-between;
+}
+.sp-top > div {
+  flex: 1 1 250px;
+}
+.sp-area input,
+.sp-area select,
+.sp-area label {
+  min-width: 0;
+  max-width: 100%;
+}
+.sp-controls input[type='search'] {
+  flex: 1 1 220px;
+}
+.sp-controls select {
+  width: auto;
+}
+.sp-item,
+.sp-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(150px, auto);
+  align-items: center;
+  gap: 0.85rem;
+  border-top: 1px solid var(--line);
+  padding: 0.9rem 0;
+  font-size: 0.92rem;
+}
+.sp-item .sp-controls {
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+.sp-area b {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.sp-columns {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 0;
+  border: none;
+}
+.sp-area .sp-in {
+  color: var(--success);
+}
+.sp-area .sp-error {
+  color: var(--danger);
+  background: var(--danger-bg);
+  padding: 0.8rem;
+  border-radius: 10px;
+}
+.sp-reversed {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+.sp-highlight,
+.sp-empty {
+  border-radius: 14px;
+  background: var(--wash);
+  padding: 1rem;
+}
+.sp-empty {
+  padding: 2rem 1rem;
+  text-align: center;
+  color: var(--gold);
+}
+.sp-empty h3 {
+  font-size: 1.45rem;
+  margin: 0.7rem 0 0.3rem;
+  color: var(--ink);
+}
+.sp-preview {
+  max-height: 40vh;
+  overflow: auto;
+}
+.sp-option {
+  flex-wrap: nowrap;
+  padding: 0.75rem;
+  cursor: pointer;
+  border-top: 1px solid var(--line);
+}
+.sp-option:has(:checked) {
+  background: var(--accent-bg);
+}
+.sp-option input {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+}
+@media (max-width: 740px) {
+  .sp-item {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.4rem;
+  }
+  .sp-item > *:last-child {
+    grid-column: 1/-1;
+  }
+  .sp-item .sp-controls {
+    justify-content: flex-start;
+  }
+  .sp-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

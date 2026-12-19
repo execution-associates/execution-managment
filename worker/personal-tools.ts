@@ -1,3 +1,4 @@
+import { financeRole, financeSummary } from './finance'
 import { draftDestination } from './tiktok-destination'
 import { providerFields, providerGuide, type Provider } from '../src/providers'
 import { draftRules, parseSuggestion } from '../src/assistant'
@@ -290,6 +291,10 @@ export async function runPersonalTool(
     }
     case 'run_report':
       return agentReport(env, state, args)
+    case 'finance_summary': {
+      if (!(await financeRole(env, member))) throw missing()
+      return financeSummary(env, args)
+    }
     case 'operations_summary':
       return operationsData(
         env,
