@@ -56,6 +56,12 @@ export function openDatabase(directory) {
   }
   return {
     prepare,
+    // Better Auth's Kysely adapter detects D1 by its prepare/batch/exec interface.
+    async exec(sql) {
+      const started = performance.now()
+      db.exec(sql)
+      return { count: Number(db.prepare('SELECT changes() AS n').get().n), duration: performance.now() - started }
+    },
     batch: async (statements) => transaction(() => statements.map((stmt) => stmt.execute())),
     close: () => db.close(),
   }

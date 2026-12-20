@@ -15,6 +15,7 @@ const config = {
   ENVIRONMENT: local ? 'development' : 'production',
   ...(worker ? {} : { PUBLIC_URL: url.origin }),
   ADMIN_TOKEN: generate(),
+  BETTER_AUTH_SECRET: generate(),
   CREDENTIALS_KEY: generate(),
   MCP_TOKEN: '',
   MCP_SCOPES: '',

@@ -32,16 +32,23 @@
     "pilot": "npm run check && npm test"
   },
   "dependencies": {
+    "@alchemy.run/better-auth": "2.0.0-beta.88",
     "@fontsource-variable/geist": "^5.2.0",
     "@fontsource-variable/geist-mono": "^5.2.0",
     "@fontsource-variable/newsreader": "^5.2.0",
+    "better-auth": "1.7.31",
     "effect": "4.2.1",
+    "jose": "6.3.1",
+    "kysely": "0.29.4",
     "lucide-react": "^0.577.0",
     "postal-mime": "^4.2.1",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
   },
   "overrides": {
+    "@distilled.cloud/aws": {
+      "effect": "$effect"
+    },
     "@alchemy.run/cloudflare-runtime": {
       "workerd": "1.20261208.1"
     }
@@ -49,7 +56,7 @@
   "devDependencies": {
     "@alchemy.run/cloudflare": "2.0.0-beta.88",
     "@aws-sdk/client-s3": "3.1194.0",
-    "@cloudflare/workers-types": "5.20261217.1",
+    "@cloudflare/workers-types": "5.20261117.1",
     "@effect/platform-bun": "4.2.1",
     "@effect/platform-node": "4.2.1",
     "@types/node": "^24.0.0",

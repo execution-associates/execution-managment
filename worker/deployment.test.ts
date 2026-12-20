@@ -25,6 +25,8 @@ describe('Cloudflare writer and credential gates', () => {
     { ...keys, ADMIN_TOKEN: '' },
     { ...keys, CREDENTIALS_KEY: keys.ADMIN_TOKEN },
     { ...keys, INBOUND_EMAIL_URL: 'https://crm.example.org/api/inbound' },
+    { ...keys, ACCESS_TEAM_DOMAIN: 'test.cloudflareaccess.com' },
+    { ...keys, ACCESS_AUD: 'aud', ACCESS_TEAM_DOMAIN: 'bad.example.org', PUBLIC_URL: 'https://crm.example.org', BETTER_AUTH_SECRET: 'c'.repeat(32) },
     { ...keys, DIAGNOSTICS_HOST: 'metrics.example.org' },
   ])('refuses incomplete or unsafe prod configuration %#', async (values) => {
     await expect(mode('prod', values)).rejects.toMatchObject({ _tag: 'ConfigError' })

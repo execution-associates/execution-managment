@@ -115,7 +115,7 @@ try {
   const envFile = resolve(home, 'worker.env')
   await writeFile(
     envFile,
-    `ADMIN_TOKEN=${token}\nCREDENTIALS_KEY=${secret()}\nMCP_TOKEN=${mcp}\nMCP_SCOPES=contacts:read\nSTRIPE_WEBHOOK_SECRET=${stripeSecret}\n`,
+    `ADMIN_TOKEN=${token}\nCREDENTIALS_KEY=${secret()}\nBETTER_AUTH_SECRET=${secret()}\nMCP_TOKEN=${mcp}\nMCP_SCOPES=contacts:read\nSTRIPE_WEBHOOK_SECRET=${stripeSecret}\n`,
     { mode: 0o600 },
   )
   server = spawn('alchemy', ['dev', '--stage', stage, '--env-file', envFile, '--no-input'], {

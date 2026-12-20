@@ -108,10 +108,10 @@ export default Alchemy.Stack(
 
     const crm = yield* Cloudflare.Worker('Crm', {
       name: names.worker,
-      main: 'worker/cloudflare.ts',
+      main: 'worker/alchemy.ts',
       compatibility: {
         date: '2026-12-01',
-        flags: ['global_fetch_strictly_public'],
+        flags: ['global_fetch_strictly_public', 'nodejs_compat'],
       },
       assets: {
         directory: './dist',

@@ -16,7 +16,7 @@ let runtime: Miniflare
 beforeAll(async () => {
   const bundled = await build({
     entryPoints: ['worker/cloudflare.ts'],
-    external: ['cloudflare:sockets'],
+    external: ['cloudflare:sockets', 'node:*'],
     bundle: true,
     format: 'esm',
     write: false,
@@ -29,6 +29,7 @@ beforeAll(async () => {
         config: {
           name: 'website-test',
           compatibilityDate: '2026-12-01',
+          compatibilityFlags: ['nodejs_compat'],
           manifest: {
             mainModule: 'worker.js',
             modules: { 'worker.js': { type: 'esm', contents: bundled.outputFiles[0].text } },

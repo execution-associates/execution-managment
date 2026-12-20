@@ -67,6 +67,14 @@ For Docker, generate the same environment file and use `docker compose up --buil
 
 Terminate TLS at a reverse proxy and forward to `http://127.0.0.1:8787`. Preserve the public origin, allow individual upload requests of at least 50 MiB, preserve Content-Length for raw PUT parts, allow sufficient time for slower connections, and bypass caching for `/api/*` and `/mcp`. The VM ignores incoming IP forwarding headers. Clients behind a proxy share its login rate limit for token attempts. Apply client rate limits at the proxy. Set restrictive filesystem permissions and configure your service manager to restart the native process automatically. The process runs scheduled work once per minute while online.
 
+## Better Auth and Cloudflare Access
+
+`npm run setup` creates a separate `BETTER_AUTH_SECRET`. For an existing installation, supply a stable random secret of at least 32 characters in the private VM environment or Alchemy's `deploy.env`. Keep it distinct from the admin token and credential encryption key. The CRM's numbered migrations install Better Auth's tables on SQLite and D1. Existing installations without this setting keep their current login method. Enabling it signs new sessions with Better Auth; old sessions retain only their original lifetime. Rotation invalidates signed sessions.
+
+To accept **Continue with Cloudflare**, put a self-hosted Cloudflare Access application in front of the CRM hostname and allow only intended users. Configure `PUBLIC_URL` as that exact HTTPS origin, `ACCESS_TEAM_DOMAIN` as the team's hostname (for example `example.cloudflareaccess.com`), and `ACCESS_AUD` as the application's audience tag. Do not use a client secret or an Access service token for the audience. Preserve `Cf-Access-Jwt-Assertion` through the proxy. Restrict the origin to the trusted ingress.
+
+Use Team to add the exact email and assign the appropriate role before sign-in. There is no public registration or automatic administrator grant. A verified Access assertion links the subject to the active member; roles and revocation still come from the workspace. Signing out ends the CRM session, not the upstream identity-provider session. An Access rule over the entire hostname also covers MCP and webhook clients; plan those routes separately before enabling external clients.
+
 ## Mail for employees
 
 **Receiving.** Configure [Cloudflare Email Routing](https://developers.cloudflare.com/email-routing/email-workers/) to send messages to the main Worker. A catch-all on a dedicated domain enables automatic routing when a member is created. Unknown or inactive addresses are rejected. Individual routing rules also work and require updating when addresses change. Receiving is independent of outbound provider choice.

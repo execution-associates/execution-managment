@@ -60,6 +60,7 @@ it.each([false, true])(
     db.exec(`VACUUM INTO '${join(dir, 'clone.sqlite').replaceAll("'", "''")}'`)
     target = new DatabaseSync(join(dir, 'clone.sqlite'))
     if (!applied) target.exec(sql(drive))
+    for (const pending of names.slice(names.indexOf(drive) + 1)) target.exec(sql(pending))
     target.exec('BEGIN; CREATE TABLE __alchemy_migrations(id INTEGER PRIMARY KEY, name TEXT, hash TEXT)')
     for (const name of names)
       target

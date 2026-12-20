@@ -2,7 +2,7 @@ import { Effect } from 'effect'
 import { Snapshot, type Workspace } from './model'
 import { Empty, MailCount, Ok } from './contracts'
 import { encodeBody, http, request } from './client'
-import { ContactPage, DealPage, Login, WorkspaceUpdate } from './protocol'
+import { AuthProviders, ContactPage, DealPage, Login, WorkspaceUpdate } from './protocol'
 
 export type LoginInput = typeof Login.Type
 
@@ -11,6 +11,12 @@ export const login = (input: LoginInput) =>
     const body = yield* encodeBody(Login, input)
     return yield* request(Snapshot, 'login', { method: 'POST', body })
   })
+
+export const loadAuthProviders = (signal: AbortSignal) =>
+  request(AuthProviders, 'auth/providers', { signal, session: false })
+
+export const loginWithCloudflare = () =>
+  request(Snapshot, 'auth/cloudflare', { method: 'POST', body: {}, session: false })
 
 export const loadWorkspace = () => http.get(Snapshot, 'workspace')
 

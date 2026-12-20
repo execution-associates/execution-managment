@@ -1,5 +1,6 @@
 import { Effect } from 'effect'
 import { scheduled, serve } from './index'
+import { sessions } from './better-auth'
 import { Bindings, run } from './effects'
 import { receiveEmail } from './files'
 import { withCredentials, oauthCallback } from './credentials'
@@ -33,7 +34,13 @@ const fetchRequest = Effect.fn('CRM.fetch')(
       /^\/api\/(?:providers|checkout|stripe|integrations|mail|assistant|support|voice)(?:\/|$)/.test(path) ||
       (path === twilioPath && env.TWILIO_AUTH_TOKEN && env.TWILIO_INBOX_EMAIL)
     const runtime = needsProviders ? yield* withCredentials(env) : env
-    return yield* Effect.provideService(serve(request), Bindings, runtime)
+    const signIn =
+      runtime.BETTER_AUTH_SECRET && path.startsWith('/api/') ? sessions(runtime, request) : undefined
+    return yield* Effect.provideService(
+      serve(request),
+      Bindings,
+      signIn ? { ...runtime, sessions: signIn } : runtime,
+    )
   },
   Effect.catchCause(() =>
     Effect.succeed(

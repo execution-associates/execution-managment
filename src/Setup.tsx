@@ -1,9 +1,9 @@
 import { interview, staging } from './cutover'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { ArrowLeft, ArrowRight, Bot, Check, ListChecks, RefreshCw, SquareDashed, Upload } from 'lucide-react'
 import { newId, type PageProps, type Snapshot } from './model'
 import { run } from './client'
-import { changePassword, login } from './workspace'
+import { changePassword, loadAuthProviders, login, loginWithCloudflare } from './workspace'
 import { CopyButton, Field } from './ui'
 import { makeStages } from './CRM'
 
@@ -104,10 +104,48 @@ export function Login({ onLogin, tryDemo }: { onLogin: (s: Snapshot) => void; tr
   )
   const [mode, setMode] = useState(token ? 'invite' : location.hash === '#first' ? 'first' : 'email')
   const first = mode === 'first'
-  const [busy, setBusy] = useState(false)
+  const [cloudflare, setCloudflare] = useState(false)
+  const [pending, setPending] = useState<'form' | 'cloudflare' | null>(null)
+  const busy = pending !== null
   const [error, setError] = useState('')
   const [email, setEmail] = useState('')
   const [passphrase, setPass] = useState('')
+  useEffect(() => {
+    if (mode !== 'email') return
+    const controller = new AbortController()
+    run(loadAuthProviders(controller.signal)).then(
+      (providers) => setCloudflare(providers.cloudflare),
+      () => setCloudflare(false),
+    )
+    return () => controller.abort()
+  }, [mode])
+
+  async function signIn(method: 'form' | 'cloudflare') {
+    if (busy) return
+    setPending(method)
+    setError('')
+    try {
+      const result = await run(
+        method === 'cloudflare'
+          ? loginWithCloudflare()
+          : login(
+              first || mode === 'email'
+                ? { email, passphrase }
+                : mode === 'token'
+                  ? { token }
+                  : { token, passphrase },
+            ),
+      )
+      history.replaceState(null, '', location.pathname)
+      onLogin(result)
+    } catch (e) {
+      const message = (e as Error).message
+      setError(method === 'cloudflare' ? `Cloudflare sign-in failed: ${message}` : message)
+    } finally {
+      setPending(null)
+    }
+  }
+
   return (
     <Frame>
       <span className="kicker">Workspace access</span>
@@ -127,33 +165,28 @@ export function Login({ onLogin, tryDemo }: { onLogin: (s: Snapshot) => void; tr
             ? 'Choose a passphrase of at least 16 characters.'
             : mode === 'token'
               ? 'For recovery, use the administrator token from your vault. New installation? Choose First sign-in below.'
-              : 'Sign in with your work email and password.'}
+              : cloudflare
+                ? 'Sign in with Cloudflare or use your work email and password.'
+                : 'Sign in with your work email and password.'}
       </p>
       <form
         className="stack"
-        onSubmit={async (e) => {
+        onSubmit={(e) => {
           e.preventDefault()
-          setBusy(true)
-          setError('')
-          try {
-            const result = await run(
-              login(
-                first || mode === 'email'
-                  ? { email, passphrase }
-                  : mode === 'token'
-                    ? { token }
-                    : { token, passphrase },
-              ),
-            )
-            history.replaceState(null, '', location.pathname)
-            onLogin(result)
-          } catch (e) {
-            setError((e as Error).message)
-          } finally {
-            setBusy(false)
-          }
+          void signIn('form')
         }}
       >
+        {mode === 'email' && cloudflare && (
+          <button
+            type="button"
+            className="btn primary big"
+            disabled={busy}
+            onClick={() => void signIn('cloudflare')}
+          >
+            {pending === 'cloudflare' ? 'Signing in…' : 'Continue with Cloudflare'}
+            <ArrowRight />
+          </button>
+        )}
         {(mode === 'email' || first) && (
           <Field label="Email address">
             <input
@@ -189,8 +222,8 @@ export function Login({ onLogin, tryDemo }: { onLogin: (s: Snapshot) => void; tr
           </Field>
         )}
         {error && <div role="alert">{error}</div>}
-        <button className="btn primary big" disabled={busy}>
-          {busy ? 'Signing in…' : mode === 'invite' ? 'Accept invitation' : 'Sign in'}
+        <button className={mode === 'email' && cloudflare ? 'btn big' : 'btn primary big'} disabled={busy}>
+          {pending === 'form' ? 'Signing in…' : mode === 'invite' ? 'Accept invitation' : 'Sign in'}
           <ArrowRight />
         </button>
       </form>
@@ -205,6 +238,7 @@ export function Login({ onLogin, tryDemo }: { onLogin: (s: Snapshot) => void; tr
           .map(([key, title]) => (
             <button
               key={key}
+              disabled={busy}
               onClick={() => {
                 if (location.hash === '#first' || location.hash.startsWith('#invite=') || key === 'first')
                   history.replaceState(null, '', location.pathname + (key === 'first' ? '#first' : ''))
@@ -218,7 +252,7 @@ export function Login({ onLogin, tryDemo }: { onLogin: (s: Snapshot) => void; tr
             </button>
           ))}
       </div>
-      <button className="demo-link" onClick={tryDemo}>
+      <button className="demo-link" disabled={busy} onClick={tryDemo}>
         Explore with sample data <ArrowRight size={15} />
       </button>
     </Frame>

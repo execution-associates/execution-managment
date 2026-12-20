@@ -4,6 +4,7 @@ import * as Fx from './effects'
 import { Login } from '../src/protocol'
 import { Snapshot, type Member } from '../src/model'
 import { adminId } from './access'
+import { verifiedIdentity } from './cloudflare-access'
 import {
   digest,
   equalDigest,
@@ -40,20 +41,26 @@ function cookie(request: Request, env: Env, value: string, lifetime: number) {
   return `${sessionCookie}=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${lifetime}${secure ? '; Secure' : ''}`
 }
 
-function presentedSession(request: Request) {
+function presentedSession(request: Request, env: Env) {
   const pair = request.headers
     .get('Cookie')
     ?.split(';')
     .map((value) => value.trim())
     .find((value) => value.startsWith(`${sessionCookie}=`))
   const token = pair?.slice(sessionCookie.length + 1)
-  return token && tokenPattern.test(token) ? digest(token) : undefined
+  if (!token) return Effect.succeed(undefined)
+  // Old cookies survive an upgrade only for the remaining lifetime of their
+  // existing database grant. Signed Better Auth cookies never fall back to it.
+  if (tokenPattern.test(token))
+    return Fx.attempt(() => digest(token)).pipe(Effect.map((hash) => ({ hash, memberId: undefined })))
+  return env.sessions?.read ?? Effect.succeed(undefined)
 }
 
 export function authenticate(request: Request, env: Env): Effect.Effect<AuthContext, Fx.RequestError> {
   return Effect.gen(function* () {
-    const sessionHash = yield* Fx.wait(presentedSession(request))
-    if (!sessionHash) return yield* new HttpError(401, 'Sign in to continue.')
+    const presented = yield* presentedSession(request, env)
+    if (!presented) return yield* new HttpError(401, 'Sign in to continue.')
+    const sessionHash = presented.hash
     const now = new Date().toISOString()
     const [session, state] = yield* Effect.all(
       [
@@ -72,7 +79,8 @@ export function authenticate(request: Request, env: Env): Effect.Effect<AuthCont
     const member = state?.workspace.members.find(
       (row) => row.id === session?.member_id && row.active && memberEmail(row) === session.member_email,
     )
-    if (!state || !member) return yield* new HttpError(401, 'Your session has expired. Sign in again.')
+    if (!state || !member || (presented.memberId && member.id !== presented.memberId))
+      return yield* new HttpError(401, 'Your session has expired. Sign in again.')
     return { member, state, sessionHash }
   })
 }
@@ -130,6 +138,40 @@ interface Credential {
   passphrase_hash: string
 }
 
+export const cloudflareLogin = Effect.fn('Auth.cloudflare')(function* (request: Request, env: Env) {
+  if (!env.sessions) return yield* new HttpError(404, 'Cloudflare sign-in is not configured.')
+  const identity = yield* verifiedIdentity(request, env)
+  const state = yield* loadWorkspace().pipe(Effect.provideService(Fx.Bindings, env))
+  const member = state?.workspace.members.find((m) => m.active && memberEmail(m) === identity.email)
+  if (!state || !member)
+    return yield* new HttpError(403, 'This Cloudflare account has no active workspace membership.')
+  const now = new Date().toISOString()
+  const expiresAt = new Date(Math.min(identity.expiresAt, Date.now() + sessionLifetime * 1000))
+  const hash = yield* Fx.attempt(() => digest(newToken()))
+  const inserted = yield* Fx.query(() =>
+    env.DB.prepare(
+      `INSERT INTO member_sessions(token_hash,member_id,member_email,created_at,expires_at)
+     SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM workspace_state WHERE id=1 AND revision=?)`,
+    )
+      .bind(hash, member.id, identity.email, now, expiresAt.toISOString(), state.revision)
+      .run(),
+  )
+  if (!inserted.meta.changes) return yield* new HttpError(409, 'The workspace changed. Sign in again.')
+  const signed = yield* env.sessions
+    .issue({ member, hash, expiresAt, identity })
+    .pipe(
+      Effect.tapError(() =>
+        Fx.query(() => env.DB.prepare('DELETE FROM member_sessions WHERE token_hash=?').bind(hash).run()),
+      ),
+    )
+  return yield* reply(
+    Snapshot,
+    yield* fullSnapshotEffect(state, member).pipe(Effect.provideService(Fx.Bindings, env)),
+    200,
+    { 'Set-Cookie': signed },
+  )
+})
+
 export function login(request: Request, env: Env) {
   return Effect.gen(function* () {
     // Earlier clients may send additional form fields. Only the declared
@@ -154,6 +196,10 @@ export function login(request: Request, env: Env) {
     const expires = deadline(now, sessionLifetime)
     const sessionToken = newToken()
     const sessionHash = yield* Fx.wait(digest(sessionToken))
+    const signInCookie = (member: Member) =>
+      env.sessions
+        ? env.sessions.issue({ member, hash: sessionHash, expiresAt: new Date(expires) })
+        : Effect.succeed(cookie(request, env, sessionToken, sessionLifetime))
     const adminMatch =
       !legacyForm &&
       attempt &&
@@ -178,7 +224,7 @@ export function login(request: Request, env: Env) {
         yield* fullSnapshotEffect(state, member).pipe(Effect.provideService(Fx.Bindings, env)),
         200,
         {
-          'Set-Cookie': cookie(request, env, sessionToken, sessionLifetime),
+          'Set-Cookie': yield* signInCookie(member),
         },
       )
     }
@@ -291,7 +337,7 @@ export function login(request: Request, env: Env) {
         yield* fullSnapshotEffect(state, member).pipe(Effect.provideService(Fx.Bindings, env)),
         200,
         {
-          'Set-Cookie': cookie(request, env, sessionToken, sessionLifetime),
+          'Set-Cookie': yield* signInCookie(member),
         },
       )
     }
@@ -323,7 +369,7 @@ export function login(request: Request, env: Env) {
       yield* fullSnapshotEffect(state, member).pipe(Effect.provideService(Fx.Bindings, env)),
       200,
       {
-        'Set-Cookie': cookie(request, env, sessionToken, sessionLifetime),
+        'Set-Cookie': yield* signInCookie(member),
       },
     )
   })
@@ -379,7 +425,8 @@ export function changePassword(request: Request, env: Env, auth: AuthContext) {
 
 export function logout(request: Request, env: Env) {
   return Effect.gen(function* () {
-    const hash = yield* Fx.wait(presentedSession(request))
+    const presented = yield* presentedSession(request, env)
+    const hash = presented?.hash
     if (hash)
       yield* Fx.query(() =>
         env.DB.prepare(
@@ -388,6 +435,7 @@ export function logout(request: Request, env: Env) {
           .bind(new Date().toISOString(), hash)
           .run(),
       )
+    if (presented?.memberId && env.sessions) yield* env.sessions.end
     return new Response(null, {
       status: 204,
       headers: { 'Set-Cookie': cookie(request, env, '', 0), 'Cache-Control': 'no-store' },

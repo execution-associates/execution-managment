@@ -127,6 +127,7 @@ export async function startPilot(extraEnv = {}) {
     INBOUND_EMAIL_SECRET: secret(),
     ADMIN_TOKEN: secret(),
     CREDENTIALS_KEY: secret(),
+    BETTER_AUTH_SECRET: secret(),
     MCP_TOKEN: secret(),
     ...(typeof extraEnv === 'function' ? await extraEnv({ url, dataDir }) : extraEnv),
     HOST: '127.0.0.1',

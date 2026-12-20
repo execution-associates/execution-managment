@@ -66,6 +66,8 @@ export const plainSettings = (stage: string) => ({
   ENVIRONMENT: plainSetting('ENVIRONMENT', isLocalStage(stage) ? 'development' : 'production'),
   FILE_ADOPTION_PREFIX: plainSetting('FILE_ADOPTION_PREFIX'),
   ADMIN_EMAIL: plainSetting('ADMIN_EMAIL'),
+  ACCESS_TEAM_DOMAIN: plainSetting('ACCESS_TEAM_DOMAIN'),
+  ACCESS_AUD: plainSetting('ACCESS_AUD'),
   MCP_SCOPES: plainSetting('MCP_SCOPES'),
   MCP_ORIGIN: plainSetting('MCP_ORIGIN'),
   PUBLIC_URL: plainSetting('PUBLIC_URL'),
@@ -108,6 +110,7 @@ export const plainSettings = (stage: string) => ({
  */
 export const secretSettings = () => ({
   ADMIN_TOKEN: secretSetting('ADMIN_TOKEN'),
+  BETTER_AUTH_SECRET: secretSetting('BETTER_AUTH_SECRET'),
   FIRST_ADMIN_SETUP: secretSetting('FIRST_ADMIN_SETUP'),
   DEV_TOKEN: secretSetting('DEV_TOKEN'),
   MCP_TOKEN: secretSetting('MCP_TOKEN'),
@@ -158,6 +161,22 @@ export const deploymentMode = Effect.fn('CRM.deploymentMode')(function* (stage: 
     if (stage !== 'prod' || !storageOnly || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(source))
       return yield* invalid(
         'Cutover requires prod, CUTOVER_STORAGE_ONLY=true and a WRANGLER_SOURCE_D1_ID UUID.',
+      )
+  }
+  const team = yield* deploySetting('ACCESS_TEAM_DOMAIN')
+  const audience = yield* deploySetting('ACCESS_AUD')
+  if (team || audience) {
+    const secret = Redacted.value(yield* Config.Redacted('BETTER_AUTH_SECRET'))
+    const url = yield* deploySetting('PUBLIC_URL')
+    if (
+      !/^[a-z0-9][a-z0-9-]*\.cloudflareaccess\.com$/.test(team) ||
+      !audience ||
+      !url.startsWith('https://') ||
+      URL.parse(url)?.origin !== url ||
+      secret.trim().length < 32
+    )
+      return yield* invalid(
+        'Cloudflare sign-in requires ACCESS_TEAM_DOMAIN, ACCESS_AUD, HTTPS PUBLIC_URL and BETTER_AUTH_SECRET.',
       )
   }
   if (stage === 'prod') {

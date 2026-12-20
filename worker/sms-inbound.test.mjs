@@ -234,7 +234,7 @@ describe('Twilio SMS on SQLite', () => {
 it('accepts signed form data on a Worker with D1 and honors Advanced Opt-Out', async () => {
   const bundle = await build({
     entryPoints: ['worker/cloudflare.ts'],
-    external: ['cloudflare:sockets'],
+    external: ['cloudflare:sockets', 'node:*'],
     bundle: true,
     format: 'esm',
     write: false,
@@ -247,6 +247,7 @@ it('accepts signed form data on a Worker with D1 and honors Advanced Opt-Out', a
         config: {
           name: 'sms-test',
           compatibilityDate: '2026-12-01',
+          compatibilityFlags: ['nodejs_compat'],
           manifest: {
             mainModule: 'worker.js',
             modules: { 'worker.js': { type: 'esm', contents: bundle.outputFiles[0].text } },

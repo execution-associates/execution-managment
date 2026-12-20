@@ -19,9 +19,12 @@ import { metaWebhook } from './support-channels'
 import { incomingVoice, voiceAdmin, pruneVoice } from './voice'
 import { mailboxRoute } from './mailbox'
 import { scopeWorkspace } from './access'
+import { AuthProviders } from '../src/protocol'
+import { accessConfig } from './cloudflare-access'
 import {
   authenticate,
   changePassword,
+  cloudflareLogin,
   createInvite,
   listInvites,
   login,
@@ -37,7 +40,7 @@ import { listFiles } from './file-catalog'
 import { uploadRoute } from './file-uploads'
 import { adoptFiles } from './file-adopt'
 import { driveRoute } from './drive'
-import { HttpError, json, requireSameOrigin } from './http'
+import { HttpError, json, reply, requireSameOrigin } from './http'
 import { inboundRoute } from './inbound'
 import { receivesSms, twilioInbound, twilioPath } from './sms-inbound'
 import { dispatchSocialPosts, handleIntegrations, type IntegrationDependencies } from './integrations'
@@ -212,6 +215,24 @@ const api = Effect.fn('CRM.api')(function* (request: Request, env: Env, pathname
     yield* query(() => env.DB.prepare('SELECT id FROM workspace_state WHERE id = 1').first())
     return json({ ok: true })
   }
+  if (pathname === '/api/auth/providers') {
+    if (request.method !== 'GET') return yield* new HttpError(405, 'Use GET.')
+    return yield* reply(AuthProviders, {
+      cloudflare: !!env.sessions && accessConfig(env)?.origin === new URL(request.url).origin,
+    })
+  }
+  if (pathname === '/api/auth/cloudflare') {
+    if (request.method !== 'POST') return yield* new HttpError(405, 'Use POST.')
+    return yield* cloudflareLogin(request, env)
+  }
+  if (pathname === '/api/auth/get-session') {
+    if (request.method !== 'GET') return yield* new HttpError(405, 'Use GET.')
+    const {
+      member: { id, email, name, role },
+    } = yield* authenticate(request, env)
+    return json({ user: { id, email, name, role } })
+  }
+  if (pathname.startsWith('/api/auth/')) return notFound()
   if (pathname === '/api/login' || pathname === '/api/logout') {
     if (request.method !== 'POST') return yield* new HttpError(405, 'Use POST.')
     return yield* pathname === '/api/login' ? login(request, env) : logout(request, env)

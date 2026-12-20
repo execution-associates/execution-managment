@@ -2,6 +2,7 @@ import { Schema as S } from 'effect'
 import { Contact, Deal, Message, Payment, Revision, Workspace } from './model'
 
 export const Failure = S.Struct({ error: S.String })
+export const AuthProviders = S.Struct({ cloudflare: S.Boolean })
 export const Login = S.Struct({
   token: S.optional(S.String),
   setupPassword: S.optional(S.String),

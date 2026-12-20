@@ -1,4 +1,5 @@
 import { Effect } from 'effect'
+import type { AuthFactory, Sessions } from './better-auth'
 import { attempt, Bindings, guard, query, run } from './effects'
 import { emptyWorkspace, type Member, type Section, type Snapshot, type Workspace } from '../src/model'
 import { adminId, canAccess, scopeWorkspace, sections, validateWorkspace } from './access'
@@ -16,6 +17,11 @@ export interface Env extends AutomationEnv {
   ASSETS?: Fetcher
   ENVIRONMENT?: string
   ADMIN_TOKEN?: string
+  BETTER_AUTH_SECRET?: string
+  ACCESS_TEAM_DOMAIN?: string
+  ACCESS_AUD?: string
+  authFactory?: AuthFactory
+  sessions?: Sessions
   FIRST_ADMIN_SETUP?: string
   ADMIN_EMAIL?: string
   DEV_TOKEN?: string
@@ -259,6 +265,28 @@ function memberChanges(
     )
   }
   const reset = identityChanged.filter((id) => !retainedHash || id !== retainedMember?.id)
+  if (identityChanged.length) {
+    // Never carry a linked Cloudflare subject to a reassigned address. The
+    // administrator editing their own address keeps the current signed session.
+    writes.push(
+      env.DB.prepare(
+        'DELETE FROM auth_account WHERE userId IN (SELECT value FROM json_each(?)) ' + guarded,
+      ).bind(JSON.stringify(identityChanged), writeId),
+    )
+    if (reset.length)
+      writes.push(
+        env.DB.prepare('DELETE FROM auth_user WHERE id IN (SELECT value FROM json_each(?)) ' + guarded).bind(
+          JSON.stringify(reset),
+          writeId,
+        ),
+      )
+    if (retainedHash && retainedMember)
+      writes.push(
+        env.DB.prepare(
+          'UPDATE auth_user SET email=?, emailVerified=0, updatedAt=? WHERE id=? ' + guarded,
+        ).bind(retainedMember.email.trim().toLowerCase(), now, retainedMember.id, writeId),
+      )
+  }
   if (reset.length)
     writes.push(
       env.DB.prepare(
