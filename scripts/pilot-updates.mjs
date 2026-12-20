@@ -1,30 +1,34 @@
 import { readFile } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 import { startPilot } from './pilot-lib.mjs'
-const { admin, page, stop } = await startPilot()
+import { cloud } from '../e2e/host.mjs'
+let checks = 0
+const { admin, page, stop } = await startPilot(
+  {},
+  {
+    async fetch(target) {
+      assert.equal(
+        target,
+        'https://api.github.com/repos/execution-associates/execution-managment/releases/latest',
+      )
+      if (++checks > 1) return new Response(null, { status: 503 })
+      return Response.json({ tag_name: 'v9.0.0', draft: false, prerelease: false })
+    },
+  },
+)
 const errors = []
 page.on('pageerror', (e) => errors.push(e.message))
-let checks = 0
 try {
   await admin()
   await page.getByText('Start blank', { exact: true }).click()
   await page.locator('.welcome').waitFor()
-  await page.route('**/api/updates', async (route) => {
-    if (route.request().method() === 'GET') return route.continue()
-    checks++
-    assert.deepEqual(route.request().postDataJSON(), { action: 'check' })
-    if (checks > 1)
-      return route.fulfill({ status: 502, json: { error: 'Could not verify the latest stable release.' } })
-    const local = await (await page.request.get(route.request().url())).json()
-    return route.fulfill({ json: { ...local, latest: 'v9.0.0' } })
-  })
   await page.keyboard.press('Control+k')
   const dialog = page.getByRole('dialog')
   await dialog.getByRole('searchbox').fill('upgrade')
   await dialog.getByRole('button', { name: /Software updates/ }).click()
   const panel = page.locator('.update-check')
   const click = (name) => panel.getByRole('button', { name, exact: true }).click()
-  await panel.getByText(/VM · v/).waitFor()
+  await panel.getByText(cloud ? /Cloudflare · v/ : /VM · v/).waitFor()
   assert.equal(checks, 0)
   const download = page.waitForEvent('download')
   await click('Download counts')

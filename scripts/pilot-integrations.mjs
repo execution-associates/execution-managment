@@ -1,25 +1,21 @@
 import assert from 'node:assert/strict'
 import { createHmac } from 'node:crypto'
-import { appendFileSync, readFileSync } from 'node:fs'
-import { readFile, rename, writeFile } from 'node:fs/promises'
-import { syncBuiltinESMExports } from 'node:module'
-import { join } from 'node:path'
-import { Duplex } from 'node:stream'
 import { setTimeout as sleep } from 'node:timers/promises'
-import tls from 'node:tls'
+import { navigateTo, startPilot } from './pilot-lib.mjs'
 
 const checkoutId = 'cs_test_pilot_01'
 const checkoutUrl = 'https://checkout.example.invalid/pilot'
 const webhookSecret = 'synthetic-stripe-webhook-key'
 const publicOrigin = 'https://crm.example.invalid'
 
-function mockProviders(directory) {
-  const log = (provider, data) =>
-    appendFileSync(join(directory, 'pilot-provider-log'), JSON.stringify({ provider, data }) + '\n')
+const providerLog = []
+const released = new Set()
+function mockProviders() {
+  const log = (provider, data) => providerLog.push({ provider, data })
   const cloudflare = /^https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/[^/]+\/email\/sending\/send$/
   const twilio = /^https:\/\/api\.twilio\.com\/2010-04-01\/Accounts\/[^/]+\/Messages\.json$/
   let resendAttempts = 0
-  globalThis.fetch = async (address, options) => {
+  return async (address, options) => {
     const url = String(address)
     const profiles = {
       'https://graph.facebook.com/v24.0/me?fields=id,name,category': {
@@ -99,12 +95,15 @@ function mockProviders(directory) {
       return Response.json({ sid: 'SM_pilot', status: 'queued' })
     }
     switch (url) {
+      case 'smtp://smtp.gmail.com':
+        log('gmail-smtp', options.body)
+        return new Response('accepted')
       case 'https://textlinksms.com/api/send-sms':
         log('textlink', JSON.parse(options.body))
         return Response.json({ ok: true })
       case 'https://api.resend.com/emails': {
         const data = JSON.parse(options.body)
-        log('resend', { ...data, idempotencyKey: options.headers['Idempotency-Key'] })
+        log('resend', { ...data, idempotencyKey: new Headers(options.headers).get('Idempotency-Key') })
         if (data.subject === 'Retry email' && resendAttempts++ === 0)
           return Response.json({}, { status: 429 })
         if (data.subject === 'Ambiguous email') return Response.json({}, { status: 503 })
@@ -131,8 +130,7 @@ function mockProviders(directory) {
         log('linkedin', data.arguments)
         if (commentary.startsWith('Blocked first version')) {
           for (let retry = 0; retry < 120; retry++) {
-            if ((await readFile(join(directory, 'pilot-release'), 'utf8').catch(() => '')) === commentary)
-              break
+            if (released.has(commentary)) break
             await sleep(50)
           }
         }
@@ -146,71 +144,27 @@ function mockProviders(directory) {
         throw new Error('The pilot blocked an unexpected outbound request.')
     }
   }
-  tls.connect = (options) => {
-    assert.equal(options.host, 'smtp.gmail.com')
-    const socket = new Duplex({
-      read() {},
-      write(chunk, _encoding, done) {
-        const line = chunk.toString()
-        if (line.startsWith('EHLO ')) socket.push('250 SMTP pilot ready\r\n')
-        else if (line.startsWith('AUTH PLAIN ')) socket.push('235 Accepted\r\n')
-        else if (/^(MAIL FROM|RCPT TO):/.test(line)) socket.push('250 Accepted\r\n')
-        else if (line === 'DATA\r\n') socket.push('354 Continue\r\n')
-        else {
-          assert.ok(line.endsWith('\r\n.\r\n'))
-          log('gmail-smtp', line)
-          socket.push('250 Accepted\r\n')
-        }
-        done()
-      },
-    })
-    socket.push('220 SMTP pilot ready\r\n')
-    return socket
-  }
-  syncBuiltinESMExports()
-
-  // Advance the VM clock and invoke its normal minute-based scheduler only on demand.
-  const now = Date.now.bind(Date)
-  const interval = globalThis.setInterval
-  Date.now = () => {
-    try {
-      return now() + JSON.parse(readFileSync(join(directory, 'pilot-clock'), 'utf8')).offset
-    } catch (error) {
-      if (error.code === 'ENOENT') return now()
-      throw error
-    }
-  }
-  globalThis.setInterval = (callback, delay, ...args) => {
-    if (delay !== 60_000) return interval(callback, delay, ...args)
-    let lastTick = ''
-    return interval(async () => {
-      let tick
-      try {
-        tick = readFileSync(join(directory, 'pilot-clock'), 'utf8')
-      } catch (error) {
-        if (error.code === 'ENOENT') return
-        throw error
-      }
-      if (lastTick === tick) return
-      lastTick = tick
-      await callback(...args)
-      const { number } = JSON.parse(tick)
-      appendFileSync(join(directory, 'pilot-ticks'), number + '\n')
-    }, 50)
-  }
 }
 
 async function runPilot() {
-  const { navigateTo, startPilot } = await import('./pilot-lib.mjs')
-  const { url, page, admin, stop, dataDir } = await startPilot({
-    NODE_OPTIONS: '--import=' + import.meta.url,
-    EXECUTION_PILOT_PROVIDER_MOCK: '1',
-    AUTOMATION_SEND_ENABLED: 'true',
-    INBOX_SEND_DOMAIN: 'example.invalid',
-    SOCIAL_PUBLISH_ENABLED: 'true',
-    AUTOMATION_PUBLIC_URL: publicOrigin,
-    AUTOMATION_UNSUBSCRIBE_SECRET: 'synthetic-unsubscribe-signing-key',
-  })
+  const {
+    url,
+    page,
+    admin,
+    stop,
+    tick: dispatch,
+  } = await startPilot(
+    {
+      OPENROUTER_API_KEY: 'synthetic-key',
+      OPENROUTER_MODEL: 'synthetic',
+      AUTOMATION_SEND_ENABLED: 'true',
+      INBOX_SEND_DOMAIN: 'example.invalid',
+      SOCIAL_PUBLISH_ENABLED: 'true',
+      AUTOMATION_PUBLIC_URL: publicOrigin,
+      AUTOMATION_UNSUBSCRIBE_SECRET: 'synthetic-unsubscribe-signing-key',
+    },
+    { fetch: mockProviders(), manualCron: true },
+  )
   try {
     const uiErrors = []
     page.on('pageerror', (error) => uiErrors.push(error.message))
@@ -243,31 +197,11 @@ async function runPilot() {
       edit(current.workspace)
       return json('workspace', { method: 'PUT', data: current })
     }
-    const loadLog = async (name) => {
-      try {
-        return (await readFile(join(dataDir, name), 'utf8')).trim().split('\n').filter(Boolean)
-      } catch (error) {
-        if (error.code === 'ENOENT') return []
-        throw error
-      }
-    }
-    const logs = async (provider) =>
-      (await loadLog('pilot-provider-log'))
-        .map(JSON.parse)
-        .filter((entry) => !provider || entry.provider === provider)
-    let tickNumber = 0
+    const logs = (provider) => providerLog.filter((entry) => !provider || entry.provider === provider)
     let offset = 0
-    const tick = async (advance = 0) => {
+    const tick = (advance = 0) => {
       offset += advance
-      tickNumber++
-      const next = join(dataDir, 'pilot-clock-next')
-      await writeFile(next, JSON.stringify({ offset, number: tickNumber }))
-      await rename(next, join(dataDir, 'pilot-clock'))
-      for (let attempt = 0; attempt < 120; attempt++) {
-        if ((await loadLog('pilot-ticks')).includes(String(tickNumber))) return
-        await sleep(50)
-      }
-      throw new Error('Scheduled job did not complete at tick ' + tickNumber)
+      return dispatch(advance)
     }
     const result = async (name) => (await outbox()).find((row) => row.ruleName === name)
     const go = (name) => navigateTo(page, name)
@@ -390,21 +324,6 @@ async function runPilot() {
     }
     await dialog.getByText('Compare supported post formats').click()
     await dialog.getByText(/All three support TikTok video/).waitFor()
-    await page.route(
-      '**/api/assistant',
-      (route) =>
-        route.fulfill({
-          json: {
-            editable: true,
-            pair: false,
-            connections: {
-              openrouter: { configured: true, model: 'synthetic', saved: true },
-              cheaperinference: { configured: false, model: '', saved: false },
-            },
-          },
-        }),
-      { times: 1 },
-    )
     await click('Help me decide', dialog)
     await button('Manage connection', dialog).waitFor()
     assert.equal(await dialog.locator('.studio-tools select').first().inputValue(), 'openrouter')
@@ -880,7 +799,7 @@ async function runPilot() {
           workspace.posts.find((item) => item.id === id).text = updated
         })
       } finally {
-        await writeFile(join(dataDir, 'pilot-release'), initial)
+        released.add(initial)
         await running
       }
       return id
@@ -943,5 +862,4 @@ async function runPilot() {
   }
 }
 
-if (process.env.EXECUTION_PILOT_PROVIDER_MOCK === '1') mockProviders(process.env.DATA_DIR)
-else await runPilot()
+await runPilot()

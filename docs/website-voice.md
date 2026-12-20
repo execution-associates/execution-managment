@@ -10,4 +10,4 @@ The visitor's browser provides [speech recognition](https://developer.mozilla.or
 
 The CRM receives text only. The browser or device may use an external service to process audio or reply text. The page warns visitors before they use the controls. Leave voice disabled if your privacy requirements prohibit that processing.
 
-To run the isolated browser fixture, set `CHROME_PATH` to your headless Chromium executable and run `npx vitest run worker/support-page.test.mjs`. The fixture intercepts network traffic and simulates dictation and playback without using a real microphone.
+Run `npm run test:e2e -- support-speech` to exercise visitor chat and staff replies on both local targets. Dictation and playback are simulated without using a real microphone.

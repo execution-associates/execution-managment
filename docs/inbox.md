@@ -41,4 +41,4 @@ The sender uses the same Cloudflare attachment format on [Workers](https://devel
 
 ## Test without external delivery
 
-Run `npx vitest run worker/mail worker/providers worker/platform` for provider, scoping, retry, Cc/Bcc, threading and signature tests. With a Playwright Chromium headless shell installed, run `node scripts/pilot-inbox.mjs` to exercise an HTML email, a download, forwarding, private uploads and a retry in a browser. Set `CHROME_PATH` if needed. The pilot intercepts all network requests.
+Run `npx vitest run worker/mail worker/providers worker/platform` for provider, scoping, retry, Cc/Bcc, threading and signature tests. With Chromium installed, run `npm run test:e2e -- inbox` to exercise HTML mail, downloads, forwarding, private uploads and retries on both storage backends. Only the external delivery service is simulated.

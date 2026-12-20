@@ -14,7 +14,11 @@ const pilots = (await readdir('scripts'))
   )
   .sort()
   .map((file) => `scripts/${file}`)
-const filter = process.argv[2] ?? ''
+const args = process.argv.slice(2)
+const targets = args[0]?.startsWith('--') ? [args.shift().slice(2)] : ['vm', 'alchemy']
+if (targets.some((target) => !['vm', 'alchemy'].includes(target)) || args.length > 1)
+  throw Error('Usage: pilot-run.mjs [--vm|--alchemy] [name]')
+const filter = args[0] ?? ''
 const files = ['build/journey.mjs', 'scripts/smoke.mjs', ...pilots].filter((file) => file.includes(filter))
 if (!files.length) throw Error(`No journey matched: ${filter}`)
 if (files.includes('build/journey.mjs')) {
@@ -29,8 +33,20 @@ if (files.includes('build/journey.mjs')) {
     format: 'esm',
   })
 }
-const tests = run({ files, concurrency: Math.min(3, availableParallelism()), timeout: 180_000 })
-tests.on('test:fail', () => {
-  process.exitCode = 1
-})
-tests.compose(spec).pipe(process.stdout)
+// Select both targets from the same list. Only the bootstrap differs for the
+// typed journey, which also checks scheduled and email events on workerd.
+for (const target of targets) {
+  process.env.CRM_E2E_TARGET = target
+  console.log(`Running ${files.length} journeys on ${target}`)
+  const tests = run({
+    files: files.map((file) =>
+      target === 'alchemy' && file === 'build/journey.mjs' ? 'scripts/local-worker.mjs' : file,
+    ),
+    concurrency: Math.min(target === 'alchemy' ? 2 : 3, availableParallelism()),
+    timeout: 240_000,
+  })
+  tests.on('test:fail', () => {
+    process.exitCode = 1
+  })
+  for await (const line of tests.compose(spec)) process.stdout.write(line)
+}

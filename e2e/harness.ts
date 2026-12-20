@@ -86,7 +86,7 @@ export interface ServerOptions {
 
 const secret = () => randomBytes(32).toString('hex')
 
-export async function reservePort(): Promise<string> {
+async function reservePort(): Promise<string> {
   const { promise, reject, resolve } = Promise.withResolvers<string>()
   const reservation = createServer()
   reservation.once('error', reject)
@@ -234,6 +234,7 @@ const serverResource = (options: ServerOptions = {}) =>
           INBOUND_EMAIL_SECRET: secret(),
           ADMIN_TOKEN: secret(),
           CREDENTIALS_KEY: secret(),
+          BETTER_AUTH_SECRET: secret(),
           MCP_TOKEN: secret(),
           ...options.env,
           HOST: '127.0.0.1',

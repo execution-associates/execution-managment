@@ -153,10 +153,12 @@ export function localFiles(directory) {
         file,
         range ? { start: range.offset, end: range.offset + range.length - 1 } : {},
       )
+      const body = Readable.toWeb(stream, {
+        strategy: { highWaterMark: 256 * 1024, size: (chunk) => chunk.byteLength },
+      })
       return {
-        body: Readable.toWeb(stream, {
-          strategy: { highWaterMark: 256 * 1024, size: (chunk) => chunk.byteLength },
-        }),
+        body,
+        arrayBuffer: () => new Response(body).arrayBuffer(),
         ...metadata(info),
       }
     },

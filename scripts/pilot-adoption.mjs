@@ -2,18 +2,17 @@ import { strict as assert } from 'node:assert'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { startPilot, navigateTo } from './pilot-lib.mjs'
-import { localFiles } from '../vm/storage.mjs'
 import { run } from './adopt-files.mjs'
 
-// Isolated VM fixture only. The helper sets its own loopback URL and random secrets.
-const { page, admin, url, env, dataDir, stop } = await startPilot({ FILE_ADOPTION_PREFIX: 'f/' })
+const { page, admin, url, env, dataDir, seedFiles, stop } = await startPilot(
+  { FILE_ADOPTION_PREFIX: 'f/' },
+  { fixtures: true },
+)
 try {
-  const store = localFiles(dataDir)
   const manifest = join(dataDir, 'inventory.json')
   const files = []
   for (let i = 0; i < 255; i++) {
     const key = 'f/fixture-' + i
-    await store.put(key, new TextEncoder().encode('hello'))
     files.push({
       key,
       name: 'original-' + i + '.txt',
@@ -23,6 +22,7 @@ try {
       folder: ['Originals'],
     })
   }
+  await seedFiles(files.map((file) => file.key))
   await writeFile(
     manifest,
     JSON.stringify({ ownerId: 'administrator', space: 'private', folders: [['Empty']], files }),

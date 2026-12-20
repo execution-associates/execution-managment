@@ -1,62 +1,28 @@
-import { spawn, spawnSync } from 'node:child_process'
-import { once } from 'node:events'
-import { randomBytes, createHmac, createHash } from 'node:crypto'
+import { spawnSync } from 'node:child_process'
+import { createHmac, createHash } from 'node:crypto'
+import { startHost } from '../e2e/host.mjs'
 import { mkdir, mkdtemp, rm, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { createServer } from 'node:net'
 import assert from 'node:assert/strict'
 import { chromeArgs, chromeExecutable } from './pilot-lib.mjs'
 const tmp = await mkdtemp(join(tmpdir(), 'execution-test-'))
-const reservation = createServer().listen(0, '127.0.0.1')
-await once(reservation, 'listening')
-const port = String(reservation.address().port)
-await new Promise((resolve) => reservation.close(resolve))
-const url = 'http://127.0.0.1:' + port
-const secret = () => randomBytes(32).toString('hex')
-const env = {
-  ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
-  HOST: '127.0.0.1',
-  PORT: port,
-  PUBLIC_URL: url,
-  ENVIRONMENT: 'development',
-  DATA_DIR: tmp,
-  INBOUND_EMAIL_SECRET: secret(),
-  ADMIN_TOKEN: secret(),
-  CREDENTIALS_KEY: secret(),
-  MCP_TOKEN: secret(),
-}
-let browser, child
-async function start() {
-  child = spawn(process.execPath, ['build/server.mjs'], {
-    env,
-    windowsHide: true,
-    stdio: ['ignore', 'pipe', 'inherit'],
-  })
-  await Promise.race([
-    once(child.stdout, 'data'),
-    once(child, 'exit').then(() => {
-      throw Error('VM exited')
-    }),
-  ])
-  assert.equal((await fetch(url + '/api/health')).status, 200)
-}
-async function stop() {
-  if (child && child.exitCode === null && child.signalCode === null) {
-    child.kill()
-    await once(child, 'exit')
-  }
-}
+let host, browser
 try {
   const setup = (...args) =>
-    spawnSync(process.execPath, [resolve('scripts/setup.mjs'), ...args], { cwd: tmp, env, windowsHide: true })
+    spawnSync(process.execPath, [resolve('scripts/setup.mjs'), ...args], {
+      cwd: tmp,
+      env: {},
+      windowsHide: true,
+    })
   assert.equal(setup('https://crm.example.org').status, 0)
   const original = await readFile(join(tmp, '.env'), 'utf8')
   assert.ok(original.includes('PUBLIC_URL=https://crm.example.org'))
   assert.equal(setup().status, 1)
   assert.ok(original === (await readFile(join(tmp, '.env'), 'utf8')))
   assert.equal(setup('--worker').status, 0)
-  await start()
+  host = await startHost()
+  const { url, env } = host
   await mkdir('test-results', { recursive: true })
   const { chromium } = await import('playwright-core')
   browser = await chromium.launch({ executablePath: chromeExecutable(), headless: true, args: chromeArgs })
@@ -171,8 +137,7 @@ try {
     (await page.request.get(url + '/api/providers/google/callback?state=rejected&code=x')).status(),
     400,
   )
-  await stop()
-  await start()
+  await host.restart()
   await page.goto(url)
   await page.getByText('$16,600').first().waitFor()
   const status = await (await page.request.get(url + '/api/providers/status')).json()
@@ -238,12 +203,10 @@ try {
   assert.equal((await member.request.post(url + '/api/mail/send', { data: {} })).status(), 503)
   assert.deepEqual(errors, [])
   console.log(
-    'Passed desktop and mobile sample, admin, agent setup, contact, deal, OAuth initiation, credential storage, VM restart, scoped invitation and private mail.',
+    'Passed desktop and mobile sample, admin, agent setup, contact, deal, OAuth initiation, credential storage, server restart, scoped invitation and private mail.',
   )
-} catch (e) {
-  throw e
 } finally {
   await browser?.close()
-  await stop()
+  await host?.stop()
   await rm(tmp, { recursive: true, force: true })
 }

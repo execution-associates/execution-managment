@@ -17,7 +17,7 @@
     "customize": "node scripts/customize.mjs",
     "check": "tsc --noEmit && tsc -p e2e",
     "test:api": "vitest run worker src/import-csv.test.ts --exclude \"test-results/**\"",
-    "test": "npm run test:e2e && node scripts/local-worker.mjs && npm run test:api",
+    "test": "npm run test:e2e && npm run test:api",
     "cf:cutover": "node scripts/cutover-storage.mjs",
     "check:storage": "node scripts/check-storage.mjs",
     "cf:dev": "npm run build:web && alchemy dev --stage dev_crm --env-file .dev.vars",
@@ -27,7 +27,8 @@
     "smoke": "npm run build && node scripts/smoke.mjs",
     "pilot:scale": "node scripts/pilot-import-scale.mjs",
     "test:e2e": "npm run build && node scripts/pilot-run.mjs",
-    "test:cloudflare": "npm run build:web && node scripts/local-worker.mjs",
+    "test:vm": "npm run build && node scripts/pilot-run.mjs --vm",
+    "test:cloudflare": "npm run build:web && node scripts/pilot-run.mjs --alchemy",
     "test:upgrade": "node scripts/upgrade-main.mjs",
     "pilot": "npm run check && npm test"
   },

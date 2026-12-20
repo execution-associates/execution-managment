@@ -76,7 +76,7 @@ try {
   await page.getByRole('dialog', { name: 'Deal details' }).waitFor()
   assert.deepEqual(errors, [])
   console.log(
-    'Passed live VM daily brief, rule preview, ranking, mobile layout, private blocks, undo and deal link.',
+    'Passed live daily brief, rule preview, ranking, mobile layout, private blocks, undo and deal link.',
   )
 } finally {
   await stop()

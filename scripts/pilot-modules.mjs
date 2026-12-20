@@ -1,6 +1,20 @@
 import assert from 'node:assert/strict'
 import { navigateTo, startPilot } from './pilot-lib.mjs'
-const { page, url, admin, stop, browser } = await startPilot()
+const { page, url, admin, stop, browser } = await startPilot(
+  {},
+  {
+    publicPage: true,
+    async fetch(target) {
+      assert.equal(target, 'https://owned.example.org/')
+      return new Response(
+        '<title>Bright Valley</title><h1>Public website</h1><p>Studio rental</p><img src="https://untrusted.example.org/img"><script>window.unsafe=true</script><h2>Visits</h2><p>Tour the studios</p><form><input value="customer"></form>',
+        {
+          headers: { 'Content-Type': 'text/html' },
+        },
+      )
+    },
+  },
+)
 const button = (name) => page.getByRole('button', { name, exact: true })
 const click = (name) => button(name).click()
 const snapshot = async () => (await (await page.request.get(url + '/api/workspace')).json()).workspace
@@ -32,14 +46,6 @@ try {
   await page.route('https://untrusted.example.org/**', (route) => {
     loads++
     return route.abort()
-  })
-  await page.route('**/api/website/read', (route) => {
-    assert.equal(route.request().postDataJSON().url, 'https://owned.example.org/')
-    return route.fulfill({
-      json: {
-        html: '<title>Bright Valley</title><h1>Public website</h1><p>Studio rental</p><img src="https://untrusted.example.org/img"><script>window.unsafe=true</script><h2>Visits</h2><p>Tour the studios</p><form><input value="customer"></form>',
-      },
-    })
   })
   await click('Read my website')
   await button('Rebuild with AI').waitFor()
@@ -155,7 +161,10 @@ try {
   await page.setViewportSize({ width: 375, height: 812 })
   await grab('mobile')
   for (const summary of await page.locator('.wd-step-summary').all()) {
-    assert.ok(await summary.evaluate((el) => el.scrollWidth <= el.clientWidth + 2), 'Step summary fits the mobile card')
+    assert.ok(
+      await summary.evaluate((el) => el.scrollWidth <= el.clientWidth + 2),
+      'Step summary fits the mobile card',
+    )
   }
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 2))
   await click('Save flow')

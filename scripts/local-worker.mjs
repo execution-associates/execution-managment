@@ -1,17 +1,10 @@
 // Rehearse the actual stack on an isolated local stage. No account, profile or deployed state.
 import assert from 'node:assert/strict'
 import { randomBytes, createHmac } from 'node:crypto'
-import { spawn } from 'node:child_process'
-import { once } from 'node:events'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { resolve } from 'node:path'
-import { setTimeout as delay } from 'node:timers/promises'
-import { build } from 'esbuild'
+import { startHost } from '../e2e/host.mjs'
+import { runCloudJourney } from '../build/journey.mjs'
 
 const secret = () => randomBytes(32).toString('hex')
-const stage = 'test_' + randomBytes(5).toString('hex')
-const token = secret()
-const mcp = secret()
 const stripeSecret = secret()
 
 async function verifyWorkspaceAndWebhook(origin, request) {
@@ -95,59 +88,11 @@ async function verifyEvents(origin, request) {
   assert.equal(await original.text(), mail)
 }
 
-await mkdir('.alchemy', { recursive: true })
-const home = await mkdtemp(resolve('.alchemy', stage + '-'))
-let server, stopped
+const host = await startHost({ MCP_SCOPES: 'contacts:read', STRIPE_WEBHOOK_SECRET: stripeSecret })
+const { url: origin, stage } = host
 try {
-  const outfile = resolve(home, 'journey.mjs')
-  await build({
-    entryPoints: ['e2e/journey.ts'],
-    outfile,
-    bundle: true,
-    packages: 'external',
-    platform: 'node',
-    target: 'node24',
-    format: 'esm',
-  })
-  const { runCloudJourney, reservePort } = await import(outfile)
-  const port = await reservePort()
-  const origin = `http://127.0.0.1:${port}`
-  const envFile = resolve(home, 'worker.env')
-  await writeFile(
-    envFile,
-    `ADMIN_TOKEN=${token}\nCREDENTIALS_KEY=${secret()}\nBETTER_AUTH_SECRET=${secret()}\nMCP_TOKEN=${mcp}\nMCP_SCOPES=contacts:read\nSTRIPE_WEBHOOK_SECRET=${stripeSecret}\n`,
-    { mode: 0o600 },
-  )
-  server = spawn('alchemy', ['dev', '--stage', stage, '--env-file', envFile, '--no-input'], {
-    detached: true,
-    env: {
-      PATH: process.env.PATH,
-      HOME: home,
-      ALCHEMY_DIR: resolve(home, 'state'),
-      DEV_SERVER_HOST: '127.0.0.1',
-      DEV_SERVER_PORT: port,
-    },
-    stdio: ['ignore', 'inherit', 'inherit'],
-  })
-  stopped = once(server, 'exit')
-  const deadline = Date.now() + 90_000
-  while (true) {
-    const response = await fetch(origin + '/api/health', {
-      redirect: 'error',
-      signal: AbortSignal.timeout(2000),
-    }).catch(() => null)
-    if (response?.ok && (await response.json()).ok) break
-    if (Date.now() >= deadline) throw Error('Local Alchemy stage did not become healthy')
-    await Promise.race([
-      delay(400),
-      stopped.then(() => {
-        throw Error('Alchemy dev exited early')
-      }),
-    ])
-  }
   await runCloudJourney({
-    url: origin,
-    env: { ADMIN_TOKEN: token, MCP_TOKEN: mcp },
+    ...host,
     async verify(request) {
       const upload = await request.post(origin + '/api/files', {
         multipart: { file: { name: 'probe.txt', mimeType: 'text/plain', buffer: Buffer.from(stage) } },
@@ -164,9 +109,5 @@ try {
     'Passed local Alchemy mobile login, D1/R2, MCP onboarding, records, grants and revocation, workspace PUT, Stripe, cron and email.',
   )
 } finally {
-  if (server?.pid && server.exitCode === null && server.signalCode === null) {
-    process.kill(-server.pid, 'SIGTERM')
-    await stopped
-  }
-  await rm(home, { recursive: true, force: true })
+  await host.stop()
 }

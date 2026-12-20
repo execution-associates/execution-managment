@@ -1,8 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 import { startPilot } from './pilot-lib.mjs'
-import { openDatabase } from '../vm/storage.mjs'
-const { admin, page, stop, url, dataDir } = await startPilot()
+const { admin, page, stop, url, ageVisit } = await startPilot({}, { fixtures: true })
 const dialog = page.getByRole('dialog')
 const click = (name) => page.getByRole('button', { name, exact: true }).click()
 const state = async () => await (await page.request.get(url + '/api/workspace')).json()
@@ -94,16 +93,7 @@ try {
   })
   assert.equal((await page.request.put(url + '/api/workspace', { data: fixture })).status(), 200)
   // Age one measured visit only in the pilot's temporary database.
-  const db = openDatabase(dataDir)
-  try {
-    const update = await db
-      .prepare("UPDATE crm_stage_visits SET entered_at=? WHERE deal_id='tracked'")
-      .bind(Date.now() - 8 * 86400000)
-      .run()
-    assert.equal(update.meta.changes, 1)
-  } finally {
-    db.close()
-  }
+  await ageVisit(Date.now() - 8 * 86400000)
   await page.setViewportSize({ width: 390, height: 820 })
   await dialog.getByLabel('Ask about your business').fill('Which deals are stuck for 7 days?')
   await click('Analyze')

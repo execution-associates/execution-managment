@@ -1,6 +1,47 @@
 import { startPilot } from './pilot-lib.mjs'
 import assert from 'node:assert/strict'
-const { page, url, admin, stop } = await startPilot()
+let invoked = 0
+let committed = false
+const { page, url, admin, stop } = await startPilot(
+  {},
+  {
+    async fetch(target, init) {
+      if (target === 'https://openrouter.ai/api/v1/chat/completions') {
+        const context = JSON.parse(init.body).messages[0].content
+        assert.match(context, /"target":"Hero"/)
+        assert.match(context, /"heroColor":"#ff0000"/)
+        assert.match(context, /"headline":"Blue Bay"/)
+        assert.doesNotMatch(context, /"ownerId"/)
+        invoked++
+        const content = JSON.stringify({ reply: 'Hero changed', changes: { heroColor: '#2255ff' } })
+        return Response.json({ choices: [{ message: { content } }] })
+      }
+      const root = 'https://api.github.com/repos/owner/site'
+      if (target === root)
+        return Response.json({ private: true, full_name: 'owner/site', id: 805, default_branch: 'main' })
+      assert.ok(target.startsWith(root + '/contents/pages/'))
+      if (init.method === 'GET') return new Response(null, { status: 404 })
+      assert.equal(init.method, 'PUT')
+      const { content, branch } = JSON.parse(init.body)
+      assert.equal(branch, 'main')
+      const copy = JSON.parse(Buffer.from(content, 'base64'))
+      const state = await (await page.request.get(url + '/api/website')).json()
+      assert.equal(state.draft.heroColor, '#2255ff')
+      assert.equal(copy.heroColor, state.draft.heroColor)
+      assert.equal(state.publishedAt, null)
+      committed = true
+      return Response.json({
+        content: {
+          type: 'file',
+          path: target.slice(root.length + 10),
+          sha: 'a'.repeat(40),
+          encoding: 'base64',
+          content,
+        },
+      })
+    },
+  },
+)
 const click = (name) => page.getByRole('button', { name, exact: true }).click()
 const errors = []
 page.on('pageerror', (e) => errors.push(e.message))
@@ -24,18 +65,6 @@ try {
   await page.locator('[data-template="professional"]').click()
   await page.getByLabel('Hero color').fill('#ff0000')
   await click('Edit with AI')
-  let invoked = 0
-  await page.route('**/api/assistant', (route) => {
-    if (route.request().method() !== 'POST') return route.continue()
-    const { siteEdit } = route.request().postDataJSON()
-    assert.equal(siteEdit.target, 'Hero')
-    assert.equal(siteEdit.slug, '')
-    assert.equal(siteEdit.copy.heroColor, '#ff0000')
-    assert.equal(siteEdit.copy.headline, 'Blue Bay')
-    assert.ok(!('ownerId' in siteEdit.copy))
-    invoked++
-    return route.fulfill({ json: { reply: 'Hero changed', changes: { heroColor: '#2255ff' } } })
-  })
   await page.getByLabel('What does').selectOption('Hero')
   for (const width of [375, 1360]) {
     await page.setViewportSize({ width, height: 830 })
@@ -56,21 +85,15 @@ try {
     if (width === 375) await click('Undo edit')
   }
   assert.equal(invoked, 2)
-  let committed = false
-  await page.route('**/api/website/github', async (route) => {
-    const req = route.request()
-    if (req.method() === 'GET')
-      return route.fulfill({ json: { editable: true, repo: 'owner/site', branch: 'main' } })
-    const body = req.postDataJSON()
-    if (body.action === 'read') return route.fulfill({ json: { sha: null } })
-    assert.equal(body.action, 'commit')
-    const state = await (await page.request.get(url + '/api/website')).json()
-    assert.equal(state.revision, body.revision)
-    assert.equal(state.draft.heroColor, '#2255ff')
-    assert.equal(state.publishedAt, null)
-    committed = true
-    return route.fulfill({ json: { sha: 'a'.repeat(40) } })
+  const connection = await page.request.post(url + '/api/website/github', {
+    data: {
+      action: 'connect',
+      repo: 'owner/site',
+      branch: 'main',
+      token: crypto.randomUUID(),
+    },
   })
+  assert.equal(connection.status(), 200, await connection.text())
   await click('GitHub')
   await click('Compare with GitHub')
   await click('Commit & publish')

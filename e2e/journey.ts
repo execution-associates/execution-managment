@@ -42,8 +42,6 @@ import {
   type RunningServer,
 } from './harness.ts'
 
-export { reservePort } from './harness.ts'
-
 type Endpoint = Pick<RunningServer, 'url' | 'env'>
 
 const callTool = (
@@ -65,10 +63,7 @@ const adminSignIn = Effect.fn('journey.adminSignIn')(function* (server: Endpoint
 })
 
 // Authentication, origin, protocol and scope failures for the shared MCP token.
-const sharedMcpFailures = Effect.fn('journey.sharedMcpFailures')(function* (
-  server: Endpoint,
-  token: string,
-) {
+const sharedMcpFailures = Effect.fn('journey.sharedMcpFailures')(function* (server: Endpoint, token: string) {
   const listPayload = { jsonrpc: '2.0', id: 1, method: 'tools/list' }
 
   const noAuth = yield* mcpPost(server.url, listPayload)
@@ -289,11 +284,10 @@ const createRecords = Effect.fn('journey.createRecords')(function* (
 })
 
 const verifyRestart = Effect.fn('journey.verifyRestart')(function* (
-  server: RunningServer,
+  server: Endpoint,
   page: Page,
   token: string,
 ) {
-  yield* server.restart()
   yield* goto(page, server.url, 'reload after restart')
   yield* browserOp('wait for shell after restart', () =>
     page
@@ -518,6 +512,7 @@ const assertClean = (guard: GuardState) =>
   })
 
 interface CloudStage extends Endpoint {
+  restart: () => Promise<void>
   verify: (request: Page['request']) => Promise<void>
 }
 
@@ -526,17 +521,23 @@ const journey = (cloud?: CloudStage) =>
     const server = cloud ?? (yield* serverResource({ env: { MCP_SCOPES: 'contacts:read' } }))
     const browser = yield* browserResource
     const guard = newGuardState()
-    const page = yield* pageResource(browser, server.url, guard, cloud ? { width: 390, height: 844 } : undefined)
+    const page = yield* pageResource(
+      browser,
+      server.url,
+      guard,
+      cloud ? { width: 390, height: 844 } : undefined,
+    )
     const token = server.env.MCP_TOKEN ?? ''
 
     yield* adminSignIn(server, page)
-    if (cloud)
-      yield* browserOp('switch to desktop', () => page.setViewportSize({ width: 1440, height: 920 }))
+    if (cloud) yield* browserOp('switch to desktop', () => page.setViewportSize({ width: 1440, height: 920 }))
     yield* sharedMcpFailures(server, token)
     yield* sharedTools(server, token)
     yield* browserOnboarding(server, page, token)
     yield* createRecords(server, page, token)
-    if ('restart' in server) yield* verifyRestart(server, page, token)
+    if ('verify' in server) yield* browserOp('restart local Alchemy stage', server.restart)
+    else yield* server.restart()
+    yield* verifyRestart(server, page, token)
     yield* personalMcp(server, browser, page, guard)
     if (cloud) yield* browserOp('verify cloud bindings and events', () => cloud.verify(page.request))
     yield* assertClean(guard)

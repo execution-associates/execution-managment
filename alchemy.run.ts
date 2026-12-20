@@ -106,12 +106,16 @@ export default Alchemy.Stack(
     // address in Inbox. Configure Email Sending on the domain before using it.
     const email = yield* Cloudflare.Email.SendEmail('EMAIL')
 
+    // Fixture inputs are restricted to local test stages. The normal journey
+    // and deployed stack both use the unmodified production entry point.
+    const fixture = stage.startsWith('test_') && process.env.CRM_FIXTURE_TOKEN
     const crm = yield* Cloudflare.Worker('Crm', {
       name: names.worker,
-      main: 'worker/alchemy.ts',
+      main: fixture ? 'e2e/worker.mjs' : 'worker/alchemy.ts',
       compatibility: {
         date: '2026-12-01',
-        flags: ['global_fetch_strictly_public', 'nodejs_compat'],
+        // External provider requests reject redirects rather than forwarding credentials.
+        flags: ['global_fetch_strictly_public', 'nodejs_compat', 'fetch_redirect_error'],
       },
       assets: {
         directory: './dist',
@@ -122,8 +126,14 @@ export default Alchemy.Stack(
         FILES: files,
         EMAIL: email,
         ...settings,
+        ...(fixture && {
+          CRM_FIXTURE_TOKEN: fixture,
+          CRM_PROVIDER_URL: process.env.CRM_PROVIDER_URL ?? '',
+          CRM_MANUAL_CRON: process.env.CRM_MANUAL_CRON ?? '',
+          CRM_PUBLIC_PAGE: process.env.CRM_PUBLIC_PAGE ?? '',
+        }),
       },
-      crons: ['* * * * *'],
+      crons: fixture && process.env.CRM_MANUAL_CRON ? [] : ['* * * * *'],
       workersDev: workersDev ? { enabled: true, previewsEnabled: false } : false,
       ...(appDomain ? { domain: { name: appDomain, aliases: websiteHost ? [websiteHost] : [] } } : {}),
       // Preserves the Wrangler dev address used by vite.config.ts's proxy.
@@ -138,7 +148,7 @@ export default Alchemy.Stack(
       yield* Cloudflare.Worker('EmailRelay', {
         name: names.emailRelay,
         main: 'worker/relay.ts',
-        compatibility: { date: '2026-10-01' },
+        compatibility: { date: '2026-10-01', flags: ['fetch_redirect_error'] },
         workersDev: { enabled: false, previewsEnabled: false },
         env: {
           INBOUND_EMAIL_URL: inboundEmailUrlSetting,
@@ -159,7 +169,7 @@ export default Alchemy.Stack(
       yield* Cloudflare.Worker('DiagnosticsReceiver', {
         name: names.diagnosticsWorker,
         main: 'worker/diagnostics-receiver.ts',
-        compatibility: { date: '2026-10-01' },
+        compatibility: { date: '2026-10-01', flags: ['fetch_redirect_error'] },
         workersDev: { enabled: false, previewsEnabled: false },
         observability: { enabled: false },
         crons: ['17 4 * * *'],

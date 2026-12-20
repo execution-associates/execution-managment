@@ -27,7 +27,7 @@ beforeAll(async () => {
         config: {
           name: 'execution-test',
           compatibilityDate: '2026-12-01',
-          compatibilityFlags: ['nodejs_compat'],
+          compatibilityFlags: ['nodejs_compat', 'fetch_redirect_error'],
           manifest: {
             mainModule: 'worker.js',
             modules: { 'worker.js': { type: 'esm', contents: bundled.outputFiles[0].text } },

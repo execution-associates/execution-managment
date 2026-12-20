@@ -247,7 +247,7 @@ it('accepts signed form data on a Worker with D1 and honors Advanced Opt-Out', a
         config: {
           name: 'sms-test',
           compatibilityDate: '2026-12-01',
-          compatibilityFlags: ['nodejs_compat'],
+          compatibilityFlags: ['nodejs_compat', 'fetch_redirect_error'],
           manifest: {
             mainModule: 'worker.js',
             modules: { 'worker.js': { type: 'esm', contents: bundle.outputFiles[0].text } },
