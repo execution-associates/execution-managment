@@ -45,7 +45,7 @@ export function archive(env: Env, file: FileEntry, blobId: string, kind: Recover
 function retire(env: Env, where: string, params: (string | number)[]) {
   return [
     env.DB.prepare(
-      `INSERT OR IGNORE INTO file_cleanup(id,delete_after) SELECT blob_id,? FROM file_recovery WHERE ${where}`,
+      `INSERT OR IGNORE INTO file_cleanup(id,delete_after) SELECT blob_id,? FROM file_recovery WHERE (${where}) AND blob_id NOT IN (SELECT blob_id FROM file_sources)`,
     ).bind(new Date().toISOString(), ...params),
     env.DB.prepare('DELETE FROM file_recovery WHERE ' + where).bind(...params),
   ]

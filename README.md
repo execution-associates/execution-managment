@@ -129,7 +129,7 @@ The MCP client has no direct mail, payment, publish or credential tools. Keep th
 
 ## Pilot limits
 
-Contacts and deals live in indexed tables with paged reads. Other workspace collections still share a revisioned JSON document capped at 1,500,000 bytes. Concurrent edits can require refreshing and retrying. Mail is paginated in its own table. Original messages and uploaded files are stored separately, limited to 20 MiB each. Back up the database, files and credential key before upgrades. Run `npm run pilot:scale` to exercise the migration, 52,000 synthetic contacts and 201 deals on VM SQLite and local D1 emulation. This measures local behavior only.
+Contacts, deals and Drive files live in indexed tables with paged reads. Other workspace collections still share a revisioned JSON document capped at 1,500,000 bytes. Concurrent edits can require refreshing and retrying. Mail is paginated in its own table. Files supports [resumable uploads](docs/files.md) and [registration of existing storage objects](docs/file-adoption.md). Original messages keep their own size limit. Back up the database, files and credential key before upgrades. Run `npm run pilot:scale` to exercise the migration, 52,000 synthetic contacts and 201 deals on VM SQLite and local D1 emulation. This measures local behavior only.
 
 ## License
 

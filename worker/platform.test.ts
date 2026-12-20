@@ -34,6 +34,7 @@ beforeAll(async () => {
           env: {
             DB: { type: 'd1', id: 'execution-test' },
             FILES: { type: 'r2', name: 'execution-test' },
+            FILE_ADOPTION_PREFIX: { type: 'text', value: 'f/' },
             ADMIN_TOKEN: { type: 'text', value: adminToken },
             MCP_TOKEN: { type: 'text', value: mcpToken },
             CREDENTIALS_KEY: { type: 'text', value: 'local-testing-credentials-encryption-key' },
@@ -478,3 +479,51 @@ describe('Worker workspace', () => {
     expect((await login({ email: newLogin.email, passphrase: changed })).status).toBe(200)
   }, 20_000)
 })
+
+it('streams resumable parts and registers a legacy object in local R2 and D1', async () => {
+  const cookie = session(await call('/api/login', 'POST', { token: adminToken }))
+  const size = 8 * 1024 ** 2 + 4
+  const created = await call(
+    '/api/files/uploads',
+    'POST',
+    { name: 'movie.mp4', type: 'video/mp4', size, shared: false },
+    cookie,
+  )
+  expect(created.status).toBe(201)
+  const { id, partSize } = (await created.json()) as { id: string; partSize: number }
+  const prefix = '/api/files/uploads/' + id
+  const put = (part: number, body: Uint8Array) =>
+    runtime.dispatchFetch(origin + prefix + '/' + part, { method: 'PUT', body, headers: { Cookie: cookie } })
+  expect((await put(1, new Uint8Array(partSize).fill(1))).status).toBe(200)
+  expect(await (await call(prefix, 'GET', undefined, cookie)).json()).toMatchObject({ nextPart: 2 })
+  expect((await put(2, new Uint8Array([2, 3, 4, 5]))).status).toBe(200)
+  expect((await call(prefix + '/complete', 'POST', {}, cookie)).status).toBe(200)
+  const tail = await call('/api/files/' + id, 'GET', undefined, cookie, { Range: 'bytes=-5' })
+  expect([...new Uint8Array(await tail.arrayBuffer())]).toEqual([1, 2, 3, 4, 5])
+  const bucket = await runtime.getR2Bucket('FILES')
+  await bucket.put('f/fixture', 'hello')
+  const body = {
+    ownerId: 'administrator',
+    space: 'private',
+    dryRun: false,
+    files: [
+      {
+        key: 'f/fixture',
+        size: 5,
+        type: 'video/mp4',
+        name: 'original.mp4',
+        createdAt: '2026-01-01T00:00:00Z',
+        folder: ['Originals'],
+      },
+    ],
+  }
+  const response = await call('/api/files/adopt', 'POST', body, cookie)
+  expect(response.status).toBe(200)
+  const registered = (await response.json()) as { files: { id: string }[] }
+  expect(await (await call('/api/files/adopt', 'POST', body, cookie)).json()).toMatchObject({ skipped: 1 })
+  const path = '/api/files/' + registered.files[0].id
+  expect(await (await call(path, 'GET', undefined, cookie, { Range: 'bytes=1-3' })).text()).toBe('ell')
+  expect(await bucket.head('workspace/' + registered.files[0].id)).toBeNull()
+  await bucket.put('f/fixture', 'world')
+  expect((await call(path, 'GET', undefined, cookie)).status).toBe(409)
+}, 30000)

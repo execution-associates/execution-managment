@@ -1,5 +1,11 @@
 ﻿# Updating an existing CRM
 
+## v0.6.0 resumable Files and storage adoption
+
+Back up the database and storage together. Pause writes during rollout. Apply migration 0033 before starting the new Worker. VM startup applies the migration. It transfers Drive visibility from the workspace document to indexed file rows and leaves mail originals and finance receipts outside Drive. Rolling back to an older server also requires restoring a matching database backup. Check owner and team counts through the paginated Files API, download a private file and verify the scheduler. Existing installations need no adoption step.
+
+To register existing objects in a different system's namespace, follow the [adoption guide](file-adoption.md). Registration is disabled by default. No public share links are created.
+
 ## v0.5.1 social publishing
 
 No new migrations since 0.5.0. In **Social calendar**, open **Connect accounts** or **Manage accounts** for pricing and a guided comparison. AdaptlyPost, RobinReach and Zernio can now show X accounts and Google Business Profile locations. Check which accounts are in scope for your API keys before granting Social access. Review X fees and the selected location before scheduling. Existing drafts and connections are unchanged. See [publishing options](social.md).

@@ -32,15 +32,10 @@ import {
 } from './auth'
 import { dispatchAutomation } from './automation'
 import { credentialsRoute } from './credentials'
-import {
-  deleteFile,
-  downloadFile,
-  listFiles,
-  pruneFiles,
-  receiveEmail,
-  replaceFile,
-  uploadFile,
-} from './files'
+import { deleteFile, downloadFile, pruneFiles, receiveEmail, replaceFile, uploadFile } from './files'
+import { listFiles } from './file-catalog'
+import { uploadRoute } from './file-uploads'
+import { adoptFiles } from './file-adopt'
 import { driveRoute } from './drive'
 import { HttpError, json, requireSameOrigin } from './http'
 import { inboundRoute } from './inbound'

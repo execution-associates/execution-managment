@@ -129,6 +129,8 @@ const dragType = 'application/x-crm-drive'
 
 export default function Files({
   data,
+  storedUsage,
+  catalogError,
   me,
   save,
   refresh,
@@ -136,7 +138,9 @@ export default function Files({
   demo,
   openId,
   revision,
-}: PageProps & { openId?: string; revision: number }) {
+}: PageProps & { openId?: string; revision: number; storedUsage?: number; catalogError?: boolean }) {
+  const [progress, setProgress] = useState<UploadProgress>()
+  const controller = useRef<AbortController | null>(null)
   const picker = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useState('')
   const [scope, setScope] = useState<DriveScope>('all')
@@ -161,7 +165,6 @@ export default function Files({
   const [folderDialog, setFolderDialog] = useState<FolderDialog | null>(null)
   const [moving, setMoving] = useState<MoveTarget | null>(null)
   const [menu, setMenu] = useState<string>()
-  const [storedUsage, setStoredUsage] = useState<number>()
   const [drive, setDrive] = useState<DriveListing>(() => (demo ? demoDrive(me.id) : emptyDrive()))
   const [driveState, setDriveState] = useState<'loading' | 'ready' | 'unavailable'>(
     demo ? 'ready' : 'loading',
@@ -235,7 +238,9 @@ export default function Files({
   const fileIds = useMemo(() => new Set(data.files.map((file) => file.id)), [data.files])
   const currentFolder = folders && drive.folders.some((folder) => folder.id === folderId) ? folderId : ''
   const crumbs = folders ? folderPath(drive.folders, currentFolder) : []
-  const contents = driveContents(
+  const [limit, show] = useState(100)
+  useEffect(() => show(100), [query, view, currentFolder, scope, sort])
+  const result = driveContents(
     team ? data.files.filter((file) => file.shared) : data.files,
     folders ? drive : emptyDrive(),
     {
@@ -247,6 +252,9 @@ export default function Files({
       sort,
     },
   )
+  const visibleLimit = Math.max(limit, focusId ? result.files.findIndex((f) => f.id === focusId) + 1 : 0)
+  const contents = { files: result.files.slice(0, visibleLimit), folders: result.folders.slice(0, limit) }
+  const more = result.files.length > visibleLimit || result.folders.length > limit
   const searching = Boolean(query.trim())
   const demoUsage = data.files.reduce((sum, file) => (file.ownerId === me.id ? sum + file.size : sum), 0)
   const used = demo ? demoUsage : storedUsage
@@ -366,7 +374,7 @@ export default function Files({
     let nextDemoUsage = demoUsage
     try {
       for (const file of selection) {
-        if (file.size > maxFileBytes) {
+        if (demo && file.size > maxFileBytes) {
           failures.push(file.name + ' exceeds 20 MiB.')
           continue
         }
@@ -391,6 +399,18 @@ export default function Files({
           continue
         }
         try {
+          if (file.size > maxFileBytes) {
+            const current = new AbortController()
+            controller.current = current
+            try {
+              placed.push(await uploadLarge(file, me.id, visibility, target, current.signal, setProgress))
+              uploaded++
+            } finally {
+              setProgress(undefined)
+              controller.current = null
+            }
+            continue
+          }
           const form = new FormData()
           form.append('file', file)
           form.append('shared', String(visibility))
@@ -874,6 +894,34 @@ export default function Files({
         }}
       />
 
+      {catalogError && <p role="alert">Could not load all files. Refresh to retry.</p>}
+      {progress && (
+        <div className="card inset stack">
+          <div className="work-inline work-inline-wrap">
+            <strong role="status" style={{ overflowWrap: 'anywhere' }}>
+              {progress.message} · {progress.name}
+            </strong>
+            <span>
+              {bytesLabel(progress.sent)} of {bytesLabel(progress.size)}
+            </span>
+            <button
+              type="button"
+              className="btn small"
+              disabled={progress.message === 'Finishing'}
+              onClick={() => controller.current?.abort()}
+            >
+              Cancel upload
+            </button>
+          </div>
+          <progress
+            aria-label="File upload progress"
+            style={{ width: '100%' }}
+            value={progress.sent}
+            max={progress.size}
+          />
+          <small>After a disconnect, select the same file in this folder within 24 hours to resume.</small>
+        </div>
+      )}
       {team ? (
         <p className="work-muted work-small">
           Everyone with Files access sees these folders and uploads. Managers organize folders. You can move
@@ -902,7 +950,12 @@ export default function Files({
         >
           <span className="work-file-drop-text">
             <Upload size={17} aria-hidden="true" /> Drop files here
-            {uploadFolder ? ' into ' + folderName(uploadFolder) : ''} · 20 MiB per file
+            {uploadFolder ? ' into ' + folderName(uploadFolder) : ''} ·{' '}
+            {demo
+              ? '20 MiB per file'
+              : hostedDemo
+                ? '8 MiB demo storage'
+                : 'Large uploads resume automatically'}
           </span>
           <label className="work-inline work-small">
             Upload as
@@ -1010,6 +1063,17 @@ export default function Files({
             </div>
           </div>
 
+          {more && (
+            <div className="work-inline work-inline-wrap">
+              <small>
+                {result.folders.length.toLocaleString()} folders · {result.files.length.toLocaleString()}{' '}
+                files
+              </small>
+              <button className="btn small" onClick={() => show((n) => n + 100)}>
+                Show more
+              </button>
+            </div>
+          )}
           {folderView && !searching ? (
             <nav className="drive-crumbs" aria-label="Folder path">
               <ol>

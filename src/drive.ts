@@ -28,7 +28,7 @@ export type DriveScope = 'all' | 'mine' | 'shared'
 export type OfficeKind = 'docx' | 'xlsx'
 
 export const folderNameLimit = 100
-export const folderLimit = 500
+export const folderLimit = 5000
 export const folderDepthLimit = 20
 export const recentLimit = 50
 
@@ -215,13 +215,16 @@ export interface DriveQuery {
 // (like Drive); otherwise "drive" shows one folder and the others are flat views.
 export function driveContents(files: FileEntry[], drive: DriveListing, q: DriveQuery) {
   const term = q.query.trim().toLowerCase()
+  const placements = new Map(drive.items.map((item) => [item.fileId, item]))
+  const folderIds = new Set(drive.folders.map((f) => f.id))
   const visible = files.filter((file) => {
+    const item = placements.get(file.id)
     if (q.scope === 'mine' && file.ownerId !== q.memberId) return false
     if (q.scope === 'shared' && !file.shared) return false
     if (q.view === 'shared' && !file.shared) return false
-    if (q.view === 'starred' && !itemFor(drive, file.id).starred) return false
+    if (q.view === 'starred' && !item?.starred) return false
     if (term) return [file.name, file.type].some((value) => value.toLowerCase().includes(term))
-    if (q.view === 'drive') return itemFor(drive, file.id).folderId === q.folderId
+    if (q.view === 'drive') return (item && folderIds.has(item.folderId) ? item.folderId : '') === q.folderId
     return true
   })
   const byName = (a: { name: string }, b: { name: string }) =>

@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 import { createReadStream, createWriteStream, mkdirSync, readFileSync, readdirSync } from 'node:fs'
-import { rename, stat, unlink } from 'node:fs/promises'
+import { open, rename, stat, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { Readable } from 'node:stream'
@@ -64,7 +64,60 @@ export function localFiles(directory) {
   const root = join(directory, 'blobs')
   mkdirSync(root, { recursive: true, mode: 0o700 })
   const path = (key) => join(root, createHash('sha256').update(key).digest('hex'))
+  const metadata = (info) => {
+    const etag = info.size + '-' + info.mtimeMs + '-' + info.ino
+    return { size: info.size, etag, httpEtag: '"' + etag + '"' }
+  }
+  function multipart(key, uploadId) {
+    // A single private staging file. Retrying a part overwrites only its own range.
+    const target = path(key)
+    const stage = target + '.upload-' + createHash('sha256').update(uploadId).digest('hex')
+    const partSize = Number(uploadId.split('.')[0])
+    return {
+      key,
+      uploadId,
+      async uploadPart(partNumber, body) {
+        const start = (partNumber - 1) * partSize
+        const stream = createWriteStream(stage, { flags: 'r+', start })
+        await pipeline(body, stream)
+        return { partNumber, etag: String(stream.bytesWritten) }
+      },
+      async complete(parts) {
+        const info = await stat(stage)
+        if (
+          !parts.length ||
+          parts.some(
+            (p, i) => p.partNumber !== i + 1 || (i < parts.length - 1 && Number(p.etag) !== partSize),
+          ) ||
+          info.size !== (parts.length - 1) * partSize + Number(parts.at(-1).etag)
+        )
+          throw Error('Incomplete multipart upload')
+        await rename(stage, target)
+        return metadata(info)
+      },
+      async abort() {
+        await unlink(stage).catch((e) => {
+          if (e.code !== 'ENOENT') throw e
+        })
+      },
+      stage,
+    }
+  }
   return {
+    async head(key) {
+      const info = await stat(path(key)).catch((e) => {
+        if (e.code !== 'ENOENT') throw e
+      })
+      return info ? metadata(info) : null
+    },
+    async createMultipartUpload(key, options) {
+      const size = Number(options.customMetadata.partSize)
+      const session = multipart(key, size + '.' + randomUUID())
+      const handle = await open(session.stage, 'wx', 0o600)
+      await handle.close()
+      return session
+    },
+    resumeMultipartUpload: multipart,
     async put(key, value) {
       const target = path(key),
         tmp = target + '.' + randomUUID()
@@ -95,9 +148,10 @@ export function localFiles(directory) {
         range ? { start: range.offset, end: range.offset + range.length - 1 } : {},
       )
       return {
-        body: Readable.toWeb(stream),
-        size: info.size,
-        httpEtag: '"' + info.size + '-' + Math.floor(info.mtimeMs) + '"',
+        body: Readable.toWeb(stream, {
+          strategy: { highWaterMark: 256 * 1024, size: (chunk) => chunk.byteLength },
+        }),
+        ...metadata(info),
       }
     },
     async delete(key) {

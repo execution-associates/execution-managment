@@ -262,7 +262,7 @@ describe.each(['VM SQLite', 'Cloudflare D1'])('Personal drive on %s', (adapter) 
     return {
       prepare(sql) {
         const statement = db.prepare(sql)
-        if (!sql.startsWith('SELECT')) return statement
+        if (!sql.includes('LEFT JOIN member_drives')) return statement
         return {
           bind: (...values) => ({
             async first() {

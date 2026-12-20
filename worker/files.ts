@@ -3,7 +3,7 @@ import { Effect, Result } from 'effect'
 import * as Fx from './effects'
 import { bridgeSupportEmail } from './support-channels'
 import { recordWorkflowReply } from './automation'
-import { usedBytes } from './storage-quota'
+import { quotaSql, quotaArgs, usedBytes } from './storage-quota'
 import { archive, expireRecovery } from './file-recovery'
 import { receiveSupport } from './support'
 import PostalMime from 'postal-mime'
@@ -87,6 +87,7 @@ export function pruneFiles(env: Env) {
         `SELECT id FROM file_cleanup WHERE delete_after <= ?
     AND NOT EXISTS (SELECT 1 FROM workspace_files WHERE coalesce(blob_id,workspace_files.id) = file_cleanup.id)
     AND NOT EXISTS (SELECT 1 FROM file_recovery WHERE blob_id=file_cleanup.id)
+    AND NOT EXISTS (SELECT 1 FROM file_sources WHERE blob_id=file_cleanup.id)
     ORDER BY delete_after LIMIT 25`,
       )
         .bind(new Date().toISOString())

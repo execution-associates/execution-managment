@@ -12,6 +12,7 @@ export interface Env extends AutomationEnv {
   RUNTIME_HOST?: 'Cloudflare' | 'VM'
   DB: D1Database
   FILES: R2Bucket
+  FILE_ADOPTION_PREFIX?: string
   ASSETS?: Fetcher
   ENVIRONMENT?: string
   ADMIN_TOKEN?: string

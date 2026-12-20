@@ -50,6 +50,7 @@ export default function Overview({
   setup,
   demo,
   theme,
+  fileCount,
   contactCount,
   dealTotals,
   voice,
@@ -144,7 +145,7 @@ export default function Overview({
       caption: 'All contacts',
     },
     meetings: { value: meetings, caption: 'Personal and team events' },
-    files: { value: data.files.length, caption: 'Available in Files' },
+    files: { value: fileCount ?? data.files.length, caption: 'Available in Files' },
     social: {
       value: data.posts.filter((p) => p.status === 'scheduled').length,
       caption: 'On your social calendar',

@@ -248,6 +248,7 @@ export const Snapshot = row({
 })
 export type Snapshot = typeof Snapshot.Type
 export interface PageProps {
+  fileCount?: number
   contactCount?: number
   dealTotals?: Record<string, { count: number; value: number }>
   data: Workspace

@@ -52,7 +52,7 @@ function setup(optedOut = false) {
     TWILIO_MESSAGING_SERVICE_SID: 'MG' + '2'.repeat(32),
     DB: {
       async batch([state]) {
-        return [{ results: [await state.first()] }, { results: [] }, { results: [] }]
+        return [{ results: [await state.first()] }, { results: [] }, { results: [] }, { results: [] }]
       },
       prepare(query) {
         return {
