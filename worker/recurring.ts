@@ -4,7 +4,7 @@ import * as Layer from 'effect/Layer'
 import * as Schema from 'effect/Schema'
 import * as Contracts from '../src/contracts'
 import { Bindings, attempt, query, guard, run, type RequestError } from './effects'
-import { HttpError, json, readJsonObject, requiredText } from './http'
+import { HttpError, reply, readJsonObject, requiredText } from './http'
 import type { AuthContext, Env } from './platform'
 
 function day(date: Date) {
@@ -191,12 +191,11 @@ export const recurringRouteEffect = (
     if (auth.member.role !== 'admin')
       return yield* Effect.fail(new HttpError(403, 'Only admins manage recurring drafts.'))
     const recurring = yield* RecurringService
-    if (request.method === 'GET')
-      return json((yield* recurring.series()) satisfies typeof Contracts.RecurringList.Type)
+    if (request.method === 'GET') return yield* reply(Contracts.RecurringList, yield* recurring.series())
     if (request.method !== 'POST') return yield* Effect.fail(new HttpError(405, 'Use GET or POST.'))
     const body = yield* attempt(() => readJsonObject(request, 2048))
     const result = yield* recurring.command(auth, body)
-    return json(result.body satisfies typeof Contracts.Ok.Type, result.status)
+    return yield* reply(Contracts.Ok, result.body, result.status)
   })
 
 export function recurringRoute(request: Request, env: Env, auth: AuthContext): Promise<Response> {

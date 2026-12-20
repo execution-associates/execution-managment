@@ -1,5 +1,5 @@
 import * as Contracts from '../src/contracts'
-import { Effect, Result } from 'effect'
+import { Effect, Result, Schema } from 'effect'
 import * as Fx from './effects'
 import { ProviderError } from './providers'
 import { endpoints } from './assistant'
@@ -309,7 +309,7 @@ export function supportAdmin(request: Request, env: Env, auth: AuthContext) {
             409,
             'Test expired or settings changed. Check your CLI runner and try again.',
           )
-        return reply(
+        return yield* reply(
           Contracts.SupportPracticeResult,
           practiceRow.reply === null ? { pending: true } : practiceReply(practiceRow.reply),
         )
@@ -371,7 +371,7 @@ export function supportAdmin(request: Request, env: Env, auth: AuthContext) {
     const list = yield* Fx.query(() =>
       env.DB.prepare('SELECT * FROM support_threads ORDER BY updated DESC LIMIT 50').all<Thread>(),
     )
-    return reply(Contracts.SupportDesk, {
+    return yield* reply(Contracts.SupportDesk, {
       settings,
       ready: {
         ...supportChannels(env),
@@ -409,6 +409,19 @@ export function guidance(settings: Config) {
   }
 }
 type Message = { role: string; content: string }
+const ProviderAnswer = Schema.Struct({
+  choices: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        message: Schema.optional(
+          Schema.Struct({
+            content: Schema.optional(Schema.String),
+          }),
+        ),
+      }),
+    ),
+  ),
+})
 export function generate(env: Env, settings: Config, messages: Message[], voice = false) {
   return Effect.gen(function* () {
     const engine = settings.engine
@@ -419,7 +432,7 @@ export function generate(env: Env, settings: Config, messages: Message[], voice 
       return yield* new HttpError(400, 'Set a provider key in AI studio and choose a model first.')
     const generatedResult = yield* Effect.result(
       Effect.gen(function* () {
-        const res = yield* Fx.wait(
+        const res: unknown = yield* Fx.attempt(() =>
           fetch(endpoints[engine], {
             method: 'POST',
             redirect: 'error',
@@ -432,13 +445,15 @@ export function generate(env: Env, settings: Config, messages: Message[], voice 
             }),
           }),
         )
+        if (!(res instanceof Response)) return
         if (res.ok) {
-          const answer = (yield* Fx.validate(
-            JSON.parse,
-            new TextDecoder().decode(yield* Fx.wait(readBoundedStream(res.body, 64000))),
-          ))?.choices?.[0]?.message?.content
+          const body = yield* Fx.attempt(() => readBoundedStream(res.body, 64000))
+          const decoded = yield* Schema.decodeUnknownEffect(ProviderAnswer)(
+            yield* Fx.validate(JSON.parse, new TextDecoder().decode(body)),
+          ).pipe(Effect.orElseSucceed(() => null))
+          const answer = decoded?.choices?.[0]?.message?.content
           if (typeof answer === 'string' && answer.trim()) return answer
-        } else yield* Fx.wait(res.body?.cancel())
+        } else yield* Fx.attempt(() => res.body?.cancel() ?? Promise.resolve())
       }),
     )
     if (Result.isSuccess(generatedResult) && generatedResult.success !== undefined)
@@ -461,7 +476,10 @@ function practice(env: Env, auth: AuthContext, settings: Config, input: unknown)
     yield* limit(env, 'practice', 20)
     const messages = [guidance(settings), { role: 'user', content: question }]
     if (settings.engine !== 'cli')
-      return reply(Contracts.SupportPracticeResult, practiceReply(yield* generate(env, settings, messages)))
+      return yield* reply(
+        Contracts.SupportPracticeResult,
+        practiceReply(yield* generate(env, settings, messages)),
+      )
     const saved = yield* prefs(env)
     if (saved.settings.engine !== 'cli' || (env.SUPPORT_TOKEN?.length ?? 0) < 32)
       return yield* new HttpError(
@@ -476,7 +494,7 @@ function practice(env: Env, auth: AuthContext, settings: Config, input: unknown)
         .bind(auth.sessionHash, id, JSON.stringify(messages), saved.revision, Date.now())
         .run(),
     )
-    return reply(Contracts.IdResult, { id })
+    return yield* reply(Contracts.IdResult, { id })
   })
 }
 function nextPractice(env: Env, revision: number) {

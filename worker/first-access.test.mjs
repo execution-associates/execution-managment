@@ -57,6 +57,12 @@ afterEach(() => {
   env.DB.close()
   rmSync(dir, { recursive: true, force: true })
 })
+it('accepts older login forms without trusting additional fields', async () => {
+  expect((await login({ token: 'wrong', role: 'admin', memberId: 'administrator' })).status).toBe(401)
+  const response = await login({ token: env.ADMIN_TOKEN, remember: true, memberId: 'someone-else' })
+  expect(response.status).toBe(200)
+  expect((await response.json()).memberId).toBe('administrator')
+})
 it('distinguishes a rejected write from an unavailable database without leaking SQL', async () => {
   const cookie = session(await login({ token: env.ADMIN_TOKEN }))
   const { workspace: document, revision } = await (await workspace(cookie)).json()

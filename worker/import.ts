@@ -113,7 +113,7 @@ export function importRoute(request: Request, env: Env, auth: AuthContext) {
           409,
           'This batch was imported with different data. Start a new import to change the mapping.',
         )
-      return reply(Contracts.ImportBatchResult, {
+      return yield* reply(Contracts.ImportBatchResult, {
         ...(yield* Fx.validate(JSON.parse, receipt.result)),
         replayed: true,
       })
@@ -296,6 +296,6 @@ export function importRoute(request: Request, env: Env, auth: AuthContext) {
       ],
     }).pipe(Effect.provideService(Fx.Bindings, env))
     if (!saved) return yield* new HttpError(409, 'Workspace changed. Retry this batch to continue.')
-    return reply(Contracts.ImportBatchResult, result)
+    return yield* reply(Contracts.ImportBatchResult, result)
   })
 }

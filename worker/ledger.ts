@@ -4,7 +4,7 @@ import * as Layer from 'effect/Layer'
 import * as Schema from 'effect/Schema'
 import * as Contracts from '../src/contracts'
 import { Bindings, attempt, query, guard, run, type RequestError } from './effects'
-import { HttpError, isObject, json, readJsonObject, requiredText, requireSameOrigin } from './http'
+import { HttpError, isObject, reply, readJsonObject, requiredText, requireSameOrigin } from './http'
 import type { AuthContext, Env } from './platform'
 
 const types = ['asset', 'liability', 'equity', 'income', 'expense'] as const
@@ -449,37 +449,33 @@ export const ledgerRouteEffect = (
     if (request.method === 'GET') {
       if (pathname === path + 'accounts') {
         const ledger = yield* LedgerService
-        return json({ accounts: yield* ledger.accounts() } satisfies typeof Contracts.LedgerAccounts.Type)
+        return yield* reply(Contracts.LedgerAccounts, { accounts: yield* ledger.accounts() })
       }
       if (pathname === path + 'summary') {
         const ledger = yield* LedgerService
-        return json(
-          (yield* ledger.summary(
-            searchParams.get('from') ?? undefined,
-            searchParams.get('to') ?? undefined,
-          )) satisfies typeof Contracts.LedgerStatement.Type,
+        return yield* reply(
+          Contracts.LedgerStatement,
+          yield* ledger.summary(searchParams.get('from') ?? undefined, searchParams.get('to') ?? undefined),
         )
       }
       if (pathname === path + 'journal') {
         const ledger = yield* LedgerService
-        return json((yield* ledger.journal(searchParams)) satisfies typeof Contracts.LedgerJournal.Type)
+        return yield* reply(Contracts.LedgerJournal, yield* ledger.journal(searchParams))
       }
     } else if (request.method === 'POST') {
       const input = yield* attempt(() => readJsonObject(request))
       if (pathname === path + 'accounts') {
         const ledger = yield* LedgerService
-        return json(
-          (yield* ledger.createAccount(
-            input,
-            auth.member.id,
-          )) satisfies typeof Contracts.LedgerAccountCreated.Type,
+        return yield* reply(
+          Contracts.LedgerAccountCreated,
+          yield* ledger.createAccount(input, auth.member.id),
           201,
         )
       }
       if (pathname === path + 'journal' || pathname === path + 'reverse' || pathname === path + 'opening') {
         const ledger = yield* LedgerService
         const result = yield* ledger.save(auth.member.id, input, pathname.slice(path.length))
-        return json(result satisfies typeof Contracts.LedgerSaved.Type, result.replayed ? 200 : 201)
+        return yield* reply(Contracts.LedgerSaved, result, result.replayed ? 200 : 201)
       }
     } else return yield* Effect.fail(new HttpError(405, 'Use GET or POST.'))
     return yield* Effect.fail(new HttpError(404, 'Unknown ledger operation.'))

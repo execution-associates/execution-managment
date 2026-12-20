@@ -12,7 +12,7 @@ export function reportsRoute(request: Request, env: Env, auth: AuthContext) {
     if (auth.member.role !== 'admin') return yield* new HttpError(403, 'Administrator access required.')
     if (request.method !== 'POST') return yield* new HttpError(405, 'Use POST.')
     const { source, group, period } = yield* Fx.wait(readJsonObject(request, 1024))
-    return reply(Contracts.ReportRows, yield* reportRows(env, auth.state, source, group, period))
+    return yield* reply(Contracts.ReportRows, yield* reportRows(env, auth.state, source, group, period))
   })
 }
 export function reportRows(

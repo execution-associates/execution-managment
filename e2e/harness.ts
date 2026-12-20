@@ -86,7 +86,7 @@ export interface ServerOptions {
 
 const secret = () => randomBytes(32).toString('hex')
 
-async function reservePort(): Promise<string> {
+export async function reservePort(): Promise<string> {
   const { promise, reject, resolve } = Promise.withResolvers<string>()
   const reservation = createServer()
   reservation.once('error', reject)

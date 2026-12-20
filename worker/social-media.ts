@@ -180,7 +180,7 @@ export function uploadSocialMedia(request: Request, env: Env, auth: AuthContext)
       yield* Effect.ignore(removeMedia(env, id), { log: true })
       return yield* Effect.fail(state.failure)
     }
-    return reply(SocialUpload, { media: { id, url, name, type: mediaType, size } }, 201)
+    return yield* reply(SocialUpload, { media: { id, url, name, type: mediaType, size } }, 201)
   })
 }
 
@@ -284,7 +284,7 @@ export function socialMediaRoute(request: Request, env: Env, auth: AuthContext, 
       if (posts.length)
         return yield* new HttpError(409, 'Remove the media from its post and save before deleting it.')
       yield* removeMedia(env, id)
-      return reply(Contracts.Ok, { ok: true })
+      return yield* reply(Contracts.Ok, { ok: true })
     }
     return yield* new HttpError(405, 'Use GET, HEAD or DELETE.')
   })

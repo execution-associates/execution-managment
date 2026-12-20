@@ -1,5 +1,5 @@
 import { loadCheckpoint } from './import-csv'
-import { Effect } from 'effect'
+import { Effect, Result } from 'effect'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDown,
@@ -801,6 +801,36 @@ interface Lane {
   error: string
 }
 
+export function loadLane(
+  stageId: string,
+  base: Lane,
+  local: Deal[],
+  addContacts: (rows: Contact[]) => void,
+) {
+  return Effect.gen(function* () {
+    const seen = new Set(local.map((deal) => deal.id))
+    for (const deal of base.deals) seen.add(deal.id)
+    const lane = { ...base, loading: false, error: '' }
+    // Duplicate pages still supply missing contact names and advance the retry cursor.
+    for (let attempt = 0; attempt < SKIP_PAGES; attempt++) {
+      const result = yield* Effect.result(http.get(DealPageSchema, dealsUrl(stageId, lane.q, lane.next)))
+      if (Result.isFailure(result)) {
+        lane.error = errorText(result.failure, 'Unable to load more deals.')
+        break
+      }
+      const page = result.success
+      addContacts(page.contacts)
+      const fresh = page.deals.filter((deal) => !seen.has(deal.id))
+      if (fresh.length) lane.deals = [...lane.deals, ...fresh]
+      lane.next += page.deals.length
+      lane.total = page.total
+      lane.value = page.value
+      if (fresh.length || !page.deals.length || lane.next >= lane.total) break
+    }
+    return lane
+  })
+}
+
 export function Pipeline(props: CrmProps & { openId?: string }) {
   const { data, me, save, demo, dealTotals, openId } = props
   const item = data.deals.find((d) => d.id === openId)
@@ -920,56 +950,8 @@ export function Pipeline(props: CrmProps & { openId?: string }) {
             error: '',
           }
     setLanes((l) => ({ ...l, [stage.id]: { ...base, loading: true, error: '' } }))
-    const seen = new Set<string>([...localByStage(stage.id).map((d) => d.id), ...base.deals.map((d) => d.id)])
-    let { deals, next, total, value } = base
-    try {
-      const loaded = await run(
-        Effect.gen(function* () {
-          const contacts: Contact[] = []
-          // Page 1 usually repeats the snapshot's recent deals, so keep going until something new arrives.
-          for (let attempt = 0; attempt < SKIP_PAGES; attempt++) {
-            const page = yield* http.get(DealPageSchema, dealsUrl(stage.id, term, next))
-            contacts.push(...page.contacts)
-            const fresh = page.deals.filter((d) => !seen.has(d.id))
-            fresh.forEach((d) => seen.add(d.id))
-            deals = [...deals, ...fresh]
-            next += page.deals.length
-            total = page.total
-            value = page.value
-            if (fresh.length || !page.deals.length || next >= total) break
-          }
-          return { deals, next, total, value, contacts }
-        }),
-      )
-      addContacts(loaded.contacts)
-      if (current.current === base.q)
-        setLanes((l) => ({
-          ...l,
-          [stage.id]: {
-            q: base.q,
-            deals: loaded.deals,
-            next: loaded.next,
-            total: loaded.total,
-            value: loaded.value,
-            loading: false,
-            error: '',
-          },
-        }))
-    } catch (e) {
-      if (current.current === base.q)
-        setLanes((l) => ({
-          ...l,
-          [stage.id]: {
-            q: base.q,
-            deals,
-            next,
-            total,
-            value,
-            loading: false,
-            error: errorText(e, 'Unable to load more deals.'),
-          },
-        }))
-    }
+    const lane = await run(loadLane(stage.id, base, localByStage(stage.id), addContacts))
+    if (current.current === base.q) setLanes((l) => ({ ...l, [stage.id]: lane }))
   }
   // After a write the refreshed snapshot carries the deal, so drop any stale copy from the lanes.
   const dropRemote = (dealId: string) =>

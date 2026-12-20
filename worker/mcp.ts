@@ -1,4 +1,4 @@
-import { Effect, Result } from 'effect'
+import { Cause, Effect, Option, Result } from 'effect'
 import { draftRules, workflowSpec } from '../src/assistant'
 import { interview, staging } from '../src/cutover'
 import { permissions, type PersonalTool } from '../src/mcp-policy'
@@ -773,12 +773,19 @@ const handleMcpProgram = Effect.fn('mcp.handle')(function* (request: Request) {
         execution = runToolEffect(toolName, args, requestOrigin)
       }
       return yield* execution.pipe(
-        Effect.matchEffect({
+        Effect.matchCauseEffect({
           onSuccess: (result) => Effect.succeed(respond(callResult(result))),
-          onFailure: (error) =>
-            error instanceof HttpError
-              ? Effect.succeed(respond(callResult({ error: error.message }, true)))
-              : Effect.fail(protocolError(id, -32603, 'The tool failed.')),
+          onFailure: (cause): Effect.Effect<Response, RequestError | McpProtocolError> => {
+            if (Cause.hasInterrupts(cause)) return Effect.failCause(cause)
+            const failure = Cause.findErrorOption(cause)
+            if (
+              Option.isSome(failure) &&
+              failure.value instanceof HttpError &&
+              !Cause.hasDies(cause)
+            )
+              return Effect.succeed(respond(callResult({ error: failure.value.message }, true)))
+            return Effect.fail(protocolError(id, -32603, 'The tool failed.'))
+          },
         }),
       )
     }

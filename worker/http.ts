@@ -1,4 +1,4 @@
-import { Schema } from 'effect'
+import { Effect, Schema } from 'effect'
 
 export class HttpError extends Schema.TaggedError<HttpError>()('HttpError', {
   status: Schema.Int,
@@ -16,14 +16,18 @@ export function json(data: unknown, status = 200, headers?: HeadersInit) {
   return Response.json(data, { status, headers: responseHeaders })
 }
 
-/** Check a producer against the same schema the client decodes, without cloning its payload. */
+/** Validate the actual payload, including values coming from SQL or provider JSON.
+ * Return the original value so extra response fields and key order survive. */
 export function reply<S extends Schema.Top, A extends S['Type']>(
-  _schema: S,
+  schema: S,
   value: A,
   status = 200,
   headers?: HeadersInit,
-) {
-  return json(value, status, headers)
+): Effect.Effect<Response, HttpError> {
+  if (!Schema.is(schema)(value)) {
+    return Effect.fail(new HttpError(500, 'The server produced an invalid response.'))
+  }
+  return Effect.succeed(json(value, status, headers))
 }
 
 export function requireSameOrigin(request: Request) {

@@ -132,7 +132,9 @@ interface Credential {
 
 export function login(request: Request, env: Env) {
   return Effect.gen(function* () {
-    const input = yield* Fx.body(Login, request)
+    // Earlier clients may send additional form fields. Only the declared
+    // credential fields participate in authentication.
+    const input = yield* Fx.body(Login, request, undefined, 'ignore')
     // Accept the previous release's two-password form only with its original grant.
     const legacyForm = input.setupPassword !== undefined
     let attempt = legacyForm
@@ -171,7 +173,7 @@ export function login(request: Request, env: Env) {
           .bind(sessionHash, member.id, memberEmail(member), now, expires)
           .run(),
       )
-      return reply(
+      return yield* reply(
         Snapshot,
         yield* fullSnapshotEffect(state, member).pipe(Effect.provideService(Fx.Bindings, env)),
         200,
@@ -284,7 +286,7 @@ export function login(request: Request, env: Env) {
       ]
       const [result] = yield* Fx.query(() => env.DB.batch(statements))
       if (result.meta.changes !== 1) return yield* invalid()
-      return reply(
+      return yield* reply(
         Snapshot,
         yield* fullSnapshotEffect(state, member).pipe(Effect.provideService(Fx.Bindings, env)),
         200,
@@ -316,7 +318,7 @@ export function login(request: Request, env: Env) {
         .run(),
     )
     if (inserted.meta.changes !== 1) return yield* invalid()
-    return reply(
+    return yield* reply(
       Snapshot,
       yield* fullSnapshotEffect(state, member).pipe(Effect.provideService(Fx.Bindings, env)),
       200,
@@ -371,7 +373,7 @@ export function changePassword(request: Request, env: Env, auth: AuthContext) {
     )
     if (updated.meta.changes !== 1)
       return yield* new HttpError(409, 'Your sign-in changed. Sign in again before changing your password.')
-    return reply(Contracts.Ok, { ok: true })
+    return yield* reply(Contracts.Ok, { ok: true })
   })
 }
 
@@ -429,7 +431,7 @@ export function createInvite(request: Request, env: Env, auth: AuthContext) {
       ]),
     )
     if (inserted.meta.changes !== 1) return yield* new HttpError(409, 'The workspace changed. Try again.')
-    return reply(Contracts.InvitationResult, { id, token, expiresAt }, 201)
+    return yield* reply(Contracts.InvitationResult, { id, token, expiresAt }, 201)
   })
 }
 
@@ -442,7 +444,7 @@ export function listInvites(env: Env, auth: AuthContext) {
     expires_at AS expiresAt, used_at AS usedAt, revoked_at AS revokedAt FROM member_invites ORDER BY created_at DESC LIMIT 250`,
       ).all<Contracts.Invitation>(),
     )
-    return reply(Contracts.InvitesResult, { invites: result.results })
+    return yield* reply(Contracts.InvitesResult, { invites: result.results })
   })
 }
 

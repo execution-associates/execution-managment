@@ -1,6 +1,7 @@
 import * as Fx from './effects'
 import { readdirSync, readFileSync } from 'node:fs'
-import { createHmac } from 'node:crypto'
+import { createHash, createHmac } from 'node:crypto'
+import { defaultTikTokSettings } from '../src/modules/SocialComposer'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { emptyWorkspace, type Rule, type Workspace } from '../src/model'
@@ -140,7 +141,10 @@ describe('workflow queue', () => {
     expect(await Fx.run(dispatchAutomation(env, workspace))).toMatchObject({ accepted: 0 })
     expect(send).not.toHaveBeenCalled()
     vi.setSystemTime(Date.now() + 120_000)
-    await Promise.all([Fx.run(dispatchAutomation(env, workspace)), Fx.run(dispatchAutomation(env, workspace))])
+    await Promise.all([
+      Fx.run(dispatchAutomation(env, workspace)),
+      Fx.run(dispatchAutomation(env, workspace)),
+    ])
     expect(send).toHaveBeenCalledExactlyOnceWith({
       from: 'crm@example.com',
       to: 'ada@example.com',
@@ -193,7 +197,9 @@ describe('workflow queue', () => {
       await incoming('right')
       sqlite.exec('DELETE FROM mailbox')
       const load = vi.fn(async () => workspace)
-      expect(await Fx.run(dispatchAutomation(env, workspace, { readWorkspace: load }))).toMatchObject({ accepted: 1 })
+      expect(await Fx.run(dispatchAutomation(env, workspace, { readWorkspace: load }))).toMatchObject({
+        accepted: 1,
+      })
       expect(load).toHaveBeenCalledWith('contact-1', '')
       await incoming('another')
       await Fx.run(dispatchAutomation(env, workspace))
@@ -504,11 +510,9 @@ describe('workflow queue', () => {
       canAccess: () => true,
       isAdmin: true,
     }
-    const status = await Fx.run(handleIntegrations(
-      new Request('https://crm.example.com/api/integrations'),
-      env,
-      deps,
-    ))
+    const status = await Fx.run(
+      handleIntegrations(new Request('https://crm.example.com/api/integrations'), env, deps),
+    )
     const availability = await status?.json()
     expect(availability).toMatchObject({ workflowChat: { slack: true, mattermost: false } })
     expect(JSON.stringify(availability)).not.toContain('NOT_A_REAL_SECRET')
@@ -524,7 +528,9 @@ describe('workflow queue', () => {
       body: 'A contact was created.',
       recipient: 'Configured channel',
     })
-    await expect(Fx.run(handleIntegrations(request(), env, { ...deps, isAdmin: false }))).rejects.toMatchObject({
+    await expect(
+      Fx.run(handleIntegrations(request(), env, { ...deps, isAdmin: false })),
+    ).rejects.toMatchObject({
       status: 403,
     })
     expect(fetchWebhook).not.toHaveBeenCalled()
@@ -616,7 +622,9 @@ describe('workflow queue', () => {
       vi.setSystemTime(Date.now() + day)
       await move('won')
       vi.setSystemTime(Date.now() + 2 * day)
-      expect(await Fx.run(dispatchAutomation(env, workspace, { readWorkspace: state }))).toMatchObject({ skipped: 1 })
+      expect(await Fx.run(dispatchAutomation(env, workspace, { readWorkspace: state }))).toMatchObject({
+        skipped: 1,
+      })
       expect(send).not.toHaveBeenCalled()
       expect(await Fx.run(listAutomationOutbox(env))).toMatchObject([
         { status: 'skipped', error: 'The deal left the workflow stage or changed before delivery.' },
@@ -628,7 +636,9 @@ describe('workflow queue', () => {
       vi.setSystemTime(Date.now() + day)
       await move(null)
       vi.setSystemTime(Date.now() + 2 * day)
-      expect(await Fx.run(dispatchAutomation(env, workspace, { readWorkspace: state }))).toMatchObject({ skipped: 1 })
+      expect(await Fx.run(dispatchAutomation(env, workspace, { readWorkspace: state }))).toMatchObject({
+        skipped: 1,
+      })
       expect(send).not.toHaveBeenCalled()
       expect(await Fx.run(listAutomationOutbox(env))).toMatchObject([
         { status: 'skipped', error: 'The deal was deleted before delivery.' },
@@ -641,7 +651,9 @@ describe('workflow queue', () => {
         rules: current.rules.map((rule) => ({ ...rule, stageId: 'won' })),
       }))
       vi.setSystemTime(Date.now() + 3 * day)
-      expect(await Fx.run(dispatchAutomation(env, workspace, { readWorkspace: state }))).toMatchObject({ skipped: 1 })
+      expect(await Fx.run(dispatchAutomation(env, workspace, { readWorkspace: state }))).toMatchObject({
+        skipped: 1,
+      })
       expect(send).not.toHaveBeenCalled()
     })
 
@@ -680,7 +692,9 @@ describe('workflow queue', () => {
           deal_id: null,
         },
       )
-      expect(await Fx.run(dispatchAutomation(env, workspace, { readWorkspace: state }))).toMatchObject({ skipped: 2 })
+      expect(await Fx.run(dispatchAutomation(env, workspace, { readWorkspace: state }))).toMatchObject({
+        skipped: 2,
+      })
       await move('proposal')
       sqlite.exec("DELETE FROM automation_outbox WHERE id != 'legacy-moved'")
       sqlite.exec("UPDATE automation_outbox SET status = 'queued'")
@@ -845,15 +859,17 @@ describe('workflow queue', () => {
       const mac = createHmac('sha256', platformEnv.STRIPE_WEBHOOK_SECRET!)
         .update(`${timestamp}.${payload}`)
         .digest('hex')
-      return Fx.run(handleIntegrations(
-        new Request('https://crm.example.com/api/stripe/webhook', {
-          method: 'POST',
-          body: payload,
-          headers: { 'Stripe-Signature': `t=${timestamp},v1=${mac}` },
-        }),
-        platformEnv,
-        deps,
-      ))
+      return Fx.run(
+        handleIntegrations(
+          new Request('https://crm.example.com/api/stripe/webhook', {
+            method: 'POST',
+            body: payload,
+            headers: { 'Stripe-Signature': `t=${timestamp},v1=${mac}` },
+          }),
+          platformEnv,
+          deps,
+        ),
+      )
     }
     const status = async (id: string) => (await load()).payments.find((item) => item.id === id)?.status
     expect((await send('checkout.session.expired', 'cs_test_expired', 'unpaid'))?.ok).toBe(true)
@@ -930,15 +946,12 @@ describe('workflow queue', () => {
     'dispatches %s through Zernio, then reconciles the publish job once',
     async (platform, network, mediaUrl, mediaType) => {
       const audience = {
+        ...defaultTikTokSettings,
         privacyLevel: 'PUBLIC_TO_EVERYONE',
         allowComment: true,
-        allowDuet: false,
-        allowStitch: false,
         contentPreviewConfirmed: true,
         expressConsentGiven: true,
-        commercialContentType: 'none',
-        videoMadeWithAi: false,
-      } as const
+      }
       workspace.posts.push({
         id: 'post-social',
         platform,
@@ -1036,6 +1049,29 @@ describe('workflow queue', () => {
         },
       ])
       expect((await load()).posts[0].status).toBe('publishing')
+      if (platform === 'TikTok') {
+        // An existing job was claimed with the original composer's serialized
+        // settings. A migration must neither change that fingerprint nor resubmit it.
+        const post = workspace.posts[0]
+        const fingerprint = createHash('sha256')
+          .update(
+            JSON.stringify([
+              post.text,
+              post.scheduledAt,
+              post.platform,
+              post.fileId,
+              post.provider,
+              post.accountId,
+              post.mediaUrl,
+              post.mediaApproved,
+              audience,
+            ]),
+          )
+          .digest('hex')
+        expect(
+          sqlite.prepare('SELECT fingerprint FROM social_publish_attempts WHERE post_id=?').get(post.id),
+        ).toMatchObject({ fingerprint })
+      }
       platformEnv.SOCIAL_PUBLISH_ENABLED = 'false'
       vi.setSystemTime(Date.now() + 60_000)
       await Fx.run(dispatchSocialPosts(platformEnv, await load(), update))

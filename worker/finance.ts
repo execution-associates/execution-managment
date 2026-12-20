@@ -13,7 +13,7 @@ import * as Contracts from '../src/contracts'
 import { FinanceRole as FinanceRoleSchema } from '../src/contracts'
 import type { Member } from '../src/model'
 import { Bindings, Session, attempt, query, guard, type RequestError } from './effects'
-import { HttpError, json, readJsonObject, requireSameOrigin } from './http'
+import { HttpError, reply, readJsonObject, requireSameOrigin } from './http'
 import { InvoicesService, invoicesRouteEffect, type InvoiceSummary } from './invoices'
 import { LedgerService, ledgerRouteEffect, type LedgerSummary } from './ledger'
 import { RecurringService, recurringRouteEffect } from './recurring'
@@ -229,22 +229,22 @@ export const financeRouteEffect = (
     const read = request.method === 'GET'
     const finance = yield* FinanceService
     if (pathname === '/api/finance/status') {
-      if (read)
-        return json((yield* finance.status(auth.member)) satisfies typeof Contracts.FinanceStatus.Type)
+      if (read) return yield* reply(Contracts.FinanceStatus, yield* finance.status(auth.member))
       if (request.method === 'POST') {
         const body = yield* attempt(() => readJsonObject(request, 2048))
-        return json((yield* finance.configure(auth, body)) satisfies typeof Contracts.FinanceStatus.Type)
+        return yield* reply(Contracts.FinanceStatus, yield* finance.configure(auth, body))
       }
       return yield* Effect.fail(new HttpError(405, 'Use GET or POST.'))
     }
     const role = yield* finance.roleFor(auth.member)
     if (!role) return yield* Effect.fail(denied())
     if (pathname === '/api/finance/summary' && read)
-      return json(
-        (yield* financeSummaryEffect({
+      return yield* reply(
+        Contracts.FinanceSummary,
+        yield* financeSummaryEffect({
           from: searchParams.get('from'),
           to: searchParams.get('to'),
-        })) satisfies typeof Contracts.FinanceSummary.Type,
+        }),
       )
     if (pathname === '/api/finance/invoices/recurring') return yield* recurringRouteEffect(request, auth)
     const area = pathname.split('/')[3]

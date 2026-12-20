@@ -1,5 +1,5 @@
 import { Effect, Option, Schema } from 'effect'
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http'
+import { FetchHttpClient, HttpBody, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http'
 import { Failure } from './protocol'
 
 /** A request the server refused, could not answer, or answered in an unexpected shape. */
@@ -42,7 +42,7 @@ const failure = (cause: unknown): ApiError => {
 type Method = 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'GET'
 type BinaryRequest = Pick<RequestInit, 'signal' | 'headers' | 'keepalive'> & {
   method?: Method
-  body?: FormData
+  body?: FormData | Blob
 }
 
 const expireSession = (status: number, path: string, session: boolean) => {
@@ -64,7 +64,12 @@ const sessionResponse = (
         request = HttpClientRequest.setHeader(request, key, value)
       }
     }
-    if (init.body) request = HttpClientRequest.bodyFormData(request, init.body)
+    if (init.body instanceof Blob)
+      request = HttpClientRequest.setBody(
+        request,
+        HttpBody.raw(init.body, { contentType: 'application/octet-stream' }),
+      )
+    else if (init.body) request = HttpClientRequest.bodyFormData(request, init.body)
     const response = yield* client.execute(request).pipe(Effect.mapError(failure))
     expireSession(response.status, path, true)
     const web = Option.getOrUndefined(HttpClientResponse.toWeb(response))

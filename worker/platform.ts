@@ -99,8 +99,18 @@ export const fullSnapshotEffect = Effect.fn('Workspace.snapshot')(function* (
   member: Member,
 ) {
   const base = snapshot(state, member)
-  if (!state.embedded && canAccess(member, 'Pipeline'))
-    base.dealTotals = yield* totals(yield* Bindings, member)
+  const env = yield* Bindings
+  if (canAccess(member, 'Files')) {
+    base.fileCount =
+      (yield* query(() =>
+        env.DB.prepare(
+          'SELECT count(*) AS n FROM workspace_files WHERE drive_shared=1 OR (drive_shared=0 AND owner_id=?)',
+        )
+          .bind(member.id)
+          .first<number>('n'),
+      )) ?? 0
+  }
+  if (!state.embedded && canAccess(member, 'Pipeline')) base.dealTotals = yield* totals(env, member)
   return base
 })
 export function snapshot(state: WorkspaceState, member: Member): Snapshot {
@@ -277,7 +287,7 @@ export const writeWorkspaceEffect = Effect.fn('Workspace.write')(function* (
 ) {
   const env = yield* Bindings
   yield* guard(() => validateWorkspace(workspace))
-  const document = JSON.stringify({ ...workspace, contacts: [], deals: [] })
+  const document = JSON.stringify({ ...workspace, contacts: [], deals: [], files: [] })
   const documentSize = new TextEncoder().encode(document).byteLength
   if (options.internalNotificationsOnly && documentSize > 1_200_000)
     return yield* new HttpError(
@@ -315,8 +325,22 @@ export const writeWorkspaceEffect = Effect.fn('Workspace.write')(function* (
     options.sessionHash && options.retainSessionFor
       ? { memberId: options.retainSessionFor, hash: options.sessionHash }
       : undefined
+  const sharing: D1PreparedStatement[] = []
+  if (workspace.files !== current.workspace.files && workspace.files.length) {
+    const previous = new Map(current.workspace.files.map((file) => [file.id, file.shared]))
+    for (const file of workspace.files) {
+      if (!previous.has(file.id) || previous.get(file.id) === file.shared) continue
+      sharing.push(
+        env.DB.prepare(
+          `UPDATE workspace_files SET drive_shared=? WHERE id=? AND owner_id=? AND drive_shared IS NOT NULL
+         AND EXISTS(SELECT 1 FROM workspace_state WHERE id=1 AND last_write=?)`,
+        ).bind(+file.shared, file.id, file.ownerId, writeId),
+      )
+    }
+  }
   const additional = [
     ...(yield* recordWrites(env, current, workspace, now, writeId)),
+    ...sharing,
     ...automation,
     ...memberChanges(env, current.workspace.members, workspace.members, writeId, now, retained),
     ...(options.writes?.(writeId) ?? []),

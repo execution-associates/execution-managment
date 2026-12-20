@@ -23,7 +23,7 @@ const fields = new Set<string>([
   ...Object.values(aiFields).flat(),
   'GMAIL_REFRESH_TOKEN',
 ])
-function key(env: Secrets) {
+function key(env: Pick<Secrets, 'CREDENTIALS_KEY'>) {
   return Effect.gen(function* () {
     if (!env.CREDENTIALS_KEY || env.CREDENTIALS_KEY.length < 32)
       return yield* new HttpError(
@@ -62,6 +62,16 @@ function decrypt(aes: CryptoKey, row: Row) {
   })
 }
 
+/** Offline cutover preflight: authenticate every sealed row using the same
+ * key derivation and associated data as the Worker. Never return plaintext. */
+export const verifyCredentialKey = Effect.fn('Credentials.verify')(function* (
+  secret: string | undefined,
+  rows: Iterable<Row>,
+) {
+  const aes = yield* key({ CREDENTIALS_KEY: secret })
+  for (const row of rows) yield* decrypt(aes, row)
+})
+
 export function readSecret(env: Secrets, name: string) {
   return Effect.gen(function* () {
     const row = yield* Fx.query(() =>
@@ -93,7 +103,7 @@ export function credentialsRoute(request: Request, env: Secrets, auth: AuthConte
       const records = yield* Fx.query(() =>
         env.DB.prepare('SELECT name FROM provider_credentials').all<{ name: string }>(),
       )
-      return reply(Contracts.StorageStatus, {
+      return yield* reply(Contracts.StorageStatus, {
         editable: (env.CREDENTIALS_KEY?.length ?? 0) >= 32,
         stored: records.results.map((r) => r.name),
         binding: Boolean(env.EMAIL),
@@ -135,7 +145,7 @@ export function credentialsRoute(request: Request, env: Secrets, auth: AuthConte
         code_challenge_method: 'S256',
       })
       const secure = url.protocol === 'https:' ? '; Secure' : ''
-      return reply(
+      return yield* reply(
         Contracts.UrlResult,
         { url: 'https://accounts.google.com/o/oauth2/v2/auth?' + params },
         200,
@@ -181,7 +191,7 @@ export function credentialsRoute(request: Request, env: Secrets, auth: AuthConte
         env.DB.prepare('DELETE FROM oauth_requests'),
       )
     yield* Fx.query(() => env.DB.batch(actions))
-    return reply(Contracts.Ok, { ok: true })
+    return yield* reply(Contracts.Ok, { ok: true })
   })
 }
 export function oauthCallback(request: Request, env: Secrets) {

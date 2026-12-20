@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Download } from 'lucide-react'
 import type { FileEntry, PageProps } from '../model'
 import { binaryResponse, http, run, sendResponse } from '../client'
-import { DriveListing, FileWriteResult } from '../contracts'
+import { DriveListing, FileMetadataResult, FileWriteResult } from '../contracts'
 import Office, { type Session } from './Office'
 import { officeLimit, reopenOffice, type OfficeKind } from './office-format'
 import './office.css'
@@ -46,11 +46,8 @@ export default function OfficePage({
       const metadata =
         initial ??
         (
-          await api<{ file: FileEntry }>(
-            'files?id=' + encodeURIComponent(fileId!),
-            undefined,
-            'GET',
-            controller.signal,
+          await run(
+            http.get(FileMetadataResult, 'files?id=' + encodeURIComponent(fileId!), controller.signal),
           )
         ).file
       if (!metadata || !url)

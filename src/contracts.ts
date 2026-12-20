@@ -1,4 +1,5 @@
 import { Schema as S } from 'effect'
+import { personalTools } from './mcp-policy'
 import { Contact, Deal, FileEntry, Message, Rule } from './model'
 
 // Response contracts for feature endpoints outside model.ts/protocol.ts.
@@ -281,6 +282,10 @@ export const DraftAnswerResponse = S.Struct({ answer: S.optional(DraftAnswer) })
 export const MailMessage = S.Struct({
   ...Message.fields,
   id: S.String,
+  // Workflow templates are length-limited before substitution. Their accepted
+  // deliveries may be longer than the editable text in a workspace document.
+  subject: S.String,
+  body: S.String,
   cc: S.optional(StringArray),
   bcc: S.optional(StringArray),
   replyToId: S.optional(S.String),
@@ -309,10 +314,34 @@ export const DriveListing = S.Struct({
   items: S.mutable(S.Array(DriveItem)),
 })
 export type DriveListing = typeof DriveListing.Type
+export const FileMetadataResult = S.Struct({ file: FileEntry })
+export type FileMetadataResult = typeof FileMetadataResult.Type
 export const FileListResult = S.Struct({
   files: S.mutable(S.Array(FileEntry)),
-  usedBytes: S.Number,
+  more: S.optional(S.NullOr(S.String)),
+  usedBytes: S.optional(S.Number),
 })
+export type FileListResult = typeof FileListResult.Type
+export const UploadStatus = S.Struct({
+  id: S.String,
+  name: S.String,
+  size: S.Int,
+  shared: S.Boolean,
+  partSize: S.Int,
+  nextPart: S.Int,
+  complete: S.Boolean,
+  expires: S.Int,
+})
+export type UploadStatus = typeof UploadStatus.Type
+export const AdoptionResult = S.Struct({
+  created: S.Int,
+  skipped: S.Int,
+  foldersCreated: S.Int,
+  bytes: S.Int,
+  dryRun: S.optional(S.Boolean),
+  files: S.optional(S.Array(S.Struct({ key: S.String, id: S.String, skipped: S.Boolean }))),
+})
+export type AdoptionResult = typeof AdoptionResult.Type
 export const FileWriteResult = S.Struct({
   file: FileEntry,
   fileVersion: S.optional(S.String),
@@ -548,39 +577,7 @@ export const InvitesResult = S.Struct({ invites: S.mutable(S.Array(Invitation)) 
 
 // -------------------------------------------------------------------- MCP access
 
-const PersonalToolName = S.Literals([
-  'list_contacts',
-  'get_contact',
-  'create_contact',
-  'update_contact',
-  'list_pipeline',
-  'list_deals',
-  'move_deal',
-  'list_projects',
-  'list_tasks',
-  'create_task',
-  'set_task_done',
-  'list_events',
-  'create_event',
-  'list_files',
-  'list_mail',
-  'read_mail',
-  'finance_summary',
-  'list_payments',
-  'list_workflows',
-  'draft_workflows',
-  'list_social_posts',
-  'draft_social_post',
-  'integration_setup',
-  'read_website',
-  'draft_landing_page',
-  'edit_website_draft',
-  'list_team',
-  'request_onboarding',
-  'request_offboarding',
-  'run_report',
-  'operations_summary',
-])
+const PersonalToolName = S.Literals(personalTools)
 export const McpPending = S.Struct({
   id: S.String,
   team: TeamAction,

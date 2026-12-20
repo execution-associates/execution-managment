@@ -25,7 +25,7 @@ export function clientAdmin(request: Request, env: Env, auth: AuthContext) {
     const session = auth.sessionHash
     if (request.method === 'GET') {
       const row = yield* connectedClient(env, session)
-      return reply(Contracts.AssistantClientStatus, {
+      return yield* reply(Contracts.AssistantClientStatus, {
         client: row?.client ?? null,
         online: !!row && row.last_seen > Date.now() - 125000,
       })
@@ -46,7 +46,7 @@ export function clientAdmin(request: Request, env: Env, auth: AuthContext) {
           env.DB.prepare('DELETE FROM studio_clients WHERE session_hash=?').bind(session),
         ]),
       )
-      return reply(Contracts.Ok, { ok: true })
+      return yield* reply(Contracts.Ok, { ok: true })
     }
     const key = newToken()
     const keyHash = yield* Fx.wait(digest(key))
@@ -59,7 +59,7 @@ export function clientAdmin(request: Request, env: Env, auth: AuthContext) {
         ).bind(session, keyHash, initialGrant, body.client, Date.now() + 5 * 60000),
       ]),
     )
-    return reply(Contracts.AssistantClientKey, { key })
+    return yield* reply(Contracts.AssistantClientKey, { key })
   })
 }
 

@@ -107,17 +107,17 @@ export function diagnosticsRoute(request: Request, env: Env, auth: AuthContext) 
             .run(),
         )
       }
-      return reply(Contracts.DiagnosticsEvent, { enabled: Boolean(enabled) })
+      return yield* reply(Contracts.DiagnosticsEvent, { enabled: Boolean(enabled) })
     }
 
     if (auth.member.role !== 'admin') return yield* new HttpError(403, 'Administrator access is required.')
     if (pathname === '/api/diagnostics') {
       if (request.method === 'DELETE') {
         yield* Fx.query(() => env.DB.prepare('DELETE FROM diagnostics_counts').run())
-        return reply(Contracts.DiagnosticsSummary, yield* summary(config))
+        return yield* reply(Contracts.DiagnosticsSummary, yield* summary(config))
       }
       if (request.method !== 'GET') return yield* new HttpError(405, 'Use GET or DELETE.')
-      return reply(Contracts.DiagnosticsSummary, yield* summary(config))
+      return yield* reply(Contracts.DiagnosticsSummary, yield* summary(config))
     }
     if (pathname === '/api/diagnostics/settings') {
       if (request.method !== 'POST') return yield* new HttpError(405, 'Use POST.')
@@ -141,7 +141,7 @@ export function diagnosticsRoute(request: Request, env: Env, auth: AuthContext) 
           .bind(enabled ? 1 : 0, share ? 1 : 0, diagnosticDay(Date.now() + dayLength))
           .run(),
       )
-      return reply(Contracts.DiagnosticsSummary, yield* summary(config))
+      return yield* reply(Contracts.DiagnosticsSummary, yield* summary(config))
     }
     return yield* new HttpError(404, 'Not found.')
   })

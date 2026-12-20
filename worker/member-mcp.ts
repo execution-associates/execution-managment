@@ -1,11 +1,11 @@
 import { Effect, Schema } from 'effect'
-import { McpPending } from '../src/contracts'
+import { AccessInfo as AccessSchema, McpPending, Ok, TokenResult } from '../src/contracts'
 import { eligible, personalTools, type PersonalTool, type AccessInfo } from '../src/mcp-policy'
 import type { Member } from '../src/model'
 import { commitReviewedProposal } from './agent-permissions'
 import { requireAdmin } from './auth'
 import { Bindings, Session, attempt, query, guard, run } from './effects'
-import { digest, HttpError, json, newToken, readJsonObject } from './http'
+import { digest, HttpError, reply, newToken, readJsonObject } from './http'
 import { requireWorkspaceEffect, type Env, type WorkspaceState } from './platform'
 
 interface Row {
@@ -115,7 +115,7 @@ export const memberMcpEffect = Effect.fn('memberMcp.route')(function* (request: 
         : {}),
       ...(pending ? { pending } : {}),
     }
-    return json(result)
+    return yield* reply(AccessSchema, result)
   }
   if (request.method !== 'POST') return yield* Effect.fail(new HttpError(405, 'Use GET or POST.'))
   const input = yield* attempt(() => readJsonObject(request, 8192))
@@ -131,7 +131,7 @@ export const memberMcpEffect = Effect.fn('memberMcp.route')(function* (request: 
         .run(),
     )
     if (result.meta.changes !== 1) return yield* Effect.fail(stale())
-    return json({ ok: true })
+    return yield* reply(Ok, { ok: true })
   }
   if (input.version !== version) return yield* Effect.fail(stale())
   if (input.action === 'grant') {
@@ -153,7 +153,7 @@ export const memberMcpEffect = Effect.fn('memberMcp.route')(function* (request: 
         .run(),
     )
     if (result.meta.changes !== 1) return yield* Effect.fail(stale())
-    return json({ ok: true })
+    return yield* reply(Ok, { ok: true })
   }
   if (!row) return yield* Effect.fail(denied())
   if (input.action === 'approve' || input.action === 'reject') {
@@ -180,7 +180,7 @@ export const memberMcpEffect = Effect.fn('memberMcp.route')(function* (request: 
         .run(),
     )
     if (result.meta.changes !== 1) return yield* Effect.fail(stale())
-    return json({ ok: true })
+    return yield* reply(Ok, { ok: true })
   }
   if (input.action !== 'issue' && input.action !== 'revoke') return yield* Effect.fail(denied())
   if (input.action === 'issue' && (!self || !grants.length)) return yield* Effect.fail(denied())
@@ -195,5 +195,5 @@ export const memberMcpEffect = Effect.fn('memberMcp.route')(function* (request: 
       .run(),
   )
   if (result.meta.changes !== 1) return yield* Effect.fail(stale())
-  return json(token ? { token } : { ok: true })
+  return token ? yield* reply(TokenResult, { token }) : yield* reply(Ok, { ok: true })
 })

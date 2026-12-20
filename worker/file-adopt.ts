@@ -1,8 +1,12 @@
 import { folderDepthLimit, folderLimit, folderNameLimit, type DriveListing } from '../src/drive'
-import { canAccess, writeWorkspace, type AuthContext, type Env } from './platform'
+import { Effect } from 'effect'
+import * as Fx from './effects'
+import { AdoptionResult } from '../src/contracts'
+import { canAccess } from './access'
+import { writeWorkspaceEffect, type AuthContext, type Env } from './platform'
 import { fileName, safeType } from './file-catalog'
-import { digest, HttpError, isObject, json, readJsonObject, requiredText } from './http'
-import { quotaSql, quotaArgs, usedBytes } from './storage-quota'
+import { digest, HttpError, isObject, reply, readJsonObject, requiredText } from './http'
+import { quotaSql, quotaArgs, usedBytesEffect } from './storage-quota'
 
 const invalid = (message: string) => new HttpError(400, message)
 function path(value: unknown): string[] {
@@ -16,10 +20,10 @@ function path(value: unknown): string[] {
   })
 }
 
-export async function adoptFiles(request: Request, env: Env, auth: AuthContext) {
+export const adoptFiles = Effect.fn('Drive.adopt')(function* (request: Request, env: Env, auth: AuthContext) {
   if (auth.member.role !== 'admin' || !canAccess(auth.member, 'Files'))
-    throw new HttpError(403, 'Administrator access required.')
-  if (request.method !== 'POST') throw new HttpError(405, 'Use POST.')
+    return yield* new HttpError(403, 'Administrator access required.')
+  if (request.method !== 'POST') return yield* new HttpError(405, 'Use POST.')
   // A host must explicitly designate a separate legacy namespace. No bucket listing.
   const prefix = env.FILE_ADOPTION_PREFIX
   if (
@@ -28,14 +32,14 @@ export async function adoptFiles(request: Request, env: Env, auth: AuthContext) 
     /^(workspace|finance|social|social-media)\//i.test(prefix) ||
     !env.FILES.head
   )
-    throw new HttpError(403, 'File adoption has not been enabled for this storage prefix.')
-  const body = await readJsonObject(request, 192000)
+    return yield* new HttpError(403, 'File adoption has not been enabled for this storage prefix.')
+  const body = yield* Fx.attempt(() => readJsonObject(request, 192000))
   const owner = auth.state.workspace.members.find(
     (m) => m.id === body.ownerId && m.active && canAccess(m, 'Files'),
   )
-  if (!owner) throw invalid('Choose an active file owner with Files access.')
+  if (!owner) return yield* invalid('Choose an active file owner with Files access.')
   const shared = body.space === 'team'
-  if (body.space !== 'private' && !shared) throw invalid('Specify private or team space.')
+  if (body.space !== 'private' && !shared) return yield* invalid('Specify private or team space.')
   const layoutKey = shared ? ':team:' : owner.id
   const files = body.files ?? [],
     folders = body.folders ?? []
@@ -46,11 +50,15 @@ export async function adoptFiles(request: Request, env: Env, auth: AuthContext) 
     folders.length > 100 ||
     !(files.length + folders.length)
   )
-    throw invalid('Send up to 32 files and 100 folder paths per batch.')
-  const saved = await env.DB.prepare('SELECT revision,layout FROM member_drives WHERE member_id=?')
-    .bind(layoutKey)
-    .first<{ revision: number; layout: string }>()
-  const layout: DriveListing = saved ? JSON.parse(saved.layout) : { folders: [], items: [] }
+    return yield* invalid('Send up to 32 files and 100 folder paths per batch.')
+  const saved = yield* Fx.query(() =>
+    env.DB.prepare('SELECT revision,layout FROM member_drives WHERE member_id=?')
+      .bind(layoutKey)
+      .first<{ revision: number; layout: string }>(),
+  )
+  const layout: DriveListing = saved
+    ? yield* Fx.validate(JSON.parse, saved.layout)
+    : { folders: [], items: [] }
   const previous = layout.folders.length
   const byParent = new Map(layout.folders.map((f) => [f.parentId + '/' + f.name.toLowerCase(), f]))
   function place(parts: string[]) {
@@ -70,106 +78,104 @@ export async function adoptFiles(request: Request, env: Env, auth: AuthContext) 
     }
     return parentId
   }
-  for (const f of folders) place(path(f))
+  for (const f of folders) yield* Fx.validate(place, yield* Fx.validate(path, f))
   const keys = new Set<string>()
-  const rows = files.map((item) => {
-    if (!isObject(item)) throw invalid('Invalid file.')
-    const { key, size, createdAt, name, type } = item
-    if (
-      typeof key !== 'string' ||
-      !key.startsWith(prefix) ||
-      !/^[\w-][\w.-]{0,254}$/.test(key.slice(prefix.length)) ||
-      keys.has(key)
-    )
-      throw invalid('Use distinct object keys directly under the allowed prefix.')
-    keys.add(key)
-    if (
-      typeof size !== 'number' ||
-      !Number.isSafeInteger(size) ||
-      size < 0 ||
-      typeof createdAt !== 'string' ||
-      !/^\d{4}-\d\d-\d\dT.*(Z|[+-]\d\d:\d\d)$/.test(createdAt) ||
-      !Number.isFinite(Date.parse(createdAt))
-    )
-      throw invalid('Invalid size or creation timestamp.')
-    if (
-      typeof name !== 'string' ||
-      !name ||
-      name === '.' ||
-      name === '..' ||
-      fileName(name) !== name ||
-      typeof type !== 'string' ||
-      safeType(type) !== type.toLowerCase()
-    )
-      throw invalid('Use a valid filename and MIME type.')
-    const registration = JSON.stringify({
-      ownerId: owner.id,
-      shared,
-      name,
-      type: type.toLowerCase(),
-      size,
-      createdAt: new Date(createdAt).toISOString(),
-      folder: path(item.folder ?? []),
-    })
-    return {
-      key,
-      name,
-      type: type.toLowerCase(),
-      size,
-      createdAt: new Date(createdAt).toISOString(),
-      registration,
-      folder: path(item.folder ?? []),
-    }
-  })
-  const existing = await env.DB.prepare(
-    'SELECT object_key,registration,blob_id,etag FROM file_sources WHERE object_key IN (SELECT value FROM json_each(?))',
-  )
-    .bind(JSON.stringify([...keys]))
-    .all<{ object_key: string; registration: string; blob_id: string; etag: string }>()
-  const byKey = new Map(existing.results.map((r) => [r.object_key, r]))
-  const checked = await Promise.all(
-    rows.map(async (row) => {
-      const prior = byKey.get(row.key)
-      const registration = await digest(row.registration)
-      if (prior && prior.registration !== registration)
-        throw new HttpError(409, 'Conflicting registration for ' + row.key)
-      const object = await env.FILES.head(row.key)
-      if (!object || object.size !== row.size || !object.etag || (prior && prior.etag !== object.etag))
-        throw new HttpError(409, 'Missing or changed object: ' + row.key)
-      return {
-        ...row,
-        registration,
-        id: prior?.blob_id ?? crypto.randomUUID(),
-        etag: object.etag,
-        skip: !!prior,
+  const rows = yield* Fx.guard(() =>
+    files.map((item: unknown) => {
+      if (!isObject(item)) throw invalid('Invalid file.')
+      const { key, size, createdAt, name, type } = item
+      if (
+        typeof key !== 'string' ||
+        !key.startsWith(prefix) ||
+        !/^[\w-][\w.-]{0,254}$/.test(key.slice(prefix.length)) ||
+        keys.has(key)
+      )
+        throw invalid('Use distinct object keys directly under the allowed prefix.')
+      keys.add(key)
+      if (
+        typeof size !== 'number' ||
+        !Number.isSafeInteger(size) ||
+        size < 0 ||
+        typeof createdAt !== 'string' ||
+        !/^\d{4}-\d\d-\d\dT.*(Z|[+-]\d\d:\d\d)$/.test(createdAt) ||
+        !Number.isFinite(Date.parse(createdAt))
+      )
+        throw invalid('Invalid size or creation timestamp.')
+      if (
+        typeof name !== 'string' ||
+        !name ||
+        name === '.' ||
+        name === '..' ||
+        fileName(name) !== name ||
+        typeof type !== 'string' ||
+        safeType(type) !== type.toLowerCase()
+      )
+        throw invalid('Use a valid filename and MIME type.')
+      const metadata = {
+        name,
+        type: type.toLowerCase(),
+        size,
+        createdAt: new Date(createdAt).toISOString(),
+        folder: path(item.folder ?? []),
       }
+      const registration = JSON.stringify({ ownerId: owner.id, shared, ...metadata })
+      return { key, ...metadata, registration }
     }),
+  )
+  const existing = yield* Fx.query(() =>
+    env.DB.prepare(
+      'SELECT object_key,registration,blob_id,etag FROM file_sources WHERE object_key IN (SELECT value FROM json_each(?))',
+    )
+      .bind(JSON.stringify([...keys]))
+      .all<{ object_key: string; registration: string; blob_id: string; etag: string }>(),
+  )
+  const byKey = new Map(existing.results.map((r) => [r.object_key, r]))
+  const checked = yield* Effect.forEach(
+    rows,
+    (row) =>
+      Effect.gen(function* () {
+        const prior = byKey.get(row.key)
+        const registration = yield* Fx.attempt(() => digest(row.registration))
+        if (prior && prior.registration !== registration)
+          return yield* new HttpError(409, 'Conflicting registration for ' + row.key)
+        const object = yield* Fx.attempt(() => env.FILES.head(row.key))
+        if (!object || object.size !== row.size || !object.etag || (prior && prior.etag !== object.etag))
+          return yield* new HttpError(409, 'Missing or changed object: ' + row.key)
+        return {
+          ...row,
+          registration,
+          id: prior?.blob_id ?? crypto.randomUUID(),
+          etag: object.etag,
+          skip: !!prior,
+        }
+      }),
+    { concurrency: 8 },
   )
   const fresh = checked.filter((r) => !r.skip)
   const bytes = fresh.reduce((n, r) => n + r.size, 0)
   for (const row of fresh) {
-    const folderId = place(row.folder)
+    const folderId = yield* Fx.validate(place, row.folder)
     if (folderId) layout.items.push({ folderId, fileId: row.id, starred: false })
   }
   const document = JSON.stringify(layout)
   if (new TextEncoder().encode(document).length > 1500000)
-    throw new HttpError(413, 'Drive layout is too large.')
+    return yield* new HttpError(413, 'Drive layout is too large.')
   const quota = owner.quotaGB * 1024 ** 3
-  if (bytes && (await usedBytes(env, owner.id)) + bytes > quota)
-    throw new HttpError(413, 'Increase the owner storage quota before adopting files.')
+  if (bytes && (yield* usedBytesEffect(env, owner.id)) + bytes > quota)
+    return yield* new HttpError(413, 'Increase the owner storage quota before adopting files.')
   const result = {
     created: fresh.length,
     skipped: checked.length - fresh.length,
     foldersCreated: layout.folders.length - previous,
     bytes,
-    files: checked.map(({ key, id, skip }) => ({ key, id, skipped: skip })),
   }
-  if (body.dryRun === true) return json({ ...result, dryRun: true, files: undefined })
-  if (body.dryRun !== false) throw invalid('Set dryRun explicitly to true or false.')
-  if (!fresh.length && !result.foldersCreated) return json(result)
+  if (body.dryRun === true) return yield* reply(AdoptionResult, { ...result, dryRun: true })
+  if (body.dryRun !== false) return yield* invalid('Set dryRun explicitly to true or false.')
+  const response = { ...result, files: checked.map(({ key, id, skip }) => ({ key, id, skipped: skip })) }
+  if (!fresh.length && !result.foldersCreated) return yield* reply(AdoptionResult, response)
   const items = JSON.stringify(fresh)
   const committed = 'EXISTS(SELECT 1 FROM workspace_state WHERE id=1 AND last_write=?)'
-  const next = await writeWorkspace(env, auth.state, auth.state.workspace, {
+  const next = yield* writeWorkspaceEffect(auth.state, auth.state.workspace, {
     sessionHash: auth.sessionHash,
     condition: {
       sql: `coalesce((SELECT revision FROM member_drives WHERE member_id=?),0)=? AND ${quotaSql}+?<=?`,
@@ -189,7 +195,8 @@ export async function adoptFiles(request: Request, env: Env, auth: AuthContext) 
     SELECT value->>'id',?,value->>'name',value->>'type',value->>'size',value->>'createdAt',? FROM json_each(?) WHERE ${committed}`,
       ).bind(owner.id, +shared, items, token),
     ],
-  })
-  if (!next) throw new HttpError(409, 'Workspace, drive or quota changed. Refresh and replay the batch.')
-  return json(result)
-}
+  }).pipe(Effect.provideService(Fx.Bindings, env))
+  if (!next)
+    return yield* new HttpError(409, 'Workspace, drive or quota changed. Refresh and replay the batch.')
+  return yield* reply(AdoptionResult, response)
+})

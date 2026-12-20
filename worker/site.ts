@@ -336,7 +336,7 @@ function settingsResponse(request: Request, env: Env, auth: AuthContext) {
       eventId: auth.state.workspace.events.some((event) => event.id === row.event_id) ? row.event_id : null,
     }))
     const { crmOrigin, websiteOrigin, publicUrl } = origins(env, request, page)
-    return reply(Contracts.WebsiteSettings, {
+    return yield* reply(Contracts.WebsiteSettings, {
       draft: settings ? yield* Fx.validate(JSON.parse, settings.draft) : null,
       revision: settings?.revision ?? 0,
       publishedAt: settings?.published_at ?? null,
@@ -818,7 +818,7 @@ export function handleWebsite(request: Request, env: Env, auth: AuthContext | nu
     FROM website_landing_pages p ORDER BY p.id`,
         ).all<Contracts.WebsitePagesListing['pages'][number]>(),
       )
-      return reply(Contracts.WebsitePagesListing, { pages: results, home: origins(env, request).publicUrl })
+      return yield* reply(Contracts.WebsitePagesListing, { pages: results, home: origins(env, request).publicUrl })
     }
     if (pathname === '/api/website' && request.method === 'GET')
       return yield* settingsResponse(request, env, auth)

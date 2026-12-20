@@ -1,6 +1,7 @@
 import * as Contracts from '../src/contracts'
 import { Effect } from 'effect'
 import * as Fx from './effects'
+import { fileObject } from './file-catalog'
 import type { FileEntry } from '../src/model'
 import { HttpError, reply } from './http'
 import { type AuthContext, type Env, writeWorkspaceEffect, snapshot } from './platform'
@@ -81,7 +82,7 @@ export function recoverFiles(
           .bind(member.id, now, ...(file ? [file] : []), (page - 1) * 50)
           .all<Contracts.RecoveryItem>(),
       )
-      return reply(Contracts.RecoveryList, {
+      return yield* reply(Contracts.RecoveryList, {
         items: items.results.slice(0, 50),
         more: items.results.length > 50,
       })
@@ -107,10 +108,10 @@ export function recoverFiles(
         ),
       )
       if (!results[1].meta.changes) return yield* Effect.fail(missing())
-      return reply(Contracts.Ok, { ok: true })
+      return yield* reply(Contracts.Ok, { ok: true })
     }
     if (input && input.action !== 'restore') return yield* new HttpError(400, 'Unknown recovery action.')
-    const object = yield* Fx.wait(env.FILES.get('workspace/' + item.blob_id))
+    const object = yield* fileObject(env, item.blob_id)
     if (!object || object.size !== item.size) return yield* Effect.fail(missing())
     if (!input)
       return new Response(object.body, {
@@ -144,13 +145,13 @@ export function recoverFiles(
         condition: { sql: 'EXISTS (SELECT 1 FROM file_recovery WHERE ' + guard + ')', params },
         writes: (writeId) => [
           env.DB.prepare(
-            `INSERT INTO workspace_files(id,owner_id,name,media_type,size,created_at,blob_id) SELECT ?,?,?,?,?,?,? WHERE ${committed}`,
+            `INSERT INTO workspace_files(id,owner_id,name,media_type,size,created_at,blob_id,drive_shared) SELECT ?,?,?,?,?,?,?,0 WHERE ${committed}`,
           ).bind(file.id, member.id, file.name, file.type, file.size, file.createdAt, item.blob_id, writeId),
           env.DB.prepare('DELETE FROM file_recovery WHERE id=? AND ' + committed).bind(id, writeId),
         ],
       },
     ).pipe(Effect.provideService(Fx.Bindings, env))
     if (!next) return yield* new HttpError(409, 'Files changed. Refresh and try again.')
-    return reply(Contracts.FileRestoreResult, { file, ...snapshot(next, member) })
+    return yield* reply(Contracts.FileRestoreResult, { file, ...snapshot(next, member) })
   })
 }

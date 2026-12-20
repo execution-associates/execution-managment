@@ -85,7 +85,7 @@ export default function Settings({
         Effect.all({
           status: http.get(IntegrationStatus, 'integrations'),
           secrets: http.get(StorageStatusSchema, 'providers/status'),
-        }),
+        }, { concurrency: 'unbounded' }),
       )
       setInfo(status)
       setVault(secrets)

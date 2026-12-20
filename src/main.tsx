@@ -163,6 +163,7 @@ function App() {
   const checkout = new URLSearchParams(location.search).get('checkout')
   const [snapshot, setSnapshot] = useState<Snapshot>()
   const [loading, setLoading] = useState(true)
+  const [loadFailed, setLoadFailed] = useState(false)
   const [demo, setDemo] = useState(false)
   const [office, openOffice] = useState(officeRoute)
   const [section, setSection] = useState<Section>(
@@ -264,7 +265,7 @@ function App() {
               canSearch('Pipeline')
                 ? searchDeals(q, controller.signal).pipe(Effect.orElseSucceed(() => null))
                 : Effect.succeed(null),
-            ])
+            ], { concurrency: 'unbounded' })
             if (!controller.signal.aborted)
               setFound({ contacts: c?.contacts || [], deals: d?.deals || [] })
           }),
@@ -330,10 +331,14 @@ function App() {
       setLoading(false)
       return
     }
-    void run(loadWorkspace())
-      .then(setSnapshot)
-      .catch(() => {})
-      .finally(() => setLoading(false))
+    void run(
+      loadWorkspace().pipe(
+        Effect.match({
+          onSuccess: setSnapshot,
+          onFailure: (error) => setLoadFailed(error._tag !== 'ApiError' || error.status !== 401),
+        }),
+      ),
+    ).finally(() => setLoading(false))
   }, [])
   useEffect(() => {
     if (!toast) return
@@ -426,6 +431,17 @@ function App() {
       <div className="loading">
         <img width="68" alt="Execution Associates" src="/mark.png" />
       </div>
+    )
+  if (loadFailed)
+    return (
+      <main className="loading">
+        <div className="entry-form">
+          <p role="alert">Could not load your workspace. Check your connection and try again.</p>
+          <button className="btn primary" onClick={() => location.reload()}>
+            Retry
+          </button>
+        </div>
+      </main>
     )
   const data = snapshot?.workspace
   const me = data?.members.find((m) => m.id === snapshot?.memberId && m.active)

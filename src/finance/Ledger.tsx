@@ -600,7 +600,7 @@ export default function Ledger({ mode, canWrite, revision, onChange }: Props) {
               .get(LedgerAccounts, base + 'accounts', ctrl.signal)
               .pipe(Effect.map((value) => value.accounts)),
             journal: http.get(LedgerJournal, base + 'journal?' + params, ctrl.signal),
-          }),
+          }, { concurrency: 'unbounded' }),
         )
         if (!ctrl.signal.aborted) setStatus(result)
       }

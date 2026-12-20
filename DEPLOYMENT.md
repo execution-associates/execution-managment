@@ -23,7 +23,7 @@ npx alchemy profile create
 # or export CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID
 ```
 
-Create a git-ignored `deploy.env` for the deployment's settings and secrets. All settings are optional. Plain values set configuration; credentials and tokens are bound as Worker secrets. The complete list and their defaults live in `infra/config.ts`. At minimum set the production URL and origin, the two required secrets, and confirm sending and publishing remain off until tested:
+Create a git-ignored `deploy.env` for the deployment's settings and secrets. Production refuses missing, short or identical `ADMIN_TOKEN` and `CREDENTIALS_KEY` values. Enabling the optional diagnostics or relay Workers also requires their respective secrets. Plain values set configuration; credentials and tokens are bound as Worker secrets. The complete list and defaults live in `infra/config.ts`. Set the production URL and origin, the two required secrets, and confirm sending and publishing remain off until tested:
 
 ```sh
 PUBLIC_URL=https://crm.example.org
@@ -46,7 +46,9 @@ npx alchemy plan --stage prod --env-file deploy.env
 npm run cf:deploy
 ```
 
-`npm run cf:deploy` builds the web app and deploys the `prod` stage with `deploy.env`. Use another stage for a second installation in the same account. Every physical resource is stage-scoped: for `prod` the Worker is `execution-managment-prod`, with D1 database `execution-managment-prod-db` and private R2 bucket `execution-managment-prod-files`. There are no lookups and no implicit adoption. An existing Wrangler-named Worker, database, bucket or relay (`execution-managment`, `execution-managment-files`, `execution-email-relay`, `execution-diagnostics*`) is never adopted or overwritten; back up its data and transfer it to the stage-scoped resources before cutting traffic over, then remove the old resources yourself.
+`npm run cf:deploy` builds the web app and deploys `prod` with `deploy.env`. The Worker is `execution-managment-prod`, with database `execution-managment-prod-db` and bucket `execution-managment-prod-files`. **For an existing installation, use the [storage-only migration procedure](docs/cutover.md) before deploying the Worker.** A normal first deploy creates empty storage. `npm run check:storage -- /path/to/restored-copy.sqlite` checks the entire workspace, contact, deal and mailbox history in a read-only local copy, plus every encrypted credential against the supplied `CREDENTIALS_KEY`. Resolve any rejected rows before the move. The checker reports counts, not record contents.
+
+Alchemy protects the production CRM Worker, both D1 databases and the R2 bucket against deletion or replacement. This includes removal of the diagnostics hostname when it would orphan its database. A plan that would remove protected resources fails. Do not bypass this to move data. For deliberate retirement only, back up, obtain approval and deploy a separate reviewed change to remove the specific protection before removing that resource.
 
 Configure [Email Sending](https://developers.cloudflare.com/email-service/api/send-emails/workers-api/) for the sending domain. The stack includes an unrestricted `EMAIL` binding to allow per-member senders; restrict its senders in `alchemy.run.ts` where appropriate. Use REST credentials instead if skipping the binding. Check `/api/health` and sign in via HTTPS. For a build-only check run `npm run build:web` then `npm run check`, then preview changes with `npx alchemy plan --stage prod --env-file deploy.env`. Keep secrets out of source control and out of command arguments.
 

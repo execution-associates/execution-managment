@@ -97,7 +97,7 @@ export function operationsRoute(request: Request, env: Env, auth: AuthContext) {
           .bind(Date.now())
           .run(),
       )
-      return reply(Contracts.Ok, { ok: true })
+      return yield* reply(Contracts.Ok, { ok: true })
     }
     if (input.action === 'erase' && input.confirm === true) {
       yield* Fx.query(() =>
@@ -106,7 +106,7 @@ export function operationsRoute(request: Request, env: Env, auth: AuthContext) {
           env.DB.prepare('DELETE FROM crm_stage_visits'),
         ]),
       )
-      return reply(Contracts.Ok, { ok: true })
+      return yield* reply(Contracts.Ok, { ok: true })
     }
     if (input.action === 'history') {
       if (typeof input.dealId !== 'string' || !/^[\w.-]{1,100}$/.test(input.dealId))
@@ -118,11 +118,11 @@ export function operationsRoute(request: Request, env: Env, auth: AuthContext) {
           .bind(input.dealId)
           .all<Contracts.StageVisit>(),
       )
-      return reply(Contracts.StageVisits, visits.results)
+      return yield* reply(Contracts.StageVisits, visits.results)
     }
     const q = yield* Fx.validate(operationQuestion, input.query)
     if (input.action === 'analyze')
-      return reply(Contracts.OperationsAnalysis, yield* operationsData(env, auth.state, q))
+      return yield* reply(Contracts.OperationsAnalysis, yield* operationsData(env, auth.state, q))
     if (
       (input.action !== 'sample' && input.action !== 'review') ||
       typeof input.stageId !== 'string' ||
@@ -130,7 +130,7 @@ export function operationsRoute(request: Request, env: Env, auth: AuthContext) {
     )
       return yield* new HttpError(400, 'Choose a current open stage.')
     const sample = yield* stageSample(env, auth.state, input.stageId, Date.now() - q.quiet * day)
-    if (input.action === 'sample') return reply(Contracts.StageSamples, sample)
+    if (input.action === 'sample') return yield* reply(Contracts.StageSamples, sample)
     return yield* queueReviews(env, auth, input, sample)
   })
 }
@@ -237,6 +237,6 @@ function queueReviews(env: Env, auth: AuthContext, input: Record<string, unknown
       ).pipe(Effect.provideService(Fx.Bindings, env)))
     )
       return yield* new HttpError(409, 'Workspace changed. Recheck the stage and try again.')
-    return reply(Contracts.ReviewResult, { created, existing: selected.length - created, firstProject })
+    return yield* reply(Contracts.ReviewResult, { created, existing: selected.length - created, firstProject })
   })
 }

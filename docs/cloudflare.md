@@ -35,7 +35,9 @@ Follow the [Alchemy configuration instructions](../DEPLOYMENT.md#cloudflare-work
 
 ## 5. Connect the resources
 
-Run `npm run cf:plan` and review the account, Worker, assets, D1 migrations, R2 bucket, email binding, domains and schedule. Alchemy manages them together. `prod` uses **new stage-specific resources**, not an existing installation's data. For an upgrade from Wrangler, preserve the original deployment, back up and transfer the data and credential key, and follow the [coordinated writer cutover](updates.md) before moving traffic. Do not run the unattended updater to change installation types.
+**Already on Wrangler? Stop here.** Follow the [storage-only cutover](cutover.md) before the first Alchemy deployment. Creating an empty production database first prevents the one-time clone. Do not run the unattended updater to change installation types.
+
+For a new installation, run `npm run cf:plan` and review the account, Worker, assets, D1 migrations, R2 bucket, email binding, domains and schedule. Alchemy manages them together. `prod` uses **new stage-specific resources**, not an existing installation's data.
 
 ## 6. Publish
 

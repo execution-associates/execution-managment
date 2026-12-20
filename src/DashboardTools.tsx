@@ -44,48 +44,34 @@ type Tools = Context & { voice?: () => void }
 type Close = { close: () => void }
 
 // Keep configuration flags only. No provider test, send or model call is made.
-async function readHealth(signal: AbortSignal): Promise<HealthSnapshot> {
-  return run(
-    Effect.gen(function* () {
-      const { services, gmail, assistant, client, phone } = yield* Effect.all({
-        services: http
-          .get(IntegrationStatus, 'integrations', signal)
-          .pipe(
-            Effect.map((status) => (status.configured ? status : undefined)),
-            Effect.orElseSucceed(() => undefined),
-          ),
-        gmail: http
-          .get(StorageStatus, 'providers/status', signal)
-          .pipe(
-            Effect.map(({ oauth, client }) => ({ oauth, client })),
-            Effect.orElseSucceed(() => undefined),
-          ),
-        assistant: http
-          .get(AssistantStatus, 'assistant', signal)
-          .pipe(
-            Effect.map(({ connections }) =>
-              Object.values(connections).some((item) => item.configured),
-            ),
-            Effect.orElseSucceed(() => undefined),
-          ),
-        client: http
-          .get(AssistantClientStatus, 'assistant/client', signal)
-          .pipe(
-            Effect.map(({ client, online }) => ({ client, online })),
-            Effect.orElseSucceed(() => undefined),
-          ),
-        phone: http
-          .get(VoiceInfo, 'voice', signal)
-          .pipe(
-            Effect.map(({ prepared, saved }) => ({
-              prepared,
-              saved: saved && { provider: saved.provider, enabled: saved.enabled },
-            })),
-            Effect.orElseSucceed(() => undefined),
-          ),
-      })
-      return { services, gmail, assistant, client, phone }
-    }),
+export function readHealth(signal: AbortSignal) {
+  return Effect.all(
+    {
+      services: http.get(IntegrationStatus, 'integrations', signal).pipe(
+        Effect.map((status) => (status.configured ? status : undefined)),
+        Effect.orElseSucceed(() => undefined),
+      ),
+      gmail: http.get(StorageStatus, 'providers/status', signal).pipe(
+        Effect.map(({ oauth, client }) => ({ oauth, client })),
+        Effect.orElseSucceed(() => undefined),
+      ),
+      assistant: http.get(AssistantStatus, 'assistant', signal).pipe(
+        Effect.map(({ connections }) => Object.values(connections).some((item) => item.configured)),
+        Effect.orElseSucceed(() => undefined),
+      ),
+      client: http.get(AssistantClientStatus, 'assistant/client', signal).pipe(
+        Effect.map(({ client, online }) => ({ client, online })),
+        Effect.orElseSucceed(() => undefined),
+      ),
+      phone: http.get(VoiceInfo, 'voice', signal).pipe(
+        Effect.map(({ prepared, saved }) => ({
+          prepared,
+          saved: saved && { provider: saved.provider, enabled: saved.enabled },
+        })),
+        Effect.orElseSucceed(() => undefined),
+      ),
+    },
+    { concurrency: 'unbounded' },
   )
 }
 
@@ -257,7 +243,7 @@ function ActivityPanel({ data, go, me, demo, voice, close, alerts }: Tools & Clo
     const timeout = setTimeout(() => controller.abort(), 10000)
     show(undefined)
     void Promise.all([
-      admin ? readHealth(controller.signal) : undefined,
+      admin ? run(readHealth(controller.signal)) : undefined,
       log
         ? run(http.get(OutboxItems, 'outbox', controller.signal))
             .then(({ items }) => deliveryAlerts(items, Date.now()))

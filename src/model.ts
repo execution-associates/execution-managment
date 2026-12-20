@@ -240,6 +240,7 @@ export const Workspace = row({
 })
 export type Workspace = typeof Workspace.Type
 export const Snapshot = row({
+  fileCount: S.optional(Revision),
   contactCount: S.optional(Revision),
   dealTotals: S.optional(S.Record(S.String, row({ count: Revision, value: S.Finite }))),
   workspace: Workspace,

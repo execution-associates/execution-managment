@@ -92,7 +92,7 @@ export function siteGithub(
     if (request.method === 'GET') {
       const stored = yield* readSecret(env, secret)
       const config: Connection | null = stored ? yield* Fx.validate(JSON.parse, stored) : null
-      return reply(Contracts.SiteGitHubConfig, {
+      return yield* reply(Contracts.SiteGitHubConfig, {
         editable: (env.CREDENTIALS_KEY?.length ?? 0) >= 32,
         repo: config?.repo,
         branch: config?.branch,
@@ -104,7 +104,7 @@ export function siteGithub(
       yield* Fx.query(() =>
         env.DB.prepare('DELETE FROM provider_credentials WHERE name=?').bind(secret).run(),
       )
-      return reply(Contracts.Ok, { ok: true })
+      return yield* reply(Contracts.Ok, { ok: true })
     }
     if (body.action === 'create' || body.action === 'connect') {
       const token = yield* Fx.validate(requiredText, body.token, 'GitHub token', 1024)
@@ -167,7 +167,7 @@ export function siteGithub(
       }
     }
     const sha = typeof info?.sha === 'string' ? info.sha : null
-    if (body.action === 'read') return reply(Contracts.SiteGitHubRemote, { copy, sha })
+    if (body.action === 'read') return yield* reply(Contracts.SiteGitHubRemote, { copy, sha })
     if (body.sha !== sha)
       return yield* new HttpError(409, 'The file changed on GitHub. Review the latest version first.')
     const local = yield* Fx.wait(saved())
@@ -177,7 +177,7 @@ export function siteGithub(
     const bytes = new TextEncoder().encode(JSON.stringify(source, null, 2) + '\n')
     const content = btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(''))
     if (info && sha && String(info.content).replace(/\s/g, '') === content)
-      return reply(Contracts.SiteGitHubCommit, { sha, unchanged: true })
+      return yield* reply(Contracts.SiteGitHubCommit, { sha, unchanged: true })
     const result = yield* github(token, path, 'PUT', {
       message: 'Update ' + file,
       branch,
@@ -191,6 +191,6 @@ export function siteGithub(
       !shaPattern.test(result.content.sha)
     )
       return yield* new HttpError(502, 'Check the saved page on GitHub before retrying.')
-    return reply(Contracts.SiteGitHubCommit, { sha: result.content.sha })
+    return yield* reply(Contracts.SiteGitHubCommit, { sha: result.content.sha })
   })
 }

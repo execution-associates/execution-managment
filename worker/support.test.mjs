@@ -260,6 +260,66 @@ it('dispatches through OpenRouter, handles human handoff without exposing intern
   expect(fetcher).toHaveBeenCalledTimes(2)
 })
 
+it('survives malformed provider failures and releases support claims', async () => {
+  env.OPENROUTER_API_KEY = 'fake-openrouter'
+  await setup({ engine: 'openrouter', model: 'mock/model', automatic: true })
+  const failures = [
+    () => new Response('not json', { status: 200 }),
+    () => Response.json(null),
+    () => Response.json({ choices: 'not-an-array' }),
+    () => Response.json({ choices: [{ message: { content: 42 } }] }),
+    () => new Response(null, { status: 200 }),
+    () => new Response(null, { status: 502 }),
+    () => Promise.resolve(null),
+    () => Promise.reject(new Error('network unreachable')),
+    () => {
+      throw new Error('synchronous provider failure')
+    },
+  ]
+  for (const [index, fail] of failures.entries()) {
+    const question = 'Malformed provider question ' + index
+    await chat(question, 'd'.repeat(62) + String(index).padStart(2, '0'))
+    fetcher.mockImplementationOnce(fail)
+    await Fx.run(dispatchSupport(env))
+    const row = await env.DB.prepare(
+      'SELECT claim, claimed, sending, paused, messages FROM support_threads WHERE messages LIKE ?',
+    )
+      .bind('%' + question + '%')
+      .first()
+    expect(row.claim).toBeNull()
+    expect(row.claimed).toBeNull()
+    expect(row.sending).toBe(0)
+    expect(row.paused).toBe(1)
+    expect(JSON.parse(row.messages).at(-1)).toMatchObject({
+      role: 'error',
+      text: 'A team member needs to reply.',
+    })
+  }
+})
+
+it('continues dispatching after one provider failure and returns 502 for malformed practice replies', async () => {
+  env.OPENROUTER_API_KEY = 'fake-openrouter'
+  await setup({ engine: 'openrouter', model: 'mock/model', automatic: true })
+  await chat('Fails first', 'e'.repeat(62) + '01')
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  await chat('Succeeds second', 'e'.repeat(62) + '02')
+  fetcher
+    .mockResolvedValueOnce(Response.json(null))
+    .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: 'Handled.' } }] }))
+  await Fx.run(dispatchSupport(env))
+  const threads = (await admin()).conversations
+  const failed = threads.find((c) => c.sender && c.messages.at(-1)?.text === 'A team member needs to reply.')
+  expect(failed.messages.at(-1).role).toBe('error')
+  expect(threads.some((c) => c.messages.some((m) => m.text === 'Handled.'))).toBe(true)
+  const practice = {
+    action: 'practice',
+    settings: { ...config, engine: 'openrouter', model: 'mock/model', automatic: true },
+    question: 'When are you open?',
+  }
+  fetcher.mockResolvedValueOnce(Response.json(null))
+  expect((await request('/api/support', practice, { cookie })).status).toBe(502)
+})
+
 it('accepts a signed Messenger webhook once and prevents replies outside the Page window', async () => {
   Object.assign(env, {
     META_PAGE_ID: '811',

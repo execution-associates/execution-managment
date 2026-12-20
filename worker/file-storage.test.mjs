@@ -7,12 +7,23 @@ import { afterEach, beforeEach, it, expect, vi } from 'vitest'
 import { localFiles, openDatabase } from '../vm/storage.mjs'
 import { emptyWorkspace } from '../src/model'
 import { requireWorkspace } from './platform'
-import { uploadRoute, pruneUploads } from './file-uploads'
-import { adoptFiles } from './file-adopt'
-import { downloadFile, deleteFile, pruneFiles } from './files'
-import { listFiles } from './file-catalog'
-import { driveRoute } from './drive'
+import { run } from './effects'
+import * as uploads from './file-uploads'
+import * as adoption from './file-adopt'
+import * as files from './files'
+import * as catalog from './file-catalog'
+import * as layouts from './drive'
 import { usedBytes } from './storage-quota'
+
+const execute = (operation) => (...args) => run(operation(...args))
+const uploadRoute = execute(uploads.uploadRoute)
+const pruneUploads = execute(uploads.pruneUploads)
+const adoptFiles = execute(adoption.adoptFiles)
+const downloadFile = execute(files.downloadFile)
+const deleteFile = execute(files.deleteFile)
+const pruneFiles = execute(files.pruneFiles)
+const listFiles = execute(catalog.listFiles)
+const driveRoute = execute(layouts.driveRoute)
 
 const alice = {
   id: 'alice',
@@ -105,6 +116,24 @@ it('resumes an ordered multipart upload across VM restarts, rejects another user
   expect(await usedBytes(env, alice.id)).toBe(input.size)
   expect((await requireWorkspace(env)).workspace.files).toHaveLength(1)
 })
+it('releases a failed resume lease and publishes metadata only to the owner after completion', async () => {
+  const { id } = await upload('', { ...input, size: 3 })
+  const path = '/' + id
+  const part = () => upload(path + '/1', new Uint8Array([1, 2, 3]), 'PUT')
+  vi.spyOn(env.FILES, 'resumeMultipartUpload').mockImplementationOnce(() => {
+    throw new Error('Storage unavailable')
+  })
+  await expect(part()).rejects.toThrow('Storage unavailable')
+  expect((await part()).nextPart).toBe(2)
+  const lookup = async (member) => listFiles(env, await auth(member), req('files?id=' + id))
+  await expect(lookup(alice)).rejects.toMatchObject({ status: 404 })
+  await upload(path + '/complete', {})
+  expect(await (await lookup(alice)).json()).toMatchObject({
+    file: { id, ownerId: alice.id, name: input.name, type: input.type, size: 3, shared: false },
+  })
+  await expect(lookup(admin)).rejects.toMatchObject({ status: 404 })
+})
+
 it('charges pending bytes to quota, permits cancellation and cleans abandoned uploads', async () => {
   const a = await upload('', { ...input, size: 150 * 1024 ** 3 })
   await expect(upload('', { ...input, size: 80 * 1024 ** 3 })).rejects.toMatchObject({ status: 409 })

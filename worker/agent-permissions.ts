@@ -154,6 +154,6 @@ export function commitReviewedProposal(
     }).pipe(Effect.provideService(Fx.Bindings, env))
     if (!saved)
       return yield* new HttpError(409, 'The workspace changed. Refresh and review the proposal again.')
-    return reply(Contracts.ApplyResult, { ok: true, invitation })
+    return yield* reply(Contracts.ApplyResult, { ok: true, invitation })
   })
 }

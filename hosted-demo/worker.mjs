@@ -7,6 +7,7 @@ import { demoDB, demoFiles } from './storage.mjs'
 import { fictionalWorkspace, inboxRows, ownerEmail } from './fixtures.mjs'
 import schema from './schema.mjs'
 import { pruneFiles } from '../worker/files.ts'
+import { run } from '../worker/effects.ts'
 
 const lifetime = 8 * 3600
 const cookie = '__Host-exa-demo'
@@ -164,6 +165,9 @@ export default {
       path.startsWith('/api/reports/feeds') ||
       path.startsWith('/api/voice') ||
       path.startsWith('/api/social/media') ||
+      path === '/api/files/adopt' ||
+      path === '/api/files/uploads' ||
+      path.startsWith('/api/files/uploads/') ||
       (path === '/api/assistant' && !get)
     )
       return noAccess()
@@ -279,7 +283,7 @@ export class DemoRoom extends DurableObject {
       PUBLIC_URL: url.origin,
     }
     // Demo rooms have no minute job. Retire old editor blobs before the next upload.
-    if (req.method === 'POST' && url.pathname.startsWith('/api/files')) await pruneFiles(env)
+    if (req.method === 'POST' && url.pathname.startsWith('/api/files')) await run(pruneFiles(env))
     return app.fetch(req, env)
   }
 }

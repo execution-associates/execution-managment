@@ -35,13 +35,13 @@ export function manageFeeds(request: Request, env: Env, auth: AuthContext) {
           .bind(now)
           .all<Feed>(),
       )
-      return reply(Contracts.ReportFeeds, { feeds: list.results.map(publicInfo) })
+      return yield* reply(Contracts.ReportFeeds, { feeds: list.results.map(publicInfo) })
     }
     if (request.method !== 'POST') return yield* new HttpError(405, 'Use GET or POST.')
     const input = yield* Fx.wait(readJsonObject(request, 4096))
     if (input.action === 'revoke' && typeof input.id === 'string') {
       yield* Fx.query(() => env.DB.prepare('DELETE FROM report_feeds WHERE id=?').bind(input.id).run())
-      return reply(Contracts.Ok, { ok: true })
+      return yield* reply(Contracts.Ok, { ok: true })
     }
     if (input.action !== 'create' || typeof input.days !== 'number' || ![7, 30, 90].includes(input.days))
       return yield* new HttpError(400, 'Choose 7, 30 or 90 days.')
@@ -73,7 +73,7 @@ export function manageFeeds(request: Request, env: Env, auth: AuthContext) {
         409,
         'Revoke an unused connection first. There can be 50 active connections.',
       )
-    return reply(Contracts.ReportFeedCreated, { feed: publicInfo(row), token })
+    return yield* reply(Contracts.ReportFeedCreated, { feed: publicInfo(row), token })
   })
 }
 

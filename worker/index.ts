@@ -162,8 +162,11 @@ const routes = Layer.mergeAll(
   member('/api/providers/*', credentialsRoute),
   member('/api/social/media', post(uploadSocialMedia)),
   member('/api/drive', driveRoute),
+  member('/api/files/adopt', adoptFiles),
+  member('/api/files/uploads', uploadRoute),
+  member('/api/files/uploads/*', uploadRoute),
   member('/api/files', (request, env, auth) =>
-    request.method === 'GET' ? listFiles(env, auth) : postOrRead(request, uploadFile, env, auth),
+    request.method === 'GET' ? listFiles(env, auth, request) : postOrRead(request, uploadFile, env, auth),
   ),
   member('/api/invites', (request, env, auth) =>
     request.method === 'GET' ? listInvites(env, auth) : postOrRead(request, createInvite, env, auth),

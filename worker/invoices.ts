@@ -5,7 +5,7 @@ import * as Schema from 'effect/Schema'
 import * as Contracts from '../src/contracts'
 import { canAccess, scopeWorkspace } from './access'
 import { Bindings, attempt, query, guard, run, type RequestError } from './effects'
-import { HttpError, isObject, json, readJsonObject, requiredText } from './http'
+import { HttpError, isObject, reply, readJsonObject, requiredText } from './http'
 import { posting } from './ledger'
 import type { AuthContext, Env } from './platform'
 import { addRecords } from './records'
@@ -518,16 +518,16 @@ export const invoicesRouteEffect = (
     const url = new URL(request.url)
     const invoices = yield* InvoicesService
     if (request.method === 'GET' && url.pathname === path + '/summary')
-      return json((yield* invoices.summary()) satisfies typeof Contracts.InvoiceSummary.Type)
+      return yield* reply(Contracts.InvoiceSummary, yield* invoices.summary())
     if (url.pathname !== path) return yield* Effect.fail(new HttpError(404, 'Invoice page unavailable.'))
     if (request.method === 'GET') {
       const id = url.searchParams.get('id')
-      if (id) return json((yield* invoices.detail(auth, id)) satisfies typeof Contracts.InvoiceDetail.Type)
-      return json((yield* invoices.list(url)) satisfies typeof Contracts.InvoiceList.Type)
+      if (id) return yield* reply(Contracts.InvoiceDetail, yield* invoices.detail(auth, id))
+      return yield* reply(Contracts.InvoiceList, yield* invoices.list(url))
     }
     if (request.method !== 'POST') return yield* Effect.fail(new HttpError(405, 'Use GET or POST.'))
     const input = yield* attempt(() => readJsonObject(request, 40000))
-    return json((yield* invoices.command(auth, input)) satisfies typeof Contracts.IdResult.Type)
+    return yield* reply(Contracts.IdResult, yield* invoices.command(auth, input))
   })
 
 export function invoicesRoute(request: Request, env: Env, auth: AuthContext): Promise<Response> {

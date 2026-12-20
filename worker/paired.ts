@@ -58,7 +58,7 @@ export function pairedChat(
           .bind(session, hash, turnId)
           .run(),
       )
-      return reply(Contracts.Ok, { ok: true })
+      return yield* reply(Contracts.Ok, { ok: true })
     }
     if (body.action === 'ask') {
       const section = sections.find((s) => s === body.section) ?? 'Overview'
@@ -91,7 +91,7 @@ export function pairedChat(
           )
           .run(),
       )
-      return reply(Contracts.AssistantTurnId, { id })
+      return yield* reply(Contracts.AssistantTurnId, { id })
     }
     if (body.action !== 'poll') return yield* new HttpError(400, 'Invalid chat request.')
     const id = yield* Fx.validate(requiredText, body.id, 'turn', 36)
@@ -107,7 +107,7 @@ export function pairedChat(
     const kind = (yield* Fx.validate(JSON.parse, row.prompt)).kind
     if (draftFormat(kind)) {
       try {
-        return reply(Contracts.DraftAnswerResponse, { answer: parseDraft(kind, row.answer) })
+        return yield* reply(Contracts.DraftAnswerResponse, { answer: parseDraft(kind, row.answer) })
       } catch {
         return yield* new HttpError(
           422,

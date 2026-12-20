@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import type { FileEntry, Snapshot } from './model'
-import { api } from './ui'
+import { Effect } from 'effect'
+import { http, run } from './client'
+import { FileListResult } from './contracts'
 
 // Keep pages out of workspace saves. A snapshot identity change also clears
 // results immediately on sign-out, reassignment and permission changes.
@@ -18,25 +20,20 @@ export function useFileCatalog(current: Snapshot | null | undefined, enabled: bo
     }
     const snapshot = current
     const controller = new AbortController()
-    async function load() {
+    const load = Effect.gen(function* () {
       const files: FileEntry[] = []
       let url = 'files',
         usedBytes: number | undefined
       do {
-        const page = await api<{ files: FileEntry[]; usedBytes?: number; more?: string }>(
-          url,
-          undefined,
-          'GET',
-          controller.signal,
-        )
+        const page = yield* http.get(FileListResult, url, controller.signal)
         if (controller.signal.aborted) return
         usedBytes ??= page.usedBytes
         files.push(...page.files)
         url = page.more ? 'files?before=' + encodeURIComponent(page.more) : ''
       } while (url)
       set({ current: snapshot, files, usedBytes })
-    }
-    void load().catch(() => {
+    })
+    void run(load).catch(() => {
       if (!controller.signal.aborted) set({ current: snapshot, files: snapshot.workspace.files, error: true })
     })
     return () => controller.abort()

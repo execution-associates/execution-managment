@@ -1,15 +1,17 @@
 import { Effect, Schema } from 'effect'
 import { WorkspaceUpdate } from '../src/protocol'
+import { Snapshot } from '../src/model'
 import { mergeScopedWorkspace, scopeWorkspace, validateWorkspace } from './access'
 import { Bindings, Session, guard, wait } from './effects'
-import { HttpError, json, readJsonObject } from './http'
+import { HttpError, reply, readJsonObject } from './http'
 import { fullSnapshotEffect, writeWorkspaceEffect } from './platform'
 import { addRecords } from './records'
 
 export const workspaceRoute = Effect.fn('Workspace.route')(function* (request: Request) {
   const auth = yield* Session
   const env = yield* Bindings
-  if (request.method === 'GET') return json(yield* fullSnapshotEffect(auth.state, auth.member))
+  if (request.method === 'GET')
+    return yield* reply(Snapshot, yield* fullSnapshotEffect(auth.state, auth.member))
   if (request.method !== 'PUT') return yield* new HttpError(405, 'Use GET or PUT.')
   const body = yield* wait(readJsonObject(request, 4_000_000))
   if (!Schema.is(WorkspaceUpdate.fields.revision)(body.revision)) {
@@ -78,5 +80,5 @@ export const workspaceRoute = Effect.fn('Workspace.route')(function* (request: R
   })
   if (!next) return yield* new HttpError(409, 'The workspace changed. Refresh and try again.')
   const member = merged.members.find((item) => item.id === auth.member.id && item.active)
-  return json(yield* fullSnapshotEffect(next, member ?? auth.member))
+  return yield* reply(Snapshot, yield* fullSnapshotEffect(next, member ?? auth.member))
 })

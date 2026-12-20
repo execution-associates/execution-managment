@@ -42,8 +42,12 @@ import {
   type RunningServer,
 } from './harness.ts'
 
+export { reservePort } from './harness.ts'
+
+type Endpoint = Pick<RunningServer, 'url' | 'env'>
+
 const callTool = (
-  server: RunningServer,
+  server: Endpoint,
   token: string | null,
   tool: string,
   args: Record<string, unknown>,
@@ -51,7 +55,7 @@ const callTool = (
 ): Effect.Effect<McpEnvelope, ContractError | HttpStepError, HttpClient.HttpClient> =>
   rpcCall(server.url, token, 'tools/call', { name: tool, arguments: args }, id)
 
-const adminSignIn = Effect.fn('journey.adminSignIn')(function* (server: RunningServer, page: Page) {
+const adminSignIn = Effect.fn('journey.adminSignIn')(function* (server: Endpoint, page: Page) {
   yield* goto(page, server.url)
   yield* waitText(page, 'Welcome back')
   yield* clickButton(page, 'Admin sign in')
@@ -62,7 +66,7 @@ const adminSignIn = Effect.fn('journey.adminSignIn')(function* (server: RunningS
 
 // Authentication, origin, protocol and scope failures for the shared MCP token.
 const sharedMcpFailures = Effect.fn('journey.sharedMcpFailures')(function* (
-  server: RunningServer,
+  server: Endpoint,
   token: string,
 ) {
   const listPayload = { jsonrpc: '2.0', id: 1, method: 'tools/list' }
@@ -127,7 +131,7 @@ const sharedMcpFailures = Effect.fn('journey.sharedMcpFailures')(function* (
   yield* checkEqual('ungranted shared tool message', scopeError.message, 'Tool unavailable.')
 })
 
-const sharedTools = Effect.fn('journey.sharedTools')(function* (server: RunningServer, token: string) {
+const sharedTools = Effect.fn('journey.sharedTools')(function* (server: Endpoint, token: string) {
   const initialize = yield* rpcCall(
     server.url,
     token,
@@ -162,7 +166,7 @@ const sharedTools = Effect.fn('journey.sharedTools')(function* (server: RunningS
 })
 
 const browserOnboarding = Effect.fn('journey.browserOnboarding')(function* (
-  server: RunningServer,
+  server: Endpoint,
   page: Page,
   token: string,
 ) {
@@ -238,7 +242,7 @@ const browserOnboarding = Effect.fn('journey.browserOnboarding')(function* (
 })
 
 const createRecords = Effect.fn('journey.createRecords')(function* (
-  server: RunningServer,
+  server: Endpoint,
   page: Page,
   token: string,
 ) {
@@ -337,7 +341,7 @@ const verifyRestart = Effect.fn('journey.verifyRestart')(function* (
 })
 
 const personalMcp = Effect.fn('journey.personalMcp')(function* (
-  server: RunningServer,
+  server: Endpoint,
   browser: Browser,
   adminPage: Page,
   guard: GuardState,
@@ -513,41 +517,41 @@ const assertClean = (guard: GuardState) =>
     )
   })
 
-const journey = Effect.scoped(
+interface CloudStage extends Endpoint {
+  verify: (request: Page['request']) => Promise<void>
+}
+
+const journey = (cloud?: CloudStage) =>
   Effect.gen(function* () {
-    const server = yield* serverResource({ env: { MCP_SCOPES: 'contacts:read' } })
+    const server = cloud ?? (yield* serverResource({ env: { MCP_SCOPES: 'contacts:read' } }))
     const browser = yield* browserResource
     const guard = newGuardState()
-    const page = yield* pageResource(browser, server.url, guard)
+    const page = yield* pageResource(browser, server.url, guard, cloud ? { width: 390, height: 844 } : undefined)
     const token = server.env.MCP_TOKEN ?? ''
 
     yield* adminSignIn(server, page)
+    if (cloud)
+      yield* browserOp('switch to desktop', () => page.setViewportSize({ width: 1440, height: 920 }))
     yield* sharedMcpFailures(server, token)
     yield* sharedTools(server, token)
     yield* browserOnboarding(server, page, token)
     yield* createRecords(server, page, token)
-    yield* verifyRestart(server, page, token)
+    if ('restart' in server) yield* verifyRestart(server, page, token)
     yield* personalMcp(server, browser, page, guard)
+    if (cloud) yield* browserOp('verify cloud bindings and events', () => cloud.verify(page.request))
     yield* assertClean(guard)
+  }).pipe(Effect.scoped, Effect.provide(FetchHttpClient.layer))
 
-    return {
-      journeys: ['shared MCP onboarding and records', 'restart persistence', 'personal MCP permissions'],
-      contacts: 1,
-      deals: 1,
-      memberTools: 1,
-    }
-  }),
-).pipe(Effect.provide(FetchHttpClient.layer))
+export const runCloudJourney = (server: CloudStage) => Effect.runPromise(journey(server))
 
-const exit = await Effect.runPromiseExit(journey)
-if (Exit.isFailure(exit)) {
-  console.error(Cause.pretty(exit.cause))
-  process.exitCode = 1
-} else {
-  const summary = exit.value
-  console.log(
-    `Passed ${summary.journeys.length} Effect journeys: ${summary.journeys.join(', ')}; ` +
-      `${summary.contacts} contact and ${summary.deals} deal persisted across restart; ` +
-      `personal MCP exposed ${summary.memberTools} granted tool and revoked it.`,
-  )
+if (import.meta.main) {
+  const exit = await Effect.runPromiseExit(journey())
+  if (Exit.isFailure(exit)) {
+    console.error(Cause.pretty(exit.cause))
+    process.exitCode = 1
+  } else {
+    console.log(
+      'Passed shared MCP onboarding and records, restart persistence, and personal MCP grant and revocation.',
+    )
+  }
 }

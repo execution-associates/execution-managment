@@ -108,7 +108,7 @@ function createCheckout(request: Request, env: AutomationEnv, deps: IntegrationD
       previous.url &&
       Date.now() - Date.parse(previous.createdAt) < dayMs - 60_000
     ) {
-      return reply(Contracts.UrlResult, { id: previous.id, url: previous.url })
+      return yield* reply(Contracts.UrlResult, { id: previous.id, url: previous.url })
     }
     const amountCents = Math.round(amount * 100)
     const requestId =
@@ -163,7 +163,7 @@ function createCheckout(request: Request, env: AutomationEnv, deps: IntegrationD
         return { payments: [...payments, payment] }
       }),
     )
-    return reply(Contracts.UrlResult, session, 201)
+    return yield* reply(Contracts.UrlResult, session, 201)
   })
 }
 
@@ -179,7 +179,7 @@ function recordStripeWebhook(request: Request, env: AutomationEnv, deps: Integra
     } else {
       received = webhookResult.success
     }
-    if (!received) return reply(Contracts.Ok, { ok: true })
+    if (!received) return yield* reply(Contracts.Ok, { ok: true })
     const payment = received
     if (payment.currency !== 'usd') return yield* new HttpError(400, 'Unexpected Stripe Checkout currency.')
     yield* Fx.wait(
@@ -224,7 +224,7 @@ function recordStripeWebhook(request: Request, env: AutomationEnv, deps: Integra
         }
       }),
     )
-    return reply(Contracts.Ok, { ok: true })
+    return yield* reply(Contracts.Ok, { ok: true })
   })
 }
 
@@ -325,7 +325,7 @@ function handlePreview(request: Request, env: AutomationEnv, deps: IntegrationDe
       rule.channel !== 'chat' &&
       !!preview.recipient &&
       (yield* isAutomationOptedOut(env, rule.channel, preview.recipient))
-    return reply(Contracts.AutomationPreview, {
+    return yield* reply(Contracts.AutomationPreview, {
       ...preview,
       optedOut,
       ...(optedOut ? { eligible: false, reason: 'This recipient has opted out of this channel.' } : {}),
@@ -352,7 +352,7 @@ export function handleIntegrations(
     switch (url.pathname) {
       case '/api/integrations':
         yield* Fx.validate(requireMethod, request, 'GET')
-        return reply(Contracts.IntegrationStatus, {
+        return yield* reply(Contracts.IntegrationStatus, {
           inboxSending: Boolean(dependencies.inboxSending),
           inboxSmsReceiving: Boolean(dependencies.inboxSmsReceiving),
           automationEnabled: env.AUTOMATION_SEND_ENABLED === 'true',
@@ -364,7 +364,7 @@ export function handleIntegrations(
       case '/api/integrations/social/accounts':
         yield* Fx.validate(requireMethod, request, 'GET')
         yield* Fx.validate(requireSection, dependencies, 'Social')
-        return reply(Contracts.SocialAccountsResult, yield* publishingAccounts(env))
+        return yield* reply(Contracts.SocialAccountsResult, yield* publishingAccounts(env))
       case '/api/integrations/social/tiktok-options': {
         yield* Fx.validate(requireMethod, request, 'GET')
         yield* Fx.validate(requireSection, dependencies, 'Social')
@@ -374,7 +374,7 @@ export function handleIntegrations(
           return yield* new HttpError(400, 'Choose a TikTok media format.')
         const optionsResult = yield* Effect.result(
           Effect.gen(function* () {
-            return reply(Contracts.TikTokOptions, yield* Fx.wait(getTikTokOptions(env, account, media)))
+            return yield* reply(Contracts.TikTokOptions, yield* Fx.wait(getTikTokOptions(env, account, media)))
           }),
         )
         if (Result.isSuccess(optionsResult)) return optionsResult.success
@@ -387,13 +387,13 @@ export function handleIntegrations(
         yield* Fx.validate(requireMethod, request, 'GET')
         yield* Fx.validate(requireSection, dependencies, 'Workflows')
         const items = yield* listAutomationOutbox(env, { includeChat: dependencies.isAdmin })
-        if (dependencies.isAdmin) return reply(Contracts.OutboxItems, { items })
+        if (dependencies.isAdmin) return yield* reply(Contracts.OutboxItems, { items })
         const contacts = new Set(
           (yield* Fx.wait(dependencies.readScopedWorkspace(items.map((i) => i.contactId)))).contacts.map(
             ({ id }) => id,
           ),
         )
-        return reply(Contracts.OutboxItems, {
+        return yield* reply(Contracts.OutboxItems, {
           items: items.filter(({ contactId }) => contacts.has(contactId)),
         })
       }
@@ -409,7 +409,7 @@ export function handleIntegrations(
           return yield* new HttpError(400, 'Choose email or SMS.')
         if (!(yield* recordAutomationOptOut(env, input.channel, recipient)))
           return yield* new HttpError(400, 'Enter a valid recipient.')
-        return reply(Contracts.Ok, { ok: true })
+        return yield* reply(Contracts.Ok, { ok: true })
       }
       case '/api/checkout':
         yield* Fx.validate(requireMethod, request, 'POST')

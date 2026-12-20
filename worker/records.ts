@@ -1,35 +1,46 @@
 import { Effect, Schema } from 'effect'
 import * as Fx from './effects'
-import { Contact, Deal, type Member, Workspace } from '../src/model'
+import { Contact, Deal, FileEntry, type Member, Workspace } from '../src/model'
 import type { Env, WorkspaceState } from './platform'
 import { HttpError } from './http'
+import { parseStored } from './stored'
 
 export const written = 'EXISTS(SELECT 1 FROM workspace_state WHERE id=1 AND last_write=?)'
 type Collection = 'contacts' | 'deals'
 type Row = { data: string }
-const decodeContact = Schema.decodeUnknownSync(Schema.fromJsonString(Contact))
-const decodeDeal = Schema.decodeUnknownSync(Schema.fromJsonString(Deal))
-const decodeWorkspace = Schema.decodeUnknownSync(Schema.fromJsonString(Workspace))
+const decodeContact = parseStored(Contact)
+const decodeDeal = parseStored(Deal)
+const decodeWorkspace = parseStored(Workspace)
+const decodeFile = Schema.decodeUnknownSync(FileEntry)
 const contactsFrom = (rows: Row[]) => rows.map((row) => decodeContact(row.data))
 const dealsFrom = (rows: Row[]) => rows.map((row) => decodeDeal(row.data))
 export const phoneKey = (value: string) => value.replace(/[ ()+.-]/g, '')
 
 export function loadState(env: Env): Effect.Effect<WorkspaceState | null, Fx.RequestError> {
   return Effect.gen(function* () {
-    // Read the core and both preview pages at the same revision.
-    const [base, contacts, deals] = yield* Fx.query(() =>
-      env.DB.batch([
+    // Read the core and all three preview pages at the same revision.
+    const [base, contacts, deals, files] = yield* Fx.query(() =>
+      env.DB.batch<Record<string, unknown>>([
         env.DB.prepare(
           'SELECT document,revision,(SELECT count(*) FROM crm_contacts) AS contacts,(SELECT count(*) FROM crm_deals) AS deals FROM workspace_state WHERE id=1',
         ),
         env.DB.prepare('SELECT data FROM crm_contacts ORDER BY rowid DESC LIMIT 100'),
         env.DB.prepare('SELECT data FROM crm_deals ORDER BY rowid DESC LIMIT 100'),
+        env.DB.prepare(
+          `SELECT id,name,owner_id AS ownerId,media_type AS type,size,created_at AS createdAt,drive_shared AS shared
+           FROM workspace_files WHERE drive_shared IS NOT NULL ORDER BY created_at DESC,id DESC LIMIT 100`,
+        ),
       ]),
     )
     const row = base.results[0] as
       { document: string; revision: number; contacts: number; deals: number } | undefined
     if (!row) return null
     const workspace = yield* Fx.validate(decodeWorkspace, row.document)
+    if (!workspace.files.length) {
+      workspace.files = yield* Fx.guard(() =>
+        files.results.map((file) => decodeFile({ ...file, shared: Boolean(file.shared) })).reverse(),
+      )
+    }
     // Local and hosted samples can be seeded after migrations with the older format.
     const embedded = !!(workspace.contacts?.length || workspace.deals?.length)
     if (!embedded) {

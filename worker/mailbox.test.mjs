@@ -107,6 +107,17 @@ it('combines accepted sends with private mail for admins only and preserves lega
   })
 })
 
+it('reads expanded workflow emails alongside ordinary mail without exposing them to managers', async () => {
+  const body = 'expanded field '.repeat(4000)
+  await mail('ordinary', 1)
+  await workflow('large', 2, 'email')
+  await DB.prepare('UPDATE automation_outbox SET body=? WHERE id=?').bind(body, 'large').run()
+  const inbox = await page(all)
+  expect(ids(inbox)).toEqual(['workflow:large', 'ordinary'])
+  expect(inbox.messages[0].body).toBe(body)
+  expect(ids(await page(all, manager))).toEqual([])
+})
+
 it('counts received texts per channel and keeps them private to the assigned member', async () => {
   await mail('text', 1, manager, false, 'sms')
   await mail('legacy-email', 2, manager)

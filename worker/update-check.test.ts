@@ -72,6 +72,27 @@ it('never interprets errors, redirects, prereleases or invalid versions as curre
     await expect(call({ action: 'check' })).rejects.toMatchObject({ status: 502 })
   }
 })
+it('returns 502 for malformed, non-response or failed release responses including null', async () => {
+  const cases = [
+    () => Response.json(null),
+    () => Response.json([]),
+    () => Response.json('v1.0.0'),
+    () => Response.json({ tag_name: null, draft: false, prerelease: false }),
+    () => Response.json({ tag_name: 'v1.0.0', draft: 'false', prerelease: false }),
+    () => new Response('not json', { status: 200 }),
+    () => new Response('', { status: 200 }),
+    () => new Response(null, { status: 200 }),
+    () => Promise.resolve(null),
+    () => Promise.reject(new Error('network unreachable')),
+    () => {
+      throw new Error('synchronous provider failure')
+    },
+  ]
+  for (const make of cases) {
+    vi.stubGlobal('fetch', vi.fn(make))
+    await expect(call({ action: 'check' })).rejects.toMatchObject({ status: 502 })
+  }
+})
 it('denies non-admin checks and never executes install actions', async () => {
   const f = vi.fn()
   vi.stubGlobal('fetch', f)

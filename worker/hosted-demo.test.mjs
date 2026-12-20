@@ -140,6 +140,35 @@ it('gates the actual workspace, scopes MCP per session and revokes it at logout'
   expect((await get('/api/workspace', a)).status).toBe(401)
 }, 30000)
 
+it('reclaims purged blobs before the next upload in a room without cron', async () => {
+  const cookie = await visitor()
+  const headers = { cookie, origin }
+  const payload = new FormData()
+  payload.append('file', new Blob([new Uint8Array(1024 * 1024)]), 'one.bin')
+  const form = new Response(payload)
+  const body = await form.arrayBuffer()
+  const upload = () =>
+    mf.dispatchFetch(origin + '/api/files', {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': form.headers.get('Content-Type') },
+      body,
+    })
+  const first = await upload()
+  expect(first.status).toBe(201)
+  const { file } = await first.json()
+  for (let i = 1; i < 8; i++) expect((await upload()).status).toBe(201)
+  expect((await upload()).status).toBe(413)
+  const remove = await mf.dispatchFetch(origin + '/api/files/' + file.id, { method: 'DELETE', headers })
+  expect(remove.status).toBe(200)
+  const recovery = '/api/drive?space=recovery'
+  const { items } = await (await get(recovery, cookie)).json()
+  expect(items[0].fileId).toBe(file.id)
+  expect((await get(recovery, cookie, { action: 'purge', id: items[0].id })).status).toBe(200)
+  expect((await upload()).status).toBe(201)
+  expect((await get('/api/files/uploads', cookie, {})).status).toBe(403)
+  expect((await get('/api/files/adopt', cookie, {})).status).toBe(403)
+}, 30000)
+
 it('keeps personal folders and in-place office saves within a single hosted demo room', async () => {
   const a = await visitor(),
     b = await visitor()

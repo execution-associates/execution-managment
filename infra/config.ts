@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { Config } from 'effect'
+import { Config, ConfigProvider, Effect, Redacted } from 'effect'
 
 // Everything the CRM's Alchemy stack reads from the environment is declared here, so
 // `alchemy.run.ts` stays a list of Cloudflare resources. Plain settings are bound as
@@ -64,6 +64,7 @@ export const diagnosticsReadToken = secretSetting('READ_TOKEN')
  */
 export const plainSettings = (stage: string) => ({
   ENVIRONMENT: plainSetting('ENVIRONMENT', isLocalStage(stage) ? 'development' : 'production'),
+  FILE_ADOPTION_PREFIX: plainSetting('FILE_ADOPTION_PREFIX'),
   ADMIN_EMAIL: plainSetting('ADMIN_EMAIL'),
   MCP_SCOPES: plainSetting('MCP_SCOPES'),
   MCP_ORIGIN: plainSetting('MCP_ORIGIN'),
@@ -144,4 +145,40 @@ export const secretSettings = () => ({
 export const appSettings = (stage: string) => ({
   ...plainSettings(stage),
   ...secretSettings(),
+})
+
+const invalid = (message: string) => Config.fail(new ConfigProvider.SourceError({ message }))
+
+/** A copy is always a separate, storage-only step, never part of bringing up
+ * writers. A single misspelled or leftover switch must not start the Worker. */
+export const deploymentMode = Effect.fn('CRM.deploymentMode')(function* (stage: string) {
+  const storageOnly = yield* Config.Boolean('CUTOVER_STORAGE_ONLY').pipe(Config.withDefault(false))
+  const source = yield* deploySetting('WRANGLER_SOURCE_D1_ID')
+  if (storageOnly || source) {
+    if (stage !== 'prod' || !storageOnly || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(source))
+      return yield* invalid(
+        'Cutover requires prod, CUTOVER_STORAGE_ONLY=true and a WRANGLER_SOURCE_D1_ID UUID.',
+      )
+  }
+  if (stage === 'prod') {
+    const admin = Redacted.value(yield* Config.Redacted('ADMIN_TOKEN'))
+    const credentials = Redacted.value(yield* Config.Redacted('CREDENTIALS_KEY'))
+    if (admin.trim().length < 32 || credentials.trim().length < 32 || admin === credentials)
+      return yield* invalid(
+        'Production requires independent ADMIN_TOKEN and CREDENTIALS_KEY secrets of at least 32 characters.',
+      )
+    if (!storageOnly) {
+      for (const [setting, secret] of [
+        ['DIAGNOSTICS_HOST', 'READ_TOKEN'],
+        ['INBOUND_EMAIL_URL', 'INBOUND_EMAIL_SECRET'],
+      ] as const) {
+        if (
+          (yield* deploySetting(setting)) &&
+          Redacted.value(yield* Config.Redacted(secret)).trim().length < 32
+        )
+          return yield* invalid(`${setting} requires a ${secret} secret of at least 32 characters.`)
+      }
+    }
+  }
+  return storageOnly ? { mode: 'storage' as const, databaseId: source } : { mode: 'serve' as const }
 })

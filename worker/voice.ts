@@ -65,18 +65,18 @@ function checkTwilio(config: Config, origin: string) {
           (n: { phone_number: string }) => n.phone_number === config.number,
         )
         if (!number)
-          return reply(Contracts.VoiceCheckResult, {
+          return yield* reply(Contracts.VoiceCheckResult, {
             report: 'This number was not found in the connected account.',
           })
         if (!number.capabilities?.voice)
-          return reply(Contracts.VoiceCheckResult, { report: 'This number does not support voice calls.' })
+          return yield* reply(Contracts.VoiceCheckResult, { report: 'This number does not support voice calls.' })
         if (number.voice_application_sid || number.trunk_sid)
-          return reply(Contracts.VoiceCheckResult, {
+          return yield* reply(Contracts.VoiceCheckResult, {
             report: 'This number uses an app or SIP trunk. Check the existing route before changing it.',
           })
         const matches =
           number.voice_url === voiceGuide('twilio', origin).callback && number.voice_method === 'POST'
-        return reply(Contracts.VoiceCheckResult, {
+        return yield* reply(Contracts.VoiceCheckResult, {
           report: matches
             ? 'Twilio confirms a voice number with the correct POST webhook. No call was made.'
             : 'Twilio confirms this voice number. Check the incoming call webhook URL and HTTP POST method.',
@@ -186,7 +186,7 @@ export function voiceAdmin(request: Request, env: Env & { CREDENTIALS_KEY?: stri
           enabled: config.enabled,
         }
       : undefined
-    return reply(Contracts.VoiceInfo, {
+    return yield* reply(Contracts.VoiceInfo, {
       saved,
       editable: (env.CREDENTIALS_KEY?.length ?? 0) >= 32,
       origin,

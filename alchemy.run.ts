@@ -1,11 +1,13 @@
 import * as Cloudflare from '@alchemy.run/cloudflare'
 import * as Alchemy from 'alchemy'
+import * as RemovalPolicy from 'alchemy/RemovalPolicy'
 import { Config, ConfigProvider, Layer } from 'effect'
 import * as Effect from 'effect/Effect'
 import {
   APP_NAME,
   appSettings,
   deploySetting,
+  deploymentMode,
   diagnosticsReadToken,
   isLocalStage,
   resourceNames,
@@ -57,6 +59,8 @@ export default Alchemy.Stack(
     const stage = yield* Alchemy.Stage
     const local = isLocalStage(stage)
     const names = resourceNames(stage)
+    const mode = yield* deploymentMode(stage)
+    const protect = RemovalPolicy.protect(stage === 'prod')
     const settings = appSettings(stage)
 
     // Deploy-time settings, never bound to the CRM Worker unless noted.
@@ -85,13 +89,18 @@ export default Alchemy.Stack(
     // No read replicas: requests carry no bookmark, so a replica could read stale data.
     const database = yield* Cloudflare.D1.Database('Database', {
       name: names.database,
+      ...(mode.mode === 'storage' ? { clone: { databaseId: mode.databaseId } } : {}),
       migrations: './migrations',
       readReplication: { mode: 'disabled' },
-    })
+    }).pipe(protect)
     const files = yield* Cloudflare.R2.Bucket('Files', {
       name: names.filesBucket,
       publicAccess: false,
-    })
+    }).pipe(protect)
+
+    // No application, domain, email handlers or cron while a copied database
+    // still refers to objects that may not have reached the new bucket.
+    if (mode.mode === 'storage') return { database: database.databaseId, files: names.filesBucket }
 
     // Unrestricted sender binding, as before: members send from their own verified
     // address in Inbox. Configure Email Sending on the domain before using it.
@@ -118,8 +127,8 @@ export default Alchemy.Stack(
       workersDev: workersDev ? { enabled: true, previewsEnabled: false } : false,
       ...(appDomain ? { domain: { name: appDomain, aliases: websiteHost ? [websiteHost] : [] } } : {}),
       // Preserves the Wrangler dev address used by vite.config.ts's proxy.
-      dev: { port: 8787 },
-    })
+      dev: { port: local ? Number(process.env.DEV_SERVER_PORT ?? 8787) : 8787 },
+    }).pipe(protect)
 
     // Optional: forward Cloudflare Email Routing messages to a VM CRM's signed
     // /api/inbound endpoint. Off unless INBOUND_EMAIL_URL is set. No public route;
@@ -146,7 +155,7 @@ export default Alchemy.Stack(
         name: names.diagnosticsDatabase,
         migrations: './diagnostics/migrations',
         readReplication: { mode: 'disabled' },
-      })
+      }).pipe(protect)
       yield* Cloudflare.Worker('DiagnosticsReceiver', {
         name: names.diagnosticsWorker,
         main: 'worker/diagnostics-receiver.ts',

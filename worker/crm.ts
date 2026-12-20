@@ -4,16 +4,16 @@ import * as Fx from './effects'
 import {
   ContactWrite,
   DealWrite,
-  type ContactDetail,
-  type DealDetail,
-  type DealPage,
-  type ContactPage,
-  type DealSaved,
-  type ContactSaved,
+  ContactDetail,
+  DealDetail,
+  DealPage,
+  ContactPage,
+  DealSaved,
+  ContactSaved,
 } from '../src/protocol'
 import type { Message, Contact, Deal } from '../src/model'
 import { canAccess, mergeScopedWorkspace, scopeWorkspace, validateWorkspace } from './access'
-import { HttpError, isObject, json } from './http'
+import { HttpError, isObject, reply } from './http'
 import { writeWorkspaceEffect, type AuthContext, type Env } from './platform'
 import { addRecords, contactForEmail, contactPage, dealPage, lookup, phoneKey } from './records'
 
@@ -97,7 +97,8 @@ export function crmRoute(
       if (id) {
         if (contacts) {
           yield* addRecords(env, ws, [id])
-          return json(
+          return yield* reply(
+            ContactDetail,
             yield* timeline(
               env,
               auth,
@@ -113,18 +114,18 @@ export function crmRoute(
           requireItem,
           ws.deals.find((d) => d.id === id && owns(auth, d)),
         )
-        return json({
+        return yield* reply(DealDetail, {
           deal,
           contact: canAccess(member, 'Contacts')
             ? (yield* lookup(env, 'contacts', [deal.contactId]))[0]
             : undefined,
-        } satisfies typeof DealDetail.Type)
+        })
       }
       const params = new URL(request.url).searchParams
       const q = (params.get('q') || '').trim().slice(0, 200)
       const offset = Math.max(0, Math.min(10000000, Math.floor(Number(params.get('offset')) || 0)))
       const limit = Math.max(1, Math.min(100, Math.floor(Number(params.get('limit')) || 50)))
-      if (contacts) return json((yield* contactPage(env, q, offset, limit)) satisfies typeof ContactPage.Type)
+      if (contacts) return yield* reply(ContactPage, yield* contactPage(env, q, offset, limit))
       const page = yield* dealPage(
         env,
         member,
@@ -134,7 +135,7 @@ export function crmRoute(
         limit,
         params.get('contactId') || '',
       )
-      return json({
+      return yield* reply(DealPage, {
         ...page,
         contacts: canAccess(member, 'Contacts')
           ? yield* lookup(
@@ -143,7 +144,7 @@ export function crmRoute(
               page.deals.map((d) => d.contactId),
             )
           : [],
-      } satisfies typeof DealPage.Type)
+      })
     }
     if (request.method !== 'POST' || id) return yield* new HttpError(405, 'Use GET or POST.')
     const input = contacts
@@ -188,11 +189,9 @@ export function crmRoute(
       ))
     )
       return yield* stale()
-    return json(
-      'contact' in input
-        ? ({ contact: input.contact } satisfies typeof ContactSaved.Type)
-        : ({ deal: input.deal } satisfies typeof DealSaved.Type),
-    )
+    return 'contact' in input
+      ? yield* reply(ContactSaved, { contact: input.contact })
+      : yield* reply(DealSaved, { deal: input.deal })
   })
 }
 function same(a: unknown, b: unknown): boolean {

@@ -10,6 +10,7 @@ import {
   HttpError,
   isObject,
   json,
+  reply,
   readBody,
   readJsonObject,
   requiredText,
@@ -569,30 +570,25 @@ export const spendingRouteEffect = (
     if (request.method === 'GET') {
       if (path === 'summary') return json(yield* spending.summary())
       if (path === 'expenses')
-        return json((yield* spending.expenses(auth, url)) satisfies typeof Contracts.SpendingList.Type)
-      if (path === 'banking')
-        return json((yield* spending.banking(url)) satisfies typeof Contracts.SpendingList.Type)
-      if (path === 'matches')
-        return json((yield* spending.matches(url)) satisfies typeof Contracts.SpendingCandidates.Type)
+        return yield* reply(Contracts.SpendingList, yield* spending.expenses(auth, url))
+      if (path === 'banking') return yield* reply(Contracts.SpendingList, yield* spending.banking(url))
+      if (path === 'matches') return yield* reply(Contracts.SpendingCandidates, yield* spending.matches(url))
       if (/^receipt\/[a-f0-9-]{36}$/.test(path)) return yield* spending.download(path.slice(8))
     } else if (request.method === 'POST') {
       if (path === 'expenses')
-        return json((yield* spending.expense(request, auth)) satisfies typeof Contracts.ReplayedId.Type)
+        return yield* reply(Contracts.ReplayedId, yield* spending.expense(request, auth))
       const input = yield* attempt(() => readJsonObject(request, 600000))
       if (path === 'preview' || path === 'import') {
         const result = yield* spending.importBank(auth.member.id, input, path === 'preview')
-        if ('accepted' in result) return json(result satisfies typeof Contracts.SpendingAccepted.Type)
-        return json(result satisfies typeof Contracts.SpendingImported.Type)
+        if ('accepted' in result) return yield* reply(Contracts.SpendingAccepted, result)
+        return yield* reply(Contracts.SpendingImported, result)
       }
       if (path === 'void')
-        return json((yield* spending.reverse(auth.member.id, input)) satisfies typeof Contracts.IdResult.Type)
+        return yield* reply(Contracts.IdResult, yield* spending.reverse(auth.member.id, input))
       if (path === 'match' || path === 'unmatch')
-        return json(
-          (yield* spending.reconcile(
-            auth.member.id,
-            input,
-            path === 'match',
-          )) satisfies typeof Contracts.SpendingReconciled.Type,
+        return yield* reply(
+          Contracts.SpendingReconciled,
+          yield* spending.reconcile(auth.member.id, input, path === 'match'),
         )
     } else return yield* Effect.fail(new HttpError(405, 'Use GET or POST.'))
     return yield* Effect.fail(new HttpError(404, 'Unknown Finance action.'))

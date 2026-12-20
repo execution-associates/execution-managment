@@ -1,5 +1,6 @@
 import * as Contracts from '../src/contracts'
-import { Effect, Result, Schema } from 'effect'
+import { Effect, Result } from 'effect'
+import { parseStored, StoredMail } from './stored'
 import * as Fx from './effects'
 import { canAccess } from './access'
 import { HttpError, json, reply, readJsonObject, requiredText } from './http'
@@ -14,13 +15,7 @@ const pageSize = 30
 const threadScan = 200
 const threadLimit = 50
 
-// The column is authoritative. Older messages and generated workflow entries do
-// not store a read flag in the JSON payload.
-const storedMail = Schema.decodeUnknownSync(
-  Schema.fromJsonString(
-    Schema.Struct({ ...Contracts.MailMessage.fields, read: Schema.optional(Schema.Boolean) }),
-  ),
-)
+const storedMail = parseStored(StoredMail)
 export function mailboxMessage(row: { message: string; is_read: number }): Contracts.MailMessage {
   return { ...storedMail(row.message), read: !!row.is_read }
 }
@@ -41,14 +36,14 @@ function signatureRoute(request: Request, env: Env, memberId: string, input?: Re
               .bind(memberId)
               .first<{ signature: string }>(),
           )
-          return reply(Contracts.MailSignature, { signature: row?.signature ?? '', available: true })
+          return yield* reply(Contracts.MailSignature, { signature: row?.signature ?? '', available: true })
         }),
       )
       if (Result.isSuccess(signatureReadResult)) return signatureReadResult.success
       const error = signatureReadResult.failure
 
       if (missingTable(error instanceof Fx.DatabaseError ? error.cause : error))
-        return reply(Contracts.MailSignature, { signature: '', available: false })
+        return yield* reply(Contracts.MailSignature, { signature: '', available: false })
       return yield* Effect.fail(Fx.failure(error))
     }
     const signature = cleanSignature(input?.signature)
@@ -84,7 +79,7 @@ function signatureRoute(request: Request, env: Env, memberId: string, input?: Re
         )
       return yield* Effect.fail(Fx.failure(error))
     }
-    return reply(Contracts.MailSignatureSaved, { ok: true, signature })
+    return yield* reply(Contracts.MailSignatureSaved, { ok: true, signature })
   })
 }
 
@@ -118,7 +113,7 @@ function threadRoute(env: Env, memberId: string, id: string) {
       .filter((message) => threadKey(message) === key)
       .slice(0, threadLimit)
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-    return reply(Contracts.MailThread, { messages, truncated: results.length === threadScan })
+    return yield* reply(Contracts.MailThread, { messages, truncated: results.length === threadScan })
   })
 }
 
@@ -164,7 +159,7 @@ export function mailboxRoute(request: Request, env: Env, auth: AuthContext) {
           .run(),
       )
       if (!result.meta.changes) return yield* new HttpError(404, 'Message unavailable.')
-      return reply(Contracts.Ok, { ok: true })
+      return yield* reply(Contracts.Ok, { ok: true })
     }
     if (request.method !== 'GET') return yield* new HttpError(405, 'Use GET.')
     if (url.pathname === '/api/mail' && url.searchParams.has('signature'))
@@ -199,7 +194,7 @@ export function mailboxRoute(request: Request, env: Env, auth: AuthContext) {
         .first<{ total: number }>(),
     )
     const unread = count?.total ?? 0
-    if (url.pathname === '/api/mail/count') return reply(Contracts.MailCount, { unread })
+    if (url.pathname === '/api/mail/count') return yield* reply(Contracts.MailCount, { unread })
     if (folder !== 'messages') {
       filters.push('sent=?')
       params.push(folder === 'sent' ? 1 : 0)
@@ -250,7 +245,7 @@ export function mailboxRoute(request: Request, env: Env, auth: AuthContext) {
     const messages = yield* Fx.guard(() => results.slice(0, pageSize).map(mailboxMessage))
     const next = results.length > pageSize ? results[pageSize - 1].sort_key : null
     if (typeof next === 'number') return json({ messages, unread, next })
-    return reply(Contracts.MailPage, {
+    return yield* reply(Contracts.MailPage, {
       messages,
       unread,
       next,

@@ -49,9 +49,14 @@ export const validate = <Args extends unknown[], A>(parse: (...args: Args) => A,
 
 export const wait = <A>(value: PromiseLike<A> | A) => attempt(() => Promise.resolve(value))
 
-export const body = <A>(schema: Schema.Decoder<A>, request: Request, maxBytes?: number) =>
+export const body = <A>(
+  schema: Schema.Decoder<A>,
+  request: Request,
+  maxBytes?: number,
+  onExcessProperty: 'ignore' | 'error' = 'error',
+) =>
   attempt(() => readJsonObject(request, maxBytes)).pipe(
-    Effect.flatMap(Schema.decodeUnknownEffect(schema, { onExcessProperty: 'error' })),
+    Effect.flatMap(Schema.decodeUnknownEffect(schema, { onExcessProperty })),
     Effect.catchTag('SchemaError', () => Effect.fail(new HttpError(400, 'Invalid request fields.'))),
   )
 

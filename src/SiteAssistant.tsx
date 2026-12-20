@@ -63,7 +63,7 @@ export default function SiteAssistant({
         const [result, cli] = yield* Effect.all([
           http.get(AssistantStatus, 'assistant'),
           http.get(AssistantClientStatus, 'assistant/client'),
-        ])
+        ], { concurrency: 'unbounded' })
         if (!current) return
         const choices: Connection[] = (Object.keys(gateways) as Gateway[]).filter(
           (p) => result.connections[p]?.configured,

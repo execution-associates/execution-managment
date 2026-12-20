@@ -125,6 +125,14 @@ export function driveRoute(request: Request, env: Env, auth: AuthContext) {
     const visible = new Set(
       state.workspace.files.filter((f) => (!team && f.ownerId === member.id) || f.shared).map((f) => f.id),
     )
+    const indexed = yield* Fx.query(() =>
+      env.DB.prepare(
+        'SELECT id,owner_id FROM workspace_files WHERE drive_shared=1 OR (drive_shared=0 AND owner_id=?)',
+      )
+        .bind(team ? '' : member.id)
+        .all<{ id: string; owner_id: string }>(),
+    )
+    for (const item of indexed.results) visible.add(item.id)
     const layout: Layout = saved.layout
       ? yield* Fx.validate(JSON.parse, saved.layout)
       : { folders: [], items: [] }
@@ -137,7 +145,8 @@ export function driveRoute(request: Request, env: Env, auth: AuthContext) {
           member.role === 'member' &&
           !(
             input.action === 'file' &&
-            state.workspace.files.some((f) => f.id === input.fileId && f.shared && f.ownerId === member.id)
+            (indexed.results.some((f) => f.id === input.fileId && f.owner_id === member.id) ||
+              state.workspace.files.some((f) => f.id === input.fileId && f.shared && f.ownerId === member.id))
           )
         )
           return yield* new HttpError(403, 'Ask a manager to organize team folders.')
@@ -164,6 +173,6 @@ export function driveRoute(request: Request, env: Env, auth: AuthContext) {
       )
       if (result.meta.changes !== 1) return yield* Effect.fail(changed())
     }
-    return reply(Contracts.DriveListing, layout)
+    return yield* reply(Contracts.DriveListing, layout)
   })
 }

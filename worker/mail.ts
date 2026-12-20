@@ -1,6 +1,7 @@
 import * as Contracts from '../src/contracts'
 import { Effect, Result } from 'effect'
 import * as Fx from './effects'
+import { driveEntry, fileObject } from './file-catalog'
 import { attachmentLimit, attachmentName, maxMailBytes, maxMailFiles } from '../src/mail-attachments'
 import { checkRecipients, mailAddress, maxMailRecipients, type MailMessage } from '../src/mail-compose'
 import {
@@ -92,12 +93,10 @@ function readAttachments(env: Env, auth: AuthContext, ids: string[]) {
       return yield* new HttpError(403, 'Files access is required to attach files.')
     const unavailable = () =>
       new HttpError(404, 'An attachment is unavailable. Remove it or choose another file.')
-    const files = yield* Fx.guard(() =>
-      ids.map((id) => {
-        const file = auth.state.workspace.files.find((item) => item.id === id)
-        if (!file || (!file.shared && file.ownerId !== auth.member.id)) throw unavailable()
-        return file
-      }),
+    const files = yield* Effect.forEach(ids, (id) =>
+      driveEntry(env, auth, id).pipe(
+        Effect.flatMap((file) => (file ? Effect.succeed(file) : Effect.fail(unavailable()))),
+      ),
     )
     if (files.reduce((sum, file) => sum + file.size, 0) > maxMailBytes)
       return yield* new HttpError(413, attachmentLimit)
@@ -111,7 +110,7 @@ function readAttachments(env: Env, auth: AuthContext, ids: string[]) {
           .first<{ key: string }>(),
       )
       if (!stored) return yield* Effect.fail(unavailable())
-      const blob = yield* Fx.wait(env.FILES.get('workspace/' + stored.key))
+      const blob = yield* fileObject(env, stored.key)
       if (!blob || blob.size !== file.size) return yield* Effect.fail(unavailable())
       const bytes = yield* Fx.wait(readBoundedStream(blob.body, file.size))
       if (bytes.byteLength !== file.size) return yield* Effect.fail(unavailable())
@@ -420,6 +419,6 @@ export function sendMail(
       },
       from,
     )
-    return reply(Contracts.Ok, { ok: true })
+    return yield* reply(Contracts.Ok, { ok: true })
   })
 }

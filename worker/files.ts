@@ -3,13 +3,15 @@ import { Effect, Result } from 'effect'
 import * as Fx from './effects'
 import { bridgeSupportEmail } from './support-channels'
 import { recordWorkflowReply } from './automation'
-import { quotaSql, quotaArgs, usedBytes } from './storage-quota'
+import { quotaSql, quotaArgs, usedBytesEffect } from './storage-quota'
+import { driveEntry, fileObject, fileName, safeType, insertFile } from './file-catalog'
+import { pruneUploads } from './file-uploads'
 import { archive, expireRecovery } from './file-recovery'
 import { receiveSupport } from './support'
 import PostalMime from 'postal-mime'
 import { Snapshot, type FileEntry, Message } from '../src/model'
 import { officeLimit, officeMime, officePart } from '../src/modules/office-format'
-import { canAccess, scopeWorkspace } from './access'
+import { canAccess } from './access'
 import { digest, HttpError, reply, readBody, readBoundedStream } from './http'
 import {
   type AuthContext,
@@ -23,35 +25,6 @@ import { type EmailMetadata, emailMetadata, hashEmail, maxEmailBytes } from './e
 
 const maxUpload = 20 * 1024 * 1024
 const prefix = 'workspace/'
-
-function fileName(name: string) {
-  return (
-    Array.from(name.replace(/[\/\\\u0000-\u001f\u007f]/g, '_').trim())
-      .slice(0, 200)
-      .join('') || 'file'
-  )
-}
-
-function safeType(type: string) {
-  return /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(type) ? type.toLowerCase() : 'application/octet-stream'
-}
-
-function insertFile(env: Env, file: FileEntry, writeId: string) {
-  return env.DB.prepare(
-    `INSERT INTO workspace_files (id, owner_id, name, media_type, size, created_at)
-    SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM workspace_state WHERE id = 1 AND last_write = ?)`,
-  ).bind(file.id, file.ownerId, file.name, file.type, file.size, file.createdAt, writeId)
-}
-
-export function listFiles(env: Env, auth: AuthContext) {
-  return Effect.gen(function* () {
-    const { member, state } = auth
-    return reply(Contracts.FileListResult, {
-      files: scopeWorkspace(state.workspace, member).files,
-      usedBytes: canAccess(member, 'Files') ? yield* Fx.wait(usedBytes(env, member.id)) : 0,
-    })
-  })
-}
 
 function stageFile(env: Env, id: string, data: Blob | ArrayBuffer) {
   return Effect.gen(function* () {
@@ -81,6 +54,7 @@ function cleanFile(env: Env, id: string) {
 
 export function pruneFiles(env: Env) {
   return Effect.gen(function* () {
+    yield* pruneUploads(env)
     yield* expireRecovery(env)
     const due = yield* Fx.query(() =>
       env.DB.prepare(
@@ -114,7 +88,7 @@ function readUpload(request: Request, limit = maxUpload) {
       return yield* new HttpError(
         413,
         limit === maxUpload
-          ? 'Each file must be 20 MiB or smaller.'
+          ? 'Use the resumable upload endpoint for files over 20 MiB.'
           : 'This editor supports files up to 2 MB.',
       )
     return { upload, form }
@@ -135,7 +109,7 @@ export function uploadFile(request: Request, env: Env, auth: AuthContext) {
       shared: form.get('shared') === 'true',
       createdAt: new Date().toISOString(),
     }
-    if ((yield* Fx.wait(usedBytes(env, auth.member.id))) + entry.size > auth.member.quotaGB * 1024 ** 3)
+    if ((yield* usedBytesEffect(env, auth.member.id)) + entry.size > auth.member.quotaGB * 1024 ** 3)
       return yield* new HttpError(413, 'The file exceeds your storage quota.')
     yield* stageFile(env, entry.id, upload)
     const committed = yield* Effect.result(
@@ -145,18 +119,22 @@ export function uploadFile(request: Request, env: Env, auth: AuthContext) {
           const member = state.workspace.members.find((row) => row.id === auth.member.id)
           if (!member || member.email !== auth.member.email || !canAccess(member, 'Files'))
             return yield* Effect.fail(new HttpError(403, 'File access is required.'))
-          if ((yield* Fx.wait(usedBytes(env, member.id))) + entry.size > member.quotaGB * 1024 ** 3)
+          if ((yield* usedBytesEffect(env, member.id)) + entry.size > member.quotaGB * 1024 ** 3)
             return yield* Effect.fail(new HttpError(413, 'The file exceeds your storage quota.'))
           const next = yield* writeWorkspaceEffect(
             state,
             { ...state.workspace, files: [...state.workspace.files, entry] },
             {
               sessionHash: auth.sessionHash,
+              condition: {
+                sql: quotaSql + '+?<=?',
+                params: [...quotaArgs(member.id), entry.size, member.quotaGB * 1024 ** 3],
+              },
               writes: (id) => [insertFile(env, entry, id), clearCleanup(env, entry.id, id)],
             },
           ).pipe(Effect.provideService(Fx.Bindings, env))
           if (next)
-            return reply(
+            return yield* reply(
               Contracts.FileWriteResult,
               {
                 file: entry,
@@ -259,8 +237,8 @@ export function replaceFile(request: Request, env: Env, auth: AuthContext, id: s
   return Effect.gen(function* () {
     if (request.method !== 'POST') return yield* new HttpError(405, 'Use POST to save changes.')
     const { member, state } = auth
-    const file = state.workspace.files.find((item) => item.id === id && item.ownerId === member.id)
-    if (!canAccess(member, 'Files') || !file) return yield* new HttpError(404, 'File not found.')
+    const file = yield* driveEntry(env, auth, id)
+    if (!file || file.ownerId !== member.id) return yield* new HttpError(404, 'File not found.')
     const kind = file.name.toLowerCase().endsWith('.docx')
       ? 'docx'
       : file.name.toLowerCase().endsWith('.xlsx')
@@ -287,10 +265,10 @@ export function replaceFile(request: Request, env: Env, auth: AuthContext, id: s
     if (current.media_type !== file.type || current.name !== file.name || current.size !== file.size)
       return yield* new HttpError(409, replacementConflict)
     if (yield* attached(env, id)) return yield* new HttpError(409, attachmentConflict)
-    if ((yield* Fx.wait(usedBytes(env, member.id))) + upload.size > member.quotaGB * 1024 ** 3)
+    if ((yield* usedBytesEffect(env, member.id)) + upload.size > member.quotaGB * 1024 ** 3)
       return yield* new HttpError(413, 'Storage is full. Delete old versions or empty Trash to save changes.')
     const oldBlobId = current.blob_id ?? id
-    const source = yield* Fx.wait(env.FILES.get(prefix + oldBlobId))
+    const source = yield* fileObject(env, oldBlobId)
     if (!source || source.size !== current.size) return yield* new HttpError(409, replacementConflict)
     yield* Fx.validate(checkOfficeFile, yield* Fx.wait(readBoundedStream(source.body, officeLimit)), kind)
     const bytes = yield* Fx.wait(upload.arrayBuffer())
@@ -307,7 +285,10 @@ export function replaceFile(request: Request, env: Env, auth: AuthContext, id: s
       Effect.gen(function* () {
         const next = yield* writeWorkspaceEffect(state, workspace, {
           sessionHash: auth.sessionHash,
-          condition: { sql: 'NOT (' + mailUsesFile + ')', params: [id, id] },
+          condition: {
+            sql: `NOT (${mailUsesFile}) AND ${quotaSql}+?<=?`,
+            params: [id, id, ...quotaArgs(member.id), upload.size, member.quotaGB * 1024 ** 3],
+          },
           writes: (writeId) => [
             env.DB.prepare(
               `UPDATE workspace_files SET blob_id=?, size=?, media_type=? WHERE id=? AND owner_id=?
@@ -321,7 +302,7 @@ export function replaceFile(request: Request, env: Env, auth: AuthContext, id: s
           return yield* Effect.fail(
             new HttpError(409, (yield* attached(env, id)) ? attachmentConflict : replacementConflict),
           )
-        return reply(Contracts.FileWriteResult, {
+        return yield* reply(Contracts.FileWriteResult, {
           file: updated,
           fileVersion: yield* Fx.wait(fileVersion(updated, blobId)),
           ...snapshot(next, member),
@@ -361,11 +342,8 @@ const inlineTypes = new Set([
 
 export function downloadFile(request: Request, env: Env, auth: AuthContext, id: string) {
   return Effect.gen(function* () {
-    const {
-      member,
-      state: { workspace },
-    } = auth
-    const entry = workspace.files.find((row) => row.id === id)
+    const { member } = auth
+    const entry = yield* driveEntry(env, auth, id)
     const visible = canAccess(member, 'Files') && entry && (entry.shared || entry.ownerId === member.id)
     const mail =
       canAccess(member, 'Inbox') &&
@@ -405,9 +383,7 @@ export function downloadFile(request: Request, env: Env, auth: AuthContext, id: 
       headers.set('Content-Range', `bytes ${range.offset}-${range.offset + range.length - 1}/${file.size}`)
     const status = range ? 206 : 200
     if (request.method === 'HEAD') return new Response(null, { headers, status })
-    const object = yield* Fx.wait(
-      env.FILES.get(`${prefix}${file.blob_id ?? id}`, range ? { range } : undefined),
-    )
+    const object = yield* fileObject(env, file.blob_id ?? id, range)
     if (!object || !('body' in object)) return yield* new HttpError(404, 'File not found.')
     if (object.httpEtag) headers.set('ETag', object.httpEtag)
     return new Response(object.body, { headers, status })
@@ -417,8 +393,8 @@ export function downloadFile(request: Request, env: Env, auth: AuthContext, id: 
 export function deleteFile(env: Env, auth: AuthContext, id: string, request?: Request) {
   return Effect.gen(function* () {
     const { member, state } = auth
-    const entry = state.workspace.files.find((entry) => entry.id === id && entry.ownerId === member.id)
-    if (!canAccess(member, 'Files') || !entry) {
+    const entry = yield* driveEntry(env, auth, id)
+    if (!entry || entry.ownerId !== member.id) {
       return yield* new HttpError(404, 'File not found.')
     }
     const file = yield* storedFile(env, id, member.id, state.revision)
@@ -447,7 +423,7 @@ export function deleteFile(env: Env, auth: AuthContext, id: string, request?: Re
       },
     ).pipe(Effect.provideService(Fx.Bindings, env))
     if (!next) return yield* new HttpError(409, 'The workspace changed. Try deleting again.')
-    return reply(Snapshot, snapshot(next, member))
+    return yield* reply(Snapshot, snapshot(next, member))
   })
 }
 
@@ -552,12 +528,16 @@ export function storeInboundEmail(env: Env, metadata: EmailMetadata, raw: ArrayB
       )
       if (!member || !canAccess(member, 'Inbox'))
         return yield* new HttpError(404, 'Recipient mailbox is unavailable.')
-      if ((yield* Fx.wait(usedBytes(env, member.id))) + file.size > member.quotaGB * 1024 ** 3)
+      if ((yield* usedBytesEffect(env, member.id)) + file.size > member.quotaGB * 1024 ** 3)
         return yield* new HttpError(413, 'Recipient mailbox is full.')
       if (attempt === 0) yield* stageFile(env, file.id, raw)
       const next = yield* writeWorkspaceEffect(current, current.workspace, {
+        condition: {
+          sql: quotaSql + '+?<=?',
+          params: [...quotaArgs(member.id), file.size, member.quotaGB * 1024 ** 3],
+        },
         writes: (writeId) => [
-          insertFile(env, file, writeId),
+          insertFile(env, file, writeId, false),
           clearCleanup(env, file.id, writeId),
           env.DB.prepare(
             'INSERT INTO mailbox(id,member_id,sent,is_read,message) SELECT ?,?,0,0,? WHERE EXISTS (SELECT 1 FROM workspace_state WHERE id=1 AND last_write=?)',

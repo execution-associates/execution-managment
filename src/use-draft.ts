@@ -27,7 +27,7 @@ export function useDraft(enabled: boolean) {
             .get(AssistantClientStatus, 'assistant/client', signal)
             .pipe(Effect.orElseSucceed(() => null)),
           http.get(AssistantStatus, 'assistant', signal).pipe(Effect.orElseSucceed(() => null)),
-        ])
+        ], { concurrency: 'unbounded' })
         if (!signal.aborted)
           setClients([
             ...(cli?.online && cli.client && ['claude', 'codex'].includes(cli.client) ? [cli.client] : []),

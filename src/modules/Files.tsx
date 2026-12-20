@@ -31,11 +31,12 @@ import { searchDestination } from '../workspace-search'
 import { binaryResponse, http, run, sendResponse } from '../client'
 import {
   DriveListing as DriveListingSchema,
-  FileListResult,
   FileRemoved,
   FileWriteResult,
 } from '../contracts'
 import { Modal, PageHeader } from '../ui'
+import { hostedDemo } from '../AIConnections'
+import { uploadLarge, type UploadProgress } from '../file-upload'
 import FileRecovery from './FileRecovery'
 import {
   demoDrive,
@@ -174,21 +175,6 @@ export default function Files({
     openId === 'docx' || openId === 'xlsx' ? blankFile(openId) : undefined,
   )
   const folders = driveState === 'ready'
-
-  useEffect(() => {
-    if (demo) return
-    let current = true
-    void run(http.get(FileListResult, 'files'))
-      .then(({ usedBytes }) => {
-        if (current) setStoredUsage(usedBytes)
-      })
-      .catch(() => {
-        if (current) setStoredUsage(undefined)
-      })
-    return () => {
-      current = false
-    }
-  }, [data.files, demo, me.id])
 
   useEffect(() => {
     if (demo) {
@@ -403,7 +389,7 @@ export default function Files({
             const current = new AbortController()
             controller.current = current
             try {
-              placed.push(await uploadLarge(file, me.id, visibility, target, current.signal, setProgress))
+              placed.push(await run(uploadLarge(file, me.id, visibility, target, current.signal, setProgress)))
               uploaded++
             } finally {
               setProgress(undefined)

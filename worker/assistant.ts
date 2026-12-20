@@ -55,7 +55,7 @@ export function assistantRoute(request: Request, env: Env & { CREDENTIALS_KEY?: 
           saved: admin && stored.results.some((s) => s.name === key),
         }
       }
-      return reply(Contracts.AssistantStatus, {
+      return yield* reply(Contracts.AssistantStatus, {
         pair: admin && (yield* canPair(env)),
         editable: admin && (env.CREDENTIALS_KEY?.length ?? 0) >= 32,
         connections: {
@@ -85,7 +85,7 @@ export function assistantRoute(request: Request, env: Env & { CREDENTIALS_KEY?: 
         const sealedModel = yield* seal(env, model, id)
         yield* Fx.query(() => env.DB.batch([sealedKey, sealedModel]))
       }
-      return reply(Contracts.Ok, { ok: true })
+      return yield* reply(Contracts.Ok, { ok: true })
     }
     if (!env[key] || !env[model] || !validModel.test(env[model]))
       return yield* new HttpError(400, 'Connect your AI provider and choose a model first.')
@@ -187,7 +187,7 @@ export function assistantRoute(request: Request, env: Env & { CREDENTIALS_KEY?: 
     }
     if (typeof answer !== 'string') return yield* new HttpError(502, 'The model did not return an answer.')
     try {
-      if (kind) return reply(Contracts.DraftAnswer, parseDraft(kind, answer))
+      if (kind) return yield* reply(Contracts.DraftAnswer, parseDraft(kind, answer))
       return json(page ? parsePageAnswer(answer) : agentSuggestion(answer, auth.state.workspace, member))
     } catch (error) {
       if (error instanceof HttpError) return yield* Effect.fail(Fx.failure(error))
