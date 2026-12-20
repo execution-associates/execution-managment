@@ -127,8 +127,11 @@ try {
   await fill('Client ID', 'test-client-id')
   await fill('Client secret', 'dummy-client-secret')
   await click('Save credentials')
-  await page.getByText('Authorize Gmail').waitFor()
+  // The setup instructions mention “Authorize Gmail” before the save finishes.
+  // Only the button requires the refreshed credential status.
+  await page.getByRole('button', { name: 'Authorize Gmail', exact: true }).waitFor()
   const result = await page.request.post(url + '/api/providers/google/connect', { data: {} })
+  assert.equal(result.status(), 200, 'Start OAuth with the saved client')
   const oauth = new URL((await result.json()).url)
   assert.equal(oauth.searchParams.get('scope'), 'https://www.googleapis.com/auth/gmail.send')
   assert.equal(oauth.searchParams.get('redirect_uri'), url + '/api/providers/google/callback')

@@ -34,14 +34,18 @@ jobs:
         with:
           bun-version: 1.4.2
       - run: npm ci --no-audit --no-fund
-      - if: matrix.target == 'contracts'
+      - name: Check types, focused suites and historical upgrades
+        if: matrix.target == 'contracts'
         run: |
           npm run check
           npm run test:api
           npm run test:upgrade
-      - if: matrix.target != 'contracts'
+      - name: Install Chromium
+        if: matrix.target != 'contracts'
+        run: npx --no-install playwright-core install --with-deps chromium
+      - name: Run browser journeys on ${{ matrix.target }}
+        if: matrix.target != 'contracts'
         run: |
-          npx --no-install playwright-core install --with-deps chromium
           CHROME_PATH="$(node -p "require('playwright-core').chromium.executablePath()")"
           export CHROME_PATH
           npm run test:${{ matrix.target }}
