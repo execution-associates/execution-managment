@@ -489,7 +489,7 @@ export function useDashboard(
   const steps = [
     { label: 'Build your pipeline', done: !!data.pipelines.length, open: () => go('Pipeline') },
     {
-      label: openImport ? 'Import contacts' : 'Add contacts',
+      label: openImport ? 'Import from CRM' : 'Add contacts',
       done: contacts > 0,
       open: openImport ?? (() => go('Contacts')),
     },

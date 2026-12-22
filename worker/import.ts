@@ -78,7 +78,7 @@ export async function importRoute(request: Request, env: Env, auth: AuthContext)
   const { entity, runId, batch } = input
   const source = key(input.source)
   if (
-    input.action !== 'batch' ||
+    (input.action !== 'batch' && !(input.action === 'preview' && entity === 'contacts')) ||
     (entity !== 'contacts' && entity !== 'deals') ||
     !source ||
     source.length > 80 ||
@@ -94,11 +94,14 @@ export async function importRoute(request: Request, env: Env, auth: AuthContext)
     throw new HttpError(400, 'Use a named source and up to 200 mapped records per batch.')
   const rows = input.rows as Row[]
   const hash = await digest(JSON.stringify(input))
-  const receipt = await env.DB.prepare(
-    'SELECT digest,result FROM crm_import_batches WHERE run=? AND entity=? AND batch=?',
-  )
-    .bind(runId, entity, batch)
-    .first<{ digest: string; result: string }>()
+  const receipt =
+    input.action === 'preview'
+      ? null
+      : await env.DB.prepare(
+          'SELECT digest,result FROM crm_import_batches WHERE run=? AND entity=? AND batch=?',
+        )
+          .bind(runId, entity, batch)
+          .first<{ digest: string; result: string }>()
   if (receipt) {
     if (receipt.digest !== hash)
       throw new HttpError(
@@ -260,6 +263,7 @@ export async function importRoute(request: Request, env: Env, auth: AuthContext)
   }
   validateWorkspace({ ...next, [entity]: added })
   const result = { imported: added.length, skipped, invalid: issues.length, issues, replayed: false }
+  if (input.action === 'preview') return json({ ...result, preview: true })
   // Imported rows bypass event generation, even when an existing workspace has live rules.
   // The same optimistic write guards the records, source links, stages and receipt.
   const saved = await writeWorkspace(env, auth.state, next, {

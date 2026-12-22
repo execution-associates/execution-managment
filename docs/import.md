@@ -1,6 +1,20 @@
-# Importing from another CRM
+# Bringing contacts into your CRM
 
-As an administrator, open **Contacts → Import contacts**, or search for **Import from another CRM** with Ctrl/Cmd+K. Start with **Another CRM** for any CSV export. If you have an internal tool or a custom API, use the [local export guide](custom-import.md). For direct connections, see [HubSpot and GoHighLevel](import-sources.md). The public demo allows preview only.
+Administrators have two entry points in Contacts and command search. The public demo allows local preview only.
+
+## Upload CSV
+
+Drop in a contact spreadsheet with column headings, or download the starter file. Review suggested matches and the first few example rows. Ask AI about uncertain matches if you like. The mapping prompt includes column headings only. Check them before sharing.
+
+Select **Organize contacts** to add tags or an imported list to every new record. The list uses a shared `list:` tag and appears in the Contacts list filter. Leave these options blank to keep only mapped labels. If the file uses source IDs, give unrelated systems distinct source labels and reuse the same label for future uploads.
+
+**Check sample** compares up to the first 200 mapped rows with the CRM without saving them. Large rows can reduce the sample size. Only **Start import** writes contacts. Matches are skipped, consent stays off and no workflows run. Resuming uses the same file, mapping and labels. CSV progress is saved separately from a CRM move.
+
+## Import from CRM
+
+Start with **Plan with AI** or **Copy prompt for MCP**. An assistant with the Integration setup tool can request `integration_setup` with `provider: "import"`, an optional `entity` of `contacts` or `deals`, and up to 150 unique column names in `columns`. It gets numbered mapping suggestions, review flags and transfer guidance. The tool has no source credentials and cannot read another CRM automatically. Let the assistant use an authorized source connection or supply headers only. Review and approve batches in the CRM.
+
+Choose **Another CRM** for a CSV migration with linked deals or pipelines. Keep using the same import path across passes so source IDs match. If you have an internal tool or a custom API, use the [local export guide](custom-import.md). For direct connections, see [HubSpot and GoHighLevel](import-sources.md).
 
 Back up the destination first. Import a small sample, check matches, then run the full export with the same source label. Each saved batch is committed independently. Pausing stops future batches and keeps work already saved. There is no automatic rollback of completed batches.
 

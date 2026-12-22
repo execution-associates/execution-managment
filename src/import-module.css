@@ -26,6 +26,46 @@
 }
 
 /* Stepper */
+.import-module .imp-start {
+  background: linear-gradient(115deg, var(--wash), var(--paper));
+  border-inline-start: 3px solid var(--gold);
+}
+.import-module .csv-drop {
+  padding: 42px 16px;
+  flex-direction: column;
+  overflow-wrap: anywhere;
+}
+.import-module .csv-drop svg {
+  width: 32px;
+  height: 32px;
+}
+.csv-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 118px), 1fr));
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.csv-stats > div {
+  padding: 12px;
+  background: var(--wash);
+  border-radius: 10px;
+}
+.csv-stats strong {
+  display: block;
+  font-size: 21px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.import-module .imp-card .field,
+.import-module .imp-card .field input {
+  min-width: 0;
+  width: 100%;
+}
+.import-module .imp-guide-actions .pill {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .imp-steps {
   display: flex;
   gap: 4px;

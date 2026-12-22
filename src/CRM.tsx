@@ -10,6 +10,7 @@ import {
   Plus,
   Search,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
   Upload,
 } from 'lucide-react'
@@ -272,12 +273,21 @@ interface RemoteContacts {
   error: string
 }
 
-export function Contacts(props: CrmProps & { openId?: string; openImport?: () => void }) {
+export function Contacts(
+  props: CrmProps & { openId?: string; openImport?: () => void; openCsv?: () => void },
+) {
   const { data, me, demo, contactCount, openImport, openId } = props
   const pending = me.role === 'admin' && !demo && openImport ? loadCheckpoint() : undefined
   const [filters, setFilters] = useState<Criteria>(emptyFilters)
   const [selected, select] = useState<string[]>([])
   const [version, bump] = useState(0)
+  const lastCount = useRef(contactCount)
+  useEffect(() => {
+    if (lastCount.current !== contactCount) {
+      lastCount.current = contactCount
+      bump((n) => n + 1)
+    }
+  }, [contactCount])
   const change = (next: Criteria) => {
     select([])
     setFilters(next)
@@ -431,10 +441,16 @@ export function Contacts(props: CrmProps & { openId?: string; openImport?: () =>
         description={(contactCount ?? data.contacts.length).toLocaleString() + ' people in your address book'}
         actions={
           <>
+            {props.openCsv && me.role === 'admin' && (
+              <button className="btn" onClick={props.openCsv}>
+                <Upload />
+                Upload CSV
+              </button>
+            )}
             {openImport && me.role === 'admin' && (
               <button className="btn" onClick={openImport}>
-                <Upload />
-                Import contacts
+                <Sparkles />
+                Import from CRM
               </button>
             )}
             <button className="btn primary" onClick={() => set(null)}>

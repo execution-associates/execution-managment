@@ -292,7 +292,7 @@ describe('Worker workspace', () => {
       )
     expect(await (await team()).text()).toContain('"result"')
     await change('grant', ['list_contacts'])
-    expect(await (await team()).text()).toContain('Tool unavailable')
+    expect((await team()).status).toBe(401)
     await change('grant', [])
     expect((await team()).status).toBe(401)
   })

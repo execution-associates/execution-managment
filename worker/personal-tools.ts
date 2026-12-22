@@ -1,3 +1,4 @@
+import { importGuide } from './import-guide'
 import { financeRole, financeSummary } from './finance'
 import { draftDestination } from './tiktok-destination'
 import { providerFields, providerGuide, type Provider } from '../src/providers'
@@ -198,7 +199,9 @@ export async function runPersonalTool(
       })
     }
     case 'read_mail': {
-      const row = await env.DB.prepare("SELECT message FROM mailbox WHERE member_id=? AND folder<>'trash' AND id=?")
+      const row = await env.DB.prepare(
+        "SELECT message FROM mailbox WHERE member_id=? AND folder<>'trash' AND id=?",
+      )
         .bind(member.id, id())
         .first<{ message: string }>()
       if (!row) throw missing()
@@ -255,6 +258,7 @@ export async function runPersonalTool(
       return { status: 'draft', id: uid }
     }
     case 'integration_setup':
+      if (origin && args.provider === 'import') return importGuide(origin, args)
       if (!origin || typeof args.provider !== 'string' || !Object.hasOwn(providerFields, args.provider))
         throw invalid()
       return providerGuide(args.provider as Provider, origin)
