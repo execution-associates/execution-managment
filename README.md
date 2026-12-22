@@ -46,6 +46,7 @@ Use the menu layout button beside the sun or moon to switch between top navigati
 
 Admins can reopen setup from Overview while the workspace has no pipeline. Settings → General keeps the setup shortcut available after that.
 
+- **Calendar → Connect Zoom** lets each host [connect their own account](docs/zoom.md), add a Zoom meeting to an event, copy its participant link, reschedule or cancel it. Works on Cloudflare and VM installations.
 - **Inbox → Connect accounts** opens Cloudflare Email, Twilio or TextLink setup. **All messages** combines your incoming and sent messages. Choose Email or Texts to narrow the list, then filter or search within that channel. Admins also see workflow sends accepted by providers, including historical sends. Acceptance does not confirm delivery. Other members' private messages stay in their own inboxes.
 - **[Inbox](docs/inbox.md)** supports formatted reading, downloads, composing, replying and forwarding. Attach private uploads or files you can access. Text sending runs through Workflows. Twilio can route incoming texts to a designated member after [webhook setup](DEPLOYMENT.md#receive-text-messages-in-inbox). TextLink supports outgoing workflow texts only.
 - **Optional [Finance](docs/finance.md)** lives in Create → Module marketplace. Track invoices, partial payments, receipts and paid costs. Import opening balances, match bank statement CSVs and export reports. Off by default, with separate team and personal AI permissions.

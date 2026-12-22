@@ -29,16 +29,20 @@ async function key(env: Secrets) {
   const secret = await crypto.subtle.digest('SHA-256', text.encode(env.CREDENTIALS_KEY))
   return crypto.subtle.importKey('raw', secret, 'AES-GCM', false, ['encrypt', 'decrypt'])
 }
-export async function seal(env: Secrets, name: string, value: string) {
+export async function encryptCredential(env: Secrets, name: string, value: string) {
   const iv = crypto.getRandomValues(new Uint8Array(12))
   const data = await crypto.subtle.encrypt(
     { name: 'AES-GCM', iv, additionalData: text.encode(name) },
     await key(env),
     text.encode(value),
   )
+  return { name, iv: encoded(iv), ciphertext: encoded(new Uint8Array(data)) }
+}
+export async function seal(env: Secrets, name: string, value: string) {
+  const row = await encryptCredential(env, name, value)
   return env.DB.prepare(
     'INSERT OR REPLACE INTO provider_credentials (name,iv,ciphertext) VALUES(?,?,?)',
-  ).bind(name, encoded(iv), encoded(new Uint8Array(data)))
+  ).bind(name, row.iv, row.ciphertext)
 }
 async function decrypt(aes: CryptoKey, row: Row) {
   const value = await crypto.subtle.decrypt(
@@ -47,6 +51,10 @@ async function decrypt(aes: CryptoKey, row: Row) {
     bytes(row.ciphertext),
   )
   return new TextDecoder().decode(value)
+}
+
+export async function decryptCredential(env: Secrets, row: Row) {
+  return decrypt(await key(env), row)
 }
 
 export async function readSecret(env: Secrets, name: string) {

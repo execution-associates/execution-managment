@@ -1,5 +1,9 @@
 ﻿# Updating an existing CRM
 
+## v0.8.1 Optional Zoom meetings
+
+Back up first. Apply `0039_zoom.sql` on D1 before publishing the new Worker. VM startup applies it automatically. Calendar stays usable without a Zoom account. For the optional connection, follow the [Zoom setup guide](zoom.md) to configure a user-managed app, then have each host connect in Calendar. Existing events stay unchanged.
+
 ## v0.8.0 Website releases
 
 Back up first. Apply `0038_site_releases.sql` after `0036_mail_import.sql` on D1. There is no core migration numbered 0037. VM startup runs the migration automatically. Keep the dedicated website and optional preview on separate HTTPS origins from the CRM. Merge `assets.run_worker_first: true` carefully on Workers, preserving deployment-specific IDs, secrets and routes. A changed Wrangler file may pause automatic upgrades. The [website release guide](website-releases.md) covers enabling, publishing, cost considerations and rollback. Existing sites stay on their current content until an operator enables bundles and activates a release.

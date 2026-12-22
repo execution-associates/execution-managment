@@ -7,6 +7,9 @@ import { loadState, recordWrites, totals } from './records'
 export { canAccess } from './access'
 
 export interface Env extends AutomationEnv {
+  CREDENTIALS_KEY?: string
+  ZOOM_CLIENT_ID?: string
+  ZOOM_CLIENT_SECRET?: string
   RECOVERY_FROM?: string
   VAPID_PUBLIC_KEY?: string
   VAPID_PRIVATE_KEY?: string
@@ -186,10 +189,13 @@ function memberChanges(
   const revoke: string[] = []
   const disconnect: string[] = []
   const resetKeys: string[] = []
+  const resetZoom: string[] = []
   for (const before of previous) {
     const after = members.get(before.id)
     const changed = !after || after.email.trim().toLowerCase() !== before.email.trim().toLowerCase()
     if (changed) identityChanged.push(before.id)
+    if (changed || (canAccess(before, 'Calendar') && after && !canAccess(after, 'Calendar')))
+      resetZoom.push(before.id)
     if (
       changed ||
       (!after?.active && before.active) ||
@@ -221,6 +227,12 @@ function memberChanges(
       env.DB.prepare(
         'DELETE FROM member_mcp WHERE member_id IN (SELECT value FROM json_each(?)) ' + guarded,
       ).bind(JSON.stringify(resetKeys), writeId),
+    )
+  if (resetZoom.length)
+    resetAI.push(
+      env.DB.prepare(
+        'DELETE FROM zoom_accounts WHERE member_id IN (SELECT value FROM json_each(?)) ' + guarded,
+      ).bind(JSON.stringify(resetZoom), writeId),
     )
   if (!revoke.length) return resetAI
   const revoked = JSON.stringify(revoke)

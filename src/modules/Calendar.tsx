@@ -23,6 +23,7 @@ import {
 } from '../social'
 import { api, dayKey, Modal, PageHeader } from '../ui'
 import { SocialComposer } from './SocialComposer'
+import { useZoom, ZoomConnection, ZoomEvent } from './Zoom'
 import './work.css'
 
 const monthLabel = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' })
@@ -331,6 +332,16 @@ function CalendarScreen({
         if (await save({ events: upsert(data.events, next) }, 'Event saved')) {
           selectDay(new Date(start))
           if (scope === 'team' && !next.shared) setScope('personal')
+          try {
+            if (await zoom.sync(editor.value, next, fields.has('zoom'))) {
+              setEditor({ type: 'event', value: next })
+              return
+            }
+          } catch (cause) {
+            setEditor({ type: 'event', value: next })
+            setError('Event saved. ' + (cause as Error).message)
+            return
+          }
           setEditor(null)
         }
       } else if (post) {
@@ -442,6 +453,11 @@ function CalendarScreen({
     (editor.type === 'post'
       ? data.posts.some((item) => item.id === editor.value.id)
       : data.events.some((item) => item.id === editor.value.id))
+  const zoom = useZoom(
+    !social && !demo,
+    existing && editor?.type === 'event' ? editor.value.id : undefined,
+    notify,
+  )
 
   return (
     <div className="work-page">
@@ -454,6 +470,7 @@ function CalendarScreen({
         }
         actions={
           <>
+            {!social && !demo && <ZoomConnection zoom={zoom} notify={notify} admin={me.role === 'admin'} />}
             {social && me.role === 'admin' && (
               <button className="btn" onClick={() => setConnecting('choose')}>
                 <Network />
@@ -672,6 +689,17 @@ function CalendarScreen({
                       <input name="shared" type="checkbox" defaultChecked={editor.value.shared} /> Share with
                       the team
                     </label>
+                    {!demo && (
+                      <ZoomEvent
+                        key={editor.value.id}
+                        zoom={zoom}
+                        event={editor.value}
+                        owner
+                        notify={notify}
+                        working={working}
+                        setWorking={setWorking}
+                      />
+                    )}
                   </>
                 ) : (
                   post && (
@@ -752,7 +780,7 @@ function CalendarScreen({
                   <button
                     className="btn"
                     type="button"
-                    disabled={working || uploading}
+                    disabled={working || uploading || (editor.type === 'event' && !!zoom.status?.meeting)}
                     onClick={() => {
                       if (confirmRemove) void remove()
                       else setConfirmRemove(true)
@@ -800,6 +828,17 @@ function CalendarScreen({
                 </p>
                 {editor.type === 'event' && editor.value.notes && (
                   <p className="work-small work-muted work-prewrap">{editor.value.notes}</p>
+                )}
+                {editor.type === 'event' && !demo && (
+                  <ZoomEvent
+                    key={editor.value.id}
+                    zoom={zoom}
+                    event={editor.value}
+                    owner={false}
+                    notify={notify}
+                    working={working}
+                    setWorking={setWorking}
+                  />
                 )}
                 {editor.type === 'post' && editor.value.fileId && (
                   <p className="work-small work-inline">
