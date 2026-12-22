@@ -30,6 +30,7 @@ import m28 from '../migrations/0030_ledger.sql'
 import m29 from '../migrations/0031_invoices.sql'
 import m30 from '../migrations/0032_spending.sql'
 import m31 from '../migrations/0033_drive_storage.sql'
+import m34 from '../migrations/0038_site_releases.sql'
 import m33 from '../migrations/0036_mail_import.sql'
 import m32 from '../migrations/0035_mail_tools.sql'
 export default [
@@ -67,4 +68,5 @@ export default [
   m31,
   m32,
   m33,
+  m34,
 ]

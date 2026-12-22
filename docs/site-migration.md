@@ -1,5 +1,7 @@
 # Move an existing website beside the CRM
 
+After exporting an existing site, use [website releases](website-releases.md) to serve the whole public folder through the CRM on Cloudflare or a VM. This supports a separate preview hostname, video ranges and a one-step rollback.
+
 ## Start with the URL
 
 Open **Website builder → Bring my site**. Enter a public HTTPS address you own. No HTML upload is needed.

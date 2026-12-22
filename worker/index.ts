@@ -45,6 +45,7 @@ import { receivesSms, twilioInbound, twilioPath } from './sms-inbound'
 import { dispatchSocialPosts, handleIntegrations, type IntegrationDependencies } from './integrations'
 import { handleMcp } from './mcp'
 import { sendMail } from './mail'
+import { releaseApi, serveRelease } from './site-releases'
 import { handleWebsite } from './site'
 import { assistantRoute } from './assistant'
 import { studioRunner } from './studio-client'
@@ -179,6 +180,8 @@ async function api(request: Request, env: Env, pathname: string, ctx?: Execution
     )
   }
   requireSameOrigin(request)
+  if (pathname === '/api/website/releases' || pathname.startsWith('/api/website/releases/'))
+    return releaseApi(request, env)
   const feed = pathname.match(/^\/api\/report-data\/([a-f0-9-]{36})\.(csv|json)$/)
   if (feed) return serveFeed(request, env, feed[1], feed[2])
   if (pathname === '/api/studio-runner') return studioRunner(request, env)
@@ -299,6 +302,10 @@ export default {
     const { pathname, origin } = new URL(request.url)
     try {
       const publicHost = Boolean(env.WEBSITE_ORIGIN && new URL(env.WEBSITE_ORIGIN).origin === origin)
+      if (publicHost) {
+        const asset = await serveRelease(request, env)
+        if (asset) return asset
+      }
       if (pathname === '/support' || pathname === '/support/chat') return await publicSupport(request, env)
       // Public, session-free media for scheduled posts (CRM or website origin).
       const socialMedia = pathname.match(hostedSocialMediaPath)

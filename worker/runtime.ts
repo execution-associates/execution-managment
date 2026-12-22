@@ -1,4 +1,5 @@
 import worker from './index'
+import { serveRelease } from './site-releases'
 import { withCredentials, oauthCallback } from './credentials'
 import type { Env } from './platform'
 import type { GmailEnv } from './gmail'
@@ -11,6 +12,25 @@ export default {
     const { pathname: path, origin } = new URL(request.url)
     try {
       // Separate public requests before credentials, OAuth, static assets or MCP.
+      if (env.WEBSITE_PREVIEW_ORIGIN) {
+        const preview = new URL(env.WEBSITE_PREVIEW_ORIGIN)
+        if (
+          !env.WEBSITE_ORIGIN ||
+          !env.PUBLIC_URL ||
+          preview.protocol !== 'https:' ||
+          preview.href !== preview.origin + '/' ||
+          new URL(env.PUBLIC_URL).origin === preview.origin ||
+          new URL(env.WEBSITE_ORIGIN).origin === preview.origin
+        )
+          return json({ error: 'Use a separate HTTPS preview hostname.' }, 503)
+        if (origin === preview.origin) {
+          const miss = new Response('Not found', {
+            status: 404,
+            headers: { 'X-Robots-Tag': 'noindex, nofollow', 'Cache-Control': 'no-store' },
+          })
+          return (await serveRelease(request, env, true)) ?? miss
+        }
+      }
       if (env.WEBSITE_ORIGIN) {
         const website = new URL(env.WEBSITE_ORIGIN)
         if (

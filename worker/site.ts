@@ -62,8 +62,8 @@ function text(value: unknown, label: string, limit: number, required = false) {
 function normalizeDraft(value: unknown, publish: boolean): WebsiteDraft {
   if (!isObject(value)) throw new HttpError(400, 'Enter your website details.')
   const template = websiteTemplates.find((item) => item.id === value.template)
-  if (!template || !Array.isArray(value.services) || value.services.length > 6)
-    throw new HttpError(400, 'Choose a template and enter up to six services.')
+  if (!template || !Array.isArray(value.services) || value.services.length > 12)
+    throw new HttpError(400, 'Choose a template and enter up to twelve services.')
   const services = value.services.map((service: unknown) => {
     if (!isObject(service)) throw new HttpError(400, 'Enter a valid service.')
     const name = text(service.name, 'service name', websiteLimits.serviceName)
@@ -79,7 +79,7 @@ function normalizeDraft(value: unknown, publish: boolean): WebsiteDraft {
     throw new HttpError(400, 'Choose a valid booking time zone.')
   }
   const durationMinutes = value.durationMinutes
-  if (typeof durationMinutes !== 'number' || ![15, 30, 45, 60, 90].includes(durationMinutes))
+  if (typeof durationMinutes !== 'number' || ![15, 30, 45, 60, 75, 90].includes(durationMinutes))
     throw new HttpError(400, 'Choose a booking duration.')
   if (typeof value.bookings !== 'boolean')
     throw new HttpError(400, 'Choose whether to accept booking requests.')
@@ -554,6 +554,7 @@ async function captureSubmission(
   const name = text(body.get('name'), 'name', websiteLimits.name, true)
   const email = text(body.get('email'), 'email address', websiteLimits.email, true).toLowerCase()
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, 'Enter a valid email address.')
+  const company = text(body.get('company') ?? '', 'company', 160)
   const phone = text(body.get('phone') ?? '', 'phone number', websiteLimits.phone)
   const message = text(body.get('message') ?? '', 'message', websiteLimits.message)
   const date = body.get('date') || ''
@@ -573,6 +574,7 @@ async function captureSubmission(
   const notes = [
     `Website inquiry · ${now}`,
     `From ${name} <${email}>`,
+    company && 'Company: ' + company,
     phone && `Phone provided: ${phone}`,
     start && `Requested appointment: ${date} ${time} (${draft.timeZone}), pending review`,
     message,
@@ -597,7 +599,7 @@ async function captureSubmission(
           name,
           email,
           phone,
-          company: '',
+          company,
           emailConsent: false,
           smsConsent: false,
           notes: pointer,
@@ -683,8 +685,14 @@ async function publicWebsite(request: Request, env: Env, publicHost: boolean) {
   const formPath = page ? home + '/submit' : '/site/submit'
   const homepage = url.pathname === home || (!publicHost && url.pathname === '/site/')
   const submission = url.pathname === formPath
+  const bundle = publicHost && env.WEBSITE_BUNDLES === 'true'
+  const tokenRequest = bundle && url.pathname === '/site/token'
   const missing = () => websiteResponse('Website not found.', 404, request.method)
-  if (!homepage && !submission) return missing()
+  if (!homepage && !submission && !tokenRequest) return missing()
+  if (tokenRequest) {
+    requireSameOrigin(request)
+    if (request.method !== 'GET') return missing()
+  }
   if (homepage && !['GET', 'HEAD'].includes(request.method))
     return websiteResponse('Use GET or HEAD.', 405, request.method, { Allow: 'GET, HEAD' })
   if (submission && request.method !== 'POST')
@@ -695,12 +703,27 @@ async function publicWebsite(request: Request, env: Env, publicHost: boolean) {
   const row = await readSettings(env, page)
   if (!row?.published || !row.form_key) return missing()
   const draft: WebsiteDraft = JSON.parse(row.published)
+  if (tokenRequest) return json({ token: await formToken(row.form_key), submitPath: formPath })
   const model = { submitPath: formPath, canonical: publicUrl }
   if (submission) {
+    const destination = (key: string) => {
+      const value = bundle && url.searchParams.get(key)
+      if (!value) return null
+      if (!/^\/(?!\/)/.test(value) || /[\\\x00-\x1f]/.test(value))
+        throw new HttpError(400, 'Use a local return path.')
+      const target = new URL(value, url.origin)
+      if (target.origin !== url.origin || target.pathname.startsWith('//'))
+        throw new HttpError(400, 'Use a local return path.')
+      return target.href
+    }
+    const success = destination('success'),
+      failure = destination('error')
     try {
       await captureSubmission(request, env, draft, row.form_key, page)
     } catch (error) {
       if (!(error instanceof HttpError)) throw error
+      if (failure && error.status !== 403)
+        return websiteResponse('', 303, request.method, { Location: failure })
       return websiteResponse(
         renderWebsite(draft, { ...model, token: await formToken(row.form_key), notice: error.message }),
         error.status,
@@ -708,7 +731,7 @@ async function publicWebsite(request: Request, env: Env, publicHost: boolean) {
         error.status === 429 ? { 'Retry-After': '900' } : undefined,
       )
     }
-    return websiteResponse('', 303, request.method, { Location: `${home}?submitted=1#contact` })
+    return websiteResponse('', 303, request.method, { Location: success ?? `${home}?submitted=1#contact` })
   }
   const token = request.method === 'HEAD' ? '' : await formToken(row.form_key)
   let html = renderWebsite(draft, { ...model, token, submitted: url.searchParams.get('submitted') === '1' })

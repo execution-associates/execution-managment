@@ -8,7 +8,8 @@
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
-    "run_worker_first": ["/", "/index.html", "/api/*", "/mcp", "/site", "/site/*", "/landing/*", "/agent/modules/*", "/support", "/support/*", "/social-media/*"],
+    // Isolate the public site and preview before matching any CRM asset.
+    "run_worker_first": true,
   },
   "d1_databases": [
     // v0.4.0 moves contacts and deals out of the workspace document.

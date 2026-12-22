@@ -259,7 +259,7 @@ export async function replaceFile(request: Request, env: Env, auth: AuthContext,
   }
 }
 
-function fileRange(value: string | null, size: number) {
+export function fileRange(value: string | null, size: number) {
   const match = value?.match(/^bytes=(\d*)-(\d*)$/)
   if (!match || (!match[1] && !match[2])) return undefined
   const offset = match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]))

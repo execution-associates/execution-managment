@@ -276,6 +276,9 @@ function analyzeHtml(text, file, options) {
         method: (attribute(list, 'method') || 'get').toLowerCase(),
         fields: [],
         marked,
+        ...(!action || has(list, 'novalidate') || list.some((attr) => attr.name.startsWith('data-'))
+          ? { scripted: true }
+          : {}),
         handoff: false,
       }
       result.forms.push(form)
@@ -512,6 +515,12 @@ function analyze(root, options) {
     })
     report.warnings.push(...page.warnings)
     for (const { kind, value } of page.references) track(file.path, kind, value)
+    if (page.inlineScripts.length)
+      report.warnings.push({
+        code: 'inline-script',
+        file: file.path,
+        message: 'Move inline JavaScript into a same-origin script file before publishing a CRM bundle.',
+      })
     for (const script of page.inlineScripts) {
       if (CMS_API.test(script)) dynamic('cms-api', file.path, 'An inline script calls a CMS endpoint.')
       else if (CLIENT_REQUEST.test(script))
@@ -526,11 +535,20 @@ function analyze(root, options) {
           ? 'server-code'
           : form.method === 'post'
             ? 'same-site-post'
-            : 'navigation'
+            : form.scripted
+              ? 'script'
+              : 'navigation'
+      if (form.scripted && !form.handoff)
+        report.warnings.push({
+          code: 'scripted-form',
+          file: file.path,
+          message:
+            'Handled by script: confirm where it sends. A missing action, novalidate or a data attribute may indicate JavaScript handles this form.',
+        })
       if (host) track(file.path, 'form', form.action)
       report.forms.push(form)
       if (form.handoff) handoffForms += 1
-      else if (form.backend !== 'navigation')
+      else if (form.backend !== 'navigation' && form.backend !== 'script')
         report.warnings.push({
           code: 'form-needs-backend',
           file: file.path,
@@ -623,6 +641,13 @@ const envelope = (command, report) => ({
 })
 
 /** Reports what a local site folder contains. Writes nothing. */
+export function bundleFiles(publicRoot) {
+  const { report, included } = analyze(sourceRoot(publicRoot), normalizeOptions({}))
+  if (report.skipped.length)
+    throw new BridgeError('unsafe-export', 'Remove excluded files from the export before publishing.')
+  return included
+}
+
 export function inspect(source, options) {
   const root = sourceRoot(source)
   const { report } = analyze(root, normalizeOptions(options))
