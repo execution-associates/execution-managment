@@ -38,6 +38,9 @@ beforeAll(async () => {
             PUBLIC_URL: { type: 'text', value: crmOrigin },
             WEBSITE_ORIGIN: { type: 'text', value: siteOrigin },
             ADMIN_TOKEN: { type: 'text', value: adminToken },
+            WEBSITE_BUNDLES: { type: 'text', value: 'true' },
+            WEBSITE_PUBLISH_TOKEN: { type: 'text', value: 'publish-test-only-'.repeat(3) },
+            WEBSITE_PREVIEW_ORIGIN: { type: 'text', value: 'https://preview.example.org' },
           },
         },
       },
@@ -172,7 +175,7 @@ describe('CRM website', () => {
     const draft = {
       ...defaultWebsite(workspace.company, snapshot.memberId),
       headline: 'Independent studio <script>never()</script>',
-      services: [{ name: 'Design', description: 'Work with us' }],
+      services: Array.from({ length: 7 }, (_, i) => ({ name: 'Design ' + i, description: 'Work with us' })),
       dealStageId: 'new',
       bookings: true,
       timeZone: 'UTC',
@@ -216,11 +219,37 @@ describe('CRM website', () => {
     const when = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString()
     const date = when.slice(0, 10)
     const time = when.slice(11, 16)
-    const bookingFields = { date, time }
+    const fresh = await runtime.dispatchFetch(siteOrigin + '/site/token')
+    expect(fresh.status).toBe(200)
+    const fromSite = ((await fresh.json()) as { token: string }).token
+    const post = (suffix: string) =>
+      runtime.dispatchFetch(siteOrigin + '/site/submit' + suffix, {
+        method: 'POST',
+        redirect: 'manual',
+        headers: { Origin: siteOrigin, 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ token: fromSite, name: 'Form', email: 'bad' }).toString(),
+      })
+    expect((await post('?success=//evil.test/')).status).toBe(400)
+    expect((await post('?error=/contact/?failed=1')).headers.get('Location')).toBe(
+      siteOrigin + '/contact/?failed=1',
+    )
+    const bookingFields = { date, time, company: 'Example Fixtures' }
     const first = await submitForm(token, bookingFields)
     expect(first.status).toBe(303)
     expect(first.headers.get('Location')).toBe('/?submitted=1#contact')
     expect((await submitForm(token, bookingFields)).status).toBe(303)
+    const returned = await runtime.dispatchFetch(siteOrigin + '/site/submit?success=/thank-you/', {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { Origin: siteOrigin, 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        token,
+        name: 'Test Visitor',
+        email: 'visitor@example.net',
+        ...bookingFields,
+      }).toString(),
+    })
+    expect(returned.headers.get('Location')).toBe(siteOrigin + '/thank-you/')
     const second = await getForm()
     expect(
       (
@@ -244,6 +273,7 @@ describe('CRM website', () => {
     expect(current.workspace.contacts[0].notes).toContain('Original note')
     expect(current.workspace.contacts[1]).toMatchObject({
       name: 'Test Visitor',
+      company: 'Example Fixtures',
       emailConsent: false,
       smsConsent: false,
     })
@@ -333,4 +363,57 @@ describe('CRM website', () => {
     expect((await runtime.dispatchFetch(siteOrigin + '/')).status).toBe(404)
     expect((await submitForm(token)).status).toBe(404)
   }, 15_000)
+  it('publishes immutable D1/R2 releases behind the site hostname and streams large video', async () => {
+    const api = crmOrigin + '/api/website/releases'
+    const auth = { Authorization: 'Bearer ' + 'publish-test-only-'.repeat(3) }
+    const action = (body: object) =>
+      runtime.dispatchFetch(api, {
+        method: 'POST',
+        headers: { ...auth, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+    const site = (path: string, headers: Record<string, string> = {}, method = 'GET') =>
+      runtime.dispatchFetch(siteOrigin + path, { headers, method, redirect: 'manual' })
+    expect((await runtime.dispatchFetch(api)).status).toBe(403)
+    expect(
+      (await runtime.dispatchFetch(api, { headers: { Authorization: 'Bearer ' + adminToken } })).status,
+    ).toBe(403)
+    expect((await runtime.dispatchFetch(crmOrigin + '/api/workspace', { headers: auth })).status).toBe(401)
+    expect((await site('/api/website/releases', auth)).status).toBe(404)
+    const { id } = (await (await action({ action: 'begin', count: 2 })).json()) as { id: string }
+    const upload = (path: string, body: string | Uint8Array<ArrayBuffer>) =>
+      runtime.dispatchFetch(api + '/' + id + '?' + new URLSearchParams({ path }), {
+        method: 'PUT',
+        headers: auth,
+        body,
+      })
+    for (const path of ['/api/workspace', '/../other', '/.env', '/mcp', '//x', '/site/submit'])
+      expect((await upload(path, 'oops')).status).toBe(400)
+    expect((await upload('/index.html', '<h1>Fixture</h1>')).status).toBe(201)
+    expect((await upload('/index.html', 'different')).status).toBe(409)
+    expect((await action({ action: 'seal', id })).status).toBe(409)
+    expect((await action({ action: 'activate', id, expected: null })).status).toBe(409)
+    const bytes = new Uint8Array(61 * 1024 ** 2)
+    bytes.set([8, 9, 10], bytes.length - 3)
+    expect((await upload('/films/clip.mp4', bytes)).status).toBe(201)
+    expect((await action({ action: 'seal', id })).status).toBe(200)
+    expect((await upload('/index.html', 'changed')).status).toBe(409)
+    expect((await action({ action: 'activate', id, expected: null })).status).toBe(200)
+    const root = await site('/')
+    expect(await root.text()).toBe('<h1>Fixture</h1>')
+    expect(root.headers.get('Cache-Control')).toContain('must-revalidate')
+    const etag = root.headers.get('etag')!
+    expect((await site('/', { 'If-None-Match': 'W/' + etag })).status).toBe(304)
+    const head = await site('/films/clip.mp4', {}, 'HEAD')
+    expect(head.headers.get('Content-Length')).toBe(String(bytes.length))
+    expect(head.headers.get('Content-Type')).toBe('video/mp4')
+    const tail = await site('/films/clip.mp4', { Range: 'bytes=-3' })
+    expect(tail.status).toBe(206)
+    expect(tail.headers.get('Content-Range')).toBe(
+      'bytes ' + (bytes.length - 3) + '-' + (bytes.length - 1) + '/' + bytes.length,
+    )
+    expect([...new Uint8Array(await tail.arrayBuffer())]).toEqual([8, 9, 10])
+    expect((await site('/films/clip.mp4', { Range: 'bytes=' + bytes.length + '-' })).status).toBe(416)
+    expect((await action({ action: 'activate', id: null, expected: id })).status).toBe(200)
+  }, 30000)
 })

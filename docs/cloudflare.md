@@ -66,7 +66,7 @@ Open `wrangler.jsonc` in a text editor. For a first deployment **without email**
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
-    "run_worker_first": ["/", "/index.html", "/api/*", "/mcp", "/site", "/site/*", "/landing/*", "/agent/modules/*", "/support", "/support/*", "/social-media/*"]
+    "run_worker_first": true
   },
   "d1_databases": [
     {

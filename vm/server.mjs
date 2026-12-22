@@ -13,6 +13,7 @@ import { readPublicPage } from './public-page.mjs'
 const host = process.env.HOST || '127.0.0.1'
 const port = Number(process.env.PORT || 8787)
 const origin = new URL(process.env.PUBLIC_URL || 'http://127.0.0.1:' + port).origin
+const preview = process.env.WEBSITE_PREVIEW_ORIGIN ? new URL(process.env.WEBSITE_PREVIEW_ORIGIN) : null
 const website = process.env.WEBSITE_ORIGIN ? new URL(process.env.WEBSITE_ORIGIN) : null
 if (website && (website.protocol !== 'https:' || website.origin === origin || !process.env.PUBLIC_URL))
   throw Error('Use a distinct WEBSITE_ORIGIN and set PUBLIC_URL for the CRM.')
@@ -86,7 +87,12 @@ const ctx = {
 const server = createServer(async (req, res) => {
   try {
     const hostHeader = req.headers.host?.toLowerCase()
-    const requestOrigin = website && hostHeader === website.host ? website.origin : origin
+    const requestOrigin =
+      preview && hostHeader === preview.host
+        ? preview.origin
+        : website && hostHeader === website.host
+          ? website.origin
+          : origin
     const url = new URL(req.url, requestOrigin)
     if (url.origin !== requestOrigin || (website && hostHeader !== new URL(requestOrigin).host)) {
       res.writeHead(400).end()
@@ -122,7 +128,11 @@ const server = createServer(async (req, res) => {
     else res.end()
   } catch (error) {
     // A navigation can cancel a streaming asset before the pipe is attached.
-    if (res.destroyed && (error.code === 'ERR_STREAM_UNABLE_TO_PIPE' || error.code === 'ERR_STREAM_PREMATURE_CLOSE')) return
+    if (
+      res.destroyed &&
+      (error.code === 'ERR_STREAM_UNABLE_TO_PIPE' || error.code === 'ERR_STREAM_PREMATURE_CLOSE')
+    )
+      return
     console.error('Request failed', error.name, error.code || '')
     if (!res.headersSent) res.writeHead(500)
     res.end()

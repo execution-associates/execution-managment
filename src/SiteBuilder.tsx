@@ -63,7 +63,7 @@ function domainSettings(domain: string, subdomain: string) {
       'Check existing DNS, HTTPS, active traffic, email records, callback URLs and backups. Show me conflicts and a rollback plan. Ask before changing DNS, deploying or replacing any live site. Keep all secrets private.',
       'Merge these environment values without removing unrelated settings:',
       environment,
-      'On Workers, use both Custom Domains and assets.run_worker_first=true. On a VM, use TLS and preserve Host in the proxy. After approval verify the CRM login and check that /api/workspace and /mcp on the website return 404. Leave publishing to me in the builder.',
+      'On Workers, preserve existing route ownership. Use Custom Domains or scoped Worker routes with assets.run_worker_first=true. On a VM, use TLS and preserve Host in the proxy. After approval verify the CRM login and check that /api/workspace and /mcp on the website return 404. Leave publishing to me in the builder.',
     ].join('\n'),
     caddy: `${crm.host}, ${website.host} {\n  reverse_proxy 127.0.0.1:8787 {\n    header_up X-Real-IP {remote_host}\n  }\n}`,
     cloudflare: JSON.stringify(
@@ -461,7 +461,7 @@ export default function SiteBuilder({
                     </div>
                   ))}
                   <div className="website-builder-inline website-builder-generate">
-                    {draft.services.length < 6 && (
+                    {draft.services.length < 12 && (
                       <button
                         type="button"
                         className="btn small"
@@ -782,7 +782,7 @@ export default function SiteBuilder({
                           value={draft.durationMinutes}
                           onChange={(event) => update('durationMinutes', Number(event.target.value))}
                         >
-                          {[15, 30, 45, 60, 90].map((value) => (
+                          {[15, 30, 45, 60, 75, 90].map((value) => (
                             <option key={value} value={value}>
                               {value} minutes
                             </option>

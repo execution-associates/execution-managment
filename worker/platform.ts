@@ -28,6 +28,10 @@ export interface Env extends AutomationEnv {
   INBOX_SEND_DOMAIN?: string
   PUBLIC_URL?: string
   WEBSITE_ORIGIN?: string
+  WEBSITE_BUNDLES?: string
+  WEBSITE_PAGE_ORIGINS?: string
+  WEBSITE_PREVIEW_ORIGIN?: string
+  WEBSITE_PUBLISH_TOKEN?: string
   DIAGNOSTICS_URL?: string
   META_APP_SECRET?: string
   META_VERIFY_TOKEN?: string

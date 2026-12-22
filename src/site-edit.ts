@@ -53,7 +53,7 @@ export function checkedCopy(value: unknown, full = true) {
       )
     }
   }
-  list(value.services, 6, 'name', 'description', websiteLimits.serviceName, websiteLimits.serviceDescription)
+  list(value.services, 12, 'name', 'description', websiteLimits.serviceName, websiteLimits.serviceDescription)
   list(value.sections, 8, 'heading', 'body', 100, 1600)
   return value as Partial<PageCopy>
 }
@@ -68,7 +68,7 @@ export function editPrompt(context: unknown) {
     'Reply with JSON only. Return {"reply":"short explanation or clarifying question","changes":{"heroColor":"#2563eb"}}. Omit changes for questions or ambiguity. Only change requested fields. "This" refers to the selected target.',
     'Editable text limits ' +
       JSON.stringify(limits) +
-      '. Colors heroColor and buttonColor require #RRGGBB. template can be studio, local or professional. Replace an array only when asked, preserving other entries. services has up to 6 {name,description} (85/320 characters), sections up to 8 {heading,body} (100/1600). Use plain text. Privacy, bookings and routing are managed separately.',
+      '. Colors heroColor and buttonColor require #RRGGBB. template can be studio, local or professional. Replace an array only when asked, preserving other entries. services has up to 12 {name,description} (85/320 characters), sections up to 8 {heading,body} (100/1600). Use plain text. Privacy, bookings and routing are managed separately.',
     JSON.stringify({
       page: slug ? '/landing/' + slug : 'Homepage',
       file: pageFile(slug),

@@ -8,7 +8,7 @@ function origin(value) {
   return url.origin
 }
 
-export async function verifyDomains(crmUrl, publicUrl, request = fetch) {
+export async function verifyDomains(crmUrl, publicUrl, request = fetch, { allowExternalMcp = false } = {}) {
   const crm = origin(crmUrl),
     site = origin(publicUrl)
   assert.notEqual(crm, site, 'Use distinct origins.')
@@ -25,13 +25,31 @@ export async function verifyDomains(crmUrl, publicUrl, request = fetch) {
   const asset = html.match(/src=["'](\/assets\/[\w.-]+\.js)["']/)?.[1]
   assert(asset, 'Unable to identify a built CRM script. Check the CRM hostname.')
   await (await check(crm, asset, 200)).body?.cancel()
-  for (const path of [asset, '/index.html', '/api/workspace', '/mcp'])
+  const index = await request(site + '/index.html', {
+    redirect: 'manual',
+    signal: AbortSignal.timeout(12000),
+  })
+  assert(
+    index.status === 404 ||
+      ([301, 308].includes(index.status) && new URL(index.headers.get('Location'), site).href === site + '/'),
+    'Unexpected website index response.',
+  )
+  await index.body?.cancel()
+  for (const path of [asset, '/api/workspace', ...(allowExternalMcp ? [] : ['/mcp'])])
     await (await check(site, path, 404)).body?.cancel()
   await (await check(site, '/', 200)).body?.cancel()
 }
 if (import.meta.main) {
-  verifyDomains(process.argv[2], process.argv[3])
-    .then(() => console.log('Public homepage is up. CRM assets, workspace and MCP are isolated.'))
+  const allowExternalMcp = process.argv[4] === '--allow-external-mcp'
+  assert(process.argv.length === (allowExternalMcp ? 5 : 4), 'Optional flag: --allow-external-mcp')
+  verifyDomains(process.argv[2], process.argv[3], fetch, { allowExternalMcp })
+    .then(() =>
+      console.log(
+        allowExternalMcp
+          ? 'Public homepage is up. CRM assets and workspace isolated. External MCP skipped.'
+          : 'Public homepage is up. CRM assets, workspace and MCP are isolated.',
+      ),
+    )
     .catch((error) => {
       console.error(error.message)
       process.exitCode = 1

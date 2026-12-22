@@ -8,6 +8,10 @@ Enabling [website chat](support.md) adds a link on published pages. Test `/suppo
 
 **Save draft** stores your edits privately. **Publish website** updates the public version. The **Domains** tab shows the public address and offers **Unpublish website**. Unpublishing takes the public page and form offline while preserving the draft, inquiries and calendar records.
 
+## Publish a built site
+
+Use [website releases](website-releases.md) to stage an exported folder, preview it and switch between releases. A bundle takes priority for matching paths on the public host. The Website builder manages its own pages and intake settings separately. Unpublishing a built-in page leaves bundle files online.
+
 ## Edit a page with your connected AI
 
 1. Under **Your pages**, select **Edit with AI** beside the homepage or campaign. Use **Connect AI** to configure [a paired Codex or Claude CLI or a model API](ai-setup.md). Close the connection dialog to return to your draft.
@@ -61,7 +65,7 @@ Start with a running installation from the [Cloudflare deployment guide](cloudfl
 }
 ```
 
-For separate hostnames, change `assets.run_worker_first` to `true` so the Worker can restrict the public hostname before serving CRM assets. This increases [requests routed through the Worker](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/). For a single host, keep the repository defaults with `/site` and `/site/*` included. Apply D1 migrations before deploying the updated Worker. Custom Domains require a Cloudflare zone you control and manage DNS records and HTTPS certificates for the Worker. Check existing records for conflicts before attaching the domains. [Cloudflare Workers Custom Domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)
+For separate hostnames, keep `assets.run_worker_first` set to `true` so the Worker can restrict the public hostname before serving CRM assets. This increases [requests routed through the Worker](https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/). For a single host, path lists can reduce invocations. Include all application endpoints. Apply D1 migrations before deploying the updated Worker. Custom Domains require a Cloudflare zone you control and manage DNS records and HTTPS certificates for the Worker. Check existing records for conflicts before attaching the domains. [Cloudflare Workers Custom Domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)
 
 ### VM or Docker Compose
 
@@ -90,4 +94,4 @@ Restart or rebuild the existing service using its release procedure. SQLite migr
 
 - Sign in at the CRM subdomain and publish from **Website builder**. In a separate guest browser session, open the public address and send a test inquiry.
 - Check the contact and configured pipeline stage. With booking requests enabled, request an appointment, confirm it in **Bookings**, and check the assigned calendar.
-- Run `node scripts/verify-domains.mjs https://crm.example.com https://example.com` with your actual addresses. This checks that the public host serves the site and returns HTTP 404 for the CRM's actual JavaScript asset, index, workspace and MCP paths. It uses no credentials. If a script is accessible on the website host, check `assets.run_worker_first` and routing before directing traffic there.
+- Run `node scripts/verify-domains.mjs https://crm.example.com https://example.com` with your actual addresses. This checks that the public host serves the site and returns HTTP 404 for the CRM's actual JavaScript asset, workspace and MCP paths. The public index may also redirect to the public homepage. It uses no credentials. If a script is accessible on the website host, check `assets.run_worker_first` and routing before directing traffic there.

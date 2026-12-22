@@ -81,7 +81,7 @@ Use **Files → New document** or **New spreadsheet** to open a [full-page edito
 
 In **Settings → Integrations → Voice setup**, [enable website voice controls or connect an inbound number](docs/voice-agents.md) with Twilio or Vonage. Choose **Guide me with AI** for a walkthrough. Phone calls require an API model and provider service.
 
-[Bring an existing site](docs/site-migration.md) by pasting its public URL. Generate campaign pages at `/landing/<slug>`. Open **Edit with AI** beside a page to change its copy and colors using your CLI or API model. Optionally [connect a private GitHub repository](docs/website.md#keep-page-history-on-github) to compare, import and commit page files.
+[Bring an existing site](docs/site-migration.md) by pasting its public URL. [Publish an existing build](docs/website-releases.md) through CRM storage with preview and rollback. Generate campaign pages at `/landing/<slug>`. Open **Edit with AI** beside a page to change its copy and colors using your CLI or API model. Optionally [connect a private GitHub repository](docs/website.md#keep-page-history-on-github) to compare, import and commit page files.
 
 For an exported site, [preview and verify CRM link changes](docs/site-links.md) before switching hosts.
 

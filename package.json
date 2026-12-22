@@ -1,6 +1,6 @@
 {
   "name": "execution-managment",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "license": "Apache-2.0",
   "repository": "github:execution-associates/execution-managment",
   "private": true,

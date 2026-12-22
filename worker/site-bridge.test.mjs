@@ -101,6 +101,7 @@ it('inspects a site without writing and reports forms, dependencies and exclusio
   expect(report.warnings.map((warning) => warning.code).sort()).toEqual([
     'crm-frame-blocked',
     'form-needs-backend',
+    'inline-script',
   ])
   expect(JSON.stringify(report)).not.toContain('sk_' + 'live_')
   expect(existsSync(out)).toBe(false)
