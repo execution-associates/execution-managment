@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { stdin as input, stdout as output } from 'node:process'
 const origin = 'https://crm-demo.execution.associates'
 if (process.argv[2] !== origin || !input.isTTY) {
-  console.error('Run node scripts/demo-codex.mjs ' + origin + ' in a terminal.')
+  console.error('Open Settings → AI agents → Connect Codex to this demo for guided setup.')
   process.exit(1)
 }
 const key = await new Promise((resolve) => {

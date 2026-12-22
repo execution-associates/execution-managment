@@ -3,6 +3,7 @@ import type { Member } from './model'
 import { eligible, permissions, personalTools, type AccessInfo, type PersonalTool } from './mcp-policy'
 import { api, CopyButton, Modal } from './ui'
 import './mcp-access.css'
+import { PersonalConnection } from './PersonalConnection'
 
 const groups = [...new Set(personalTools.map((k) => permissions[k].group))]
 export default function McpAccess({
@@ -216,6 +217,11 @@ function Controls({
             </>
           ) : (
             <>
+              <p>
+                <strong>Want chat inside this CRM?</strong> Open AI studio → Connect AI and choose Codex or
+                Claude Code for a one-time pairing code. If unavailable, ask your admin for “Pair a personal
+                CLI”.
+              </p>
               {pending && (
                 <section className="mcp-status">
                   <strong>Review team request</strong>
@@ -249,8 +255,8 @@ function Controls({
               {info.grants.length ? (
                 <>
                   <p>
-                    In your AI app, add a remote MCP server using Streamable HTTP. Paste this URL and put your
-                    key in its secure bearer token field. Keep the key out of chat.
+                    Personal MCP lets your external assistant use only the tools granted to you here. Keep
+                    your key out of chat.
                   </p>
                   <div className="mcp-status">
                     <code>{endpoint}</code> <CopyButton value={endpoint} label="Copy URL" />
@@ -284,6 +290,13 @@ function Controls({
                       {info.connected ? 'Replace key' : 'Create personal key'}
                     </button>
                   )}
+                  <PersonalConnection
+                    key={info.version}
+                    endpoint={endpoint}
+                    issued={key}
+                    version={info.version}
+                    active={info.connected}
+                  />
                   <h3>What your AI can do</h3>
                   {info.grants.map((k) => (
                     <div key={k}>

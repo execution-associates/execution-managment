@@ -64,7 +64,7 @@ export async function readSecret(env: Secrets, name: string) {
 
 export async function withCredentials(env: Secrets): Promise<Secrets> {
   if (!env.CREDENTIALS_KEY) return env
-  const records = await env.DB.prepare('SELECT * FROM provider_credentials').all<Row>()
+  const records = await env.DB.prepare("SELECT * FROM provider_credentials WHERE name NOT GLOB 'cal-*'").all<Row>()
   if (!records.results.length) return env
   const aes = await key(env)
   const result = { ...env }
@@ -78,7 +78,7 @@ export async function credentialsRoute(request: Request, env: Secrets, auth: Aut
   if (auth.member.role !== 'admin') throw new HttpError(403, 'Administrator access required.')
   const url = new URL(request.url)
   if (request.method === 'GET' && url.pathname === '/api/providers/status') {
-    const records = await env.DB.prepare('SELECT name FROM provider_credentials').all<{ name: string }>()
+    const records = await env.DB.prepare("SELECT name FROM provider_credentials WHERE name NOT GLOB 'cal-*'").all<{ name: string }>()
     return json({
       editable: (env.CREDENTIALS_KEY?.length ?? 0) >= 32,
       stored: records.results.map((r) => r.name),

@@ -54,12 +54,12 @@ function connection(origin, token) {
   return html(`<!doctype html><html lang="en"><head><title>Connect Codex · Execution Associates</title><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{background:#160d23 url('/coast.webp') center/cover fixed;color:#fff6ec;margin:0;font:17px/1.55 system-ui}main{max-width:680px;margin:7vh auto;padding:clamp(20px,5vw,52px);background:#1b1026f7;border-radius:22px}img{width:160px}h1{font:44px Georgia}a{color:#ffbe83}input,code{color:#fff;width:100%;box-sizing:border-box;background:#ffffff10;border:1px solid #fff4;border-radius:9px;padding:12px;display:block;overflow-wrap:anywhere;font:15px monospace}li{margin:16px 0}</style></head>
  <body><main><img src="/lockup.png" alt="Execution Associates"><h1>Connect your demo to Codex</h1>
  <p>This demo has its own records and expires after eight hours. Your Codex account stays on your computer.</p>
- <ol><li>Sign in to Codex locally with <b>codex login</b>. <a href="/demo-codex.mjs" download>Download the demo launcher</a> and open a terminal in the folder where you saved it.</li>
- <li>Review the file, then run <code>node demo-codex.mjs ${origin}</code>Requires Node.js and the native Codex CLI.</li>
- <li>Copy the entire temporary key below and paste it at the hidden terminal prompt. Keep it out of chat and screenshots.
- <details><summary>Reveal temporary demo key</summary><input type="text" readonly value="${token}" aria-label="Temporary demo key" spellcheck="false"></details></li>
+ <ol><li>Sign in to your desktop app. Give your agent these instructions only.
+ <code>Connect my demo at ${origin}/mcp using its own temporary MCP connection. Confirm a conflicting host once, then request the demo key in a secure field immediately. Check my client yourself. Use a protected bearer credential, never chat or a saved plaintext file. Verify with tools/list only and report the result. Never reuse a live workspace connection. If unavailable, direct me back to the sample workspace. Do not give me commands to run.</code></li>
+ <li>Enter this temporary key only in the private field for this demo. Keep it out of chat and screenshots.
+ <details><summary>Reveal temporary demo key for copying</summary><input type="text" readonly value="${token}" aria-label="Temporary demo key" autocomplete="off" spellcheck="false"></details></li>
  <li>In AI studio choose <b>Paired agent (MCP)</b>, send a question and copy the pairing instruction to your running Codex chat. Review the proposal before applying it.</li></ol>
- <p>The key can read this demo’s records and draft changes. Signing out revokes access. Use synthetic information only.</p>
+ <p>The key can read this demo’s records and draft changes. Signing out revokes access. Use synthetic information only. If your app lacks a secure input, return to the workspace and use guided mode.</p>
  <a href="/#Settings">← Back to your workspace</a></main></body></html>`)
 }
 const noAccess = () => json({ error: 'This action is disabled in the demo. Use sample data only.' }, 403)
@@ -156,6 +156,8 @@ export default {
         path,
       ) ||
       path === '/api/mcp-access' ||
+      (path === '/api/calendar-links' && !get) ||
+      path.startsWith('/api/calendar-feed/') ||
       path === '/api/assistant/apply' ||
       path === '/api/website/github' ||
       path === '/api/updates' ||

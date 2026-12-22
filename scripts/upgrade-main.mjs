@@ -33,6 +33,7 @@ try {
     '248f704b919f468ea6faa72f87460c7d85542bbf',
     '0281dca9efe857a8fe761b30c4560658660a99e1',
     '5ce30928361093270c25fde89cbc8eed68d7affe',
+    'ed236318677ea00e690eae09456b3a7a95dc73b7',
   ]) {
     const folder = join(temp.path, revision)
     const data = join(folder, 'synthetic')
@@ -137,6 +138,38 @@ try {
       assert.equal(workspace.files[0].id, file.id)
       assert.equal(await (await upgraded.call('/api/files/' + file.id)).text(), 'original bytes')
       assert.equal((await (await upgraded.call('/api/providers/status')).json()).client, true)
+      const filters = {
+        q: '',
+        list: '',
+        mode: 'all',
+        rules: [{ field: 'notes', op: 'equals', value: 'legacy' }],
+      }
+      const { id } = await (
+        await upgraded.call(
+          '/api/contact-lists',
+          {
+            action: 'create',
+            name: 'Imported contacts',
+            kind: 'smart',
+            filters,
+          },
+          'POST',
+        )
+      ).json()
+      const page = await (
+        await upgraded.call(
+          '/api/contact-lists',
+          {
+            action: 'query',
+            filters: { ...filters, rules: [], list: id },
+          },
+          'POST',
+        )
+      ).json()
+      assert.equal(page.total, 1)
+      assert.equal(page.contacts[0].id, 'contact')
+      const links = await (await upgraded.call('/api/calendar-links?from=2026-01-01&to=2026-01-31')).json()
+      assert.deepEqual(links, { published: false, sources: [], events: [] })
       const result = await (
         await upgraded.call('/mcp', {
           jsonrpc: '2.0',

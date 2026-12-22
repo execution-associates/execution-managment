@@ -30,6 +30,7 @@ export interface Env extends AutomationEnv {
   INBOUND_EMAIL_SECRET?: string
   INBOX_SEND_DOMAIN?: string
   PUBLIC_URL?: string
+  CALENDAR_FEED_ORIGINS?: string
   WEBSITE_ORIGIN?: string
   WEBSITE_BUNDLES?: string
   WEBSITE_PAGE_ORIGINS?: string

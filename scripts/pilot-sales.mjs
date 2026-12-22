@@ -209,7 +209,7 @@ try {
   assert.ok(await field('SMS consent recorded', dialog).isChecked())
   await page.keyboard.press('Escape')
   await dialog.waitFor({ state: 'hidden' })
-  assert.equal(await dana.locator('td').nth(4).innerText(), '1')
+  assert.equal(await dana.locator('td').nth(-2).innerText(), '1')
   for (let visit = 0; visit < 2; visit++) {
     await press('Search workspace')
     await search('Seaport partnership')

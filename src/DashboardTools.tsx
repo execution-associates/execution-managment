@@ -138,7 +138,7 @@ function HealthRows({
       <StatusRow
         label="CLI pairing"
         state={!client ? 'Unavailable' : !client.client ? 'Not paired' : client.online ? 'Online' : 'Offline'}
-        note="Pair Claude or Codex and keep the terminal running."
+        note="Pair Claude or Codex with AI studio using your desktop agent."
         open={() => go('Settings', 'ai')}
       />
       <StatusRow
