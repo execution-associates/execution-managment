@@ -280,9 +280,103 @@ async function run(token, name, args) {
   if (!data.result || data.result.isError) throw Error(JSON.stringify(data))
   return JSON.parse(data.result.content[0].text)
 }
-it('starts empty even for admins and rechecks every personal grant without relying on tool discovery', async () => {
+it('drops delegations outside a new role without adding tools to an override', async () => {
+  const user = await create('Mira', [], 'manager')
+  await edit((w) => w.members[1].access.push('Contacts'))
+  await allow('Mira', ['request_offboarding', 'list_contacts', 'create_contact'])
+  const old = await issue(user)
+  await edit((w) => {
+    w.members[1].role = 'member'
+  })
+  expect((await rpc(old)).status).toBe(401)
+  expect(await access(user)).toMatchObject({ grants: ['list_contacts'], inherited: false })
+  const next = await issue(user)
+  expect((await (await rpc(next, 'request_offboarding')).json()).error.code).toBe(-32602)
+})
+it('inherits scoped tools without an admin setup step and preserves explicit restrictions', async () => {
   const user = await create('Mira')
-  expect((await change(owner, 'issue')).status).toBe(403)
+  await edit((w) => w.members[1].access.push('Contacts'))
+  expect(await access(user)).toMatchObject({ inherited: true, grants: ['list_contacts', 'get_contact'] })
+  const key = await issue(user)
+  expect((await rpc(key)).status).toBe(200)
+  expect((await (await rpc(key, 'create_contact')).json()).error.code).toBe(-32602)
+  await edit((w) => (w.members[1].role = 'manager'))
+  expect((await rpc(key)).status).toBe(401)
+  expect((await access(user)).grants).toEqual([
+    'list_contacts',
+    'get_contact',
+    'create_contact',
+    'update_contact',
+  ])
+  await allow('Mira', [])
+  await edit((w) => w.members[1].access.push('Calendar'))
+  expect((await change(user, 'issue')).status).toBe(403)
+  expect((await change(user, 'inherit')).status).toBe(403)
+  expect((await change(owner, 'inherit', {}, 'Mira')).status).toBe(200)
+  expect((await access(user)).grants).toContain('create_event')
+  expect((await rpc(await issue(user))).status).toBe(200)
+})
+it('enforces custom role limits, propagates changes, and prevents unauthorized edits and deletion in use', async () => {
+  const user = await create('Mira')
+  const second = await create('Evan')
+  const role = {
+    id: 'sales',
+    name: 'Sales team',
+    base: 'member',
+    access: ['Overview', 'Contacts'],
+    agentAccess: ['api'],
+    tools: ['list_contacts'],
+  }
+  await edit((w) => {
+    w.customRoles = [role]
+    for (const m of w.members.slice(1)) {
+      m.customRoleId = role.id
+      m.role = 'admin'
+    }
+  })
+  const personal = await get(user)
+  expect(personal.workspace.customRoles).toBeUndefined()
+  expect(personal.workspace.members.find((m) => m.id === 'Mira')).toMatchObject({
+    role: 'member',
+    agentAccess: ['api'],
+    access: role.access,
+  })
+  personal.workspace.customRoles = [role]
+  expect((await api(user, 'workspace', personal)).status).toBe(403)
+  const forged = await get(user)
+  forged.workspace.members.find((m) => m.id === 'Mira').customRoleId = 'other'
+  expect((await api(user, 'workspace', forged)).status).toBe(403)
+  expect((await change(owner, 'grant', { grants: ['get_contact'] }, 'Mira')).status).toBe(403)
+  const token = await issue(user)
+  expect((await access(second)).grants).toEqual(['list_contacts'])
+  await edit((w) => {
+    w.customRoles[0].tools = ['list_events']
+    w.customRoles[0].access = ['Overview', 'Calendar']
+  })
+  expect((await rpc(token)).status).toBe(401)
+  for (const cookie of [user, second]) expect((await access(cookie)).grants).toEqual(['list_events'])
+  const admin = await get()
+  admin.workspace.customRoles = []
+  expect((await api(owner, 'workspace', admin)).status).toBe(409)
+  for (const invalid of [
+    [role, { ...role, id: 'other', name: 'SALES team' }],
+    [{ ...role, tools: ['run_report'] }],
+    [{ ...role, tools: ['list_events'] }],
+    [{ ...role, access: ['Overview', 'Team'] }],
+  ]) {
+    admin.workspace.customRoles = invalid
+    expect((await api(owner, 'workspace', admin)).status).toBe(400)
+  }
+  await edit((w) => {
+    for (const m of w.members) delete m.customRoleId
+    w.customRoles = []
+  })
+  expect((await get()).workspace.customRoles).toEqual([])
+})
+it('rechecks every personal grant without relying on tool discovery', async () => {
+  const user = await create('Mira')
+  expect((await access(owner)).grants).toContain('run_report')
+  expect((await change(owner, 'issue')).status).toBe(200)
   expect((await change(user, 'grant', { grants: ['list_team'] })).status).toBe(403)
   expect((await change(owner, 'grant', { grants: ['list_contacts'] }, 'Mira')).status).toBe(403)
   expect((await change(owner, 'grant', { grants: ['run_report'] }, 'Mira')).status).toBe(403)

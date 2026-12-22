@@ -1,4 +1,5 @@
 import { agentKeys, canToggleDraft } from '../src/agent-permissions'
+import { assignRole, eligible, personalTools, roleNames } from '../src/mcp-policy'
 import { flowGroupOf, workflowConditionProblem } from '../src/workflow-conditions'
 import type { Member, Section, Workspace } from '../src/model'
 import {
@@ -56,6 +57,7 @@ function shape(fields: Record<string, Check>): Check {
 
 const collections = {
   members: shape({
+    customRoleId: optional(identifier),
     id: identifier,
     name: text,
     email: text,
@@ -204,6 +206,18 @@ type Collection = keyof typeof collections
 type Row = Workspace[Collection][number]
 const collectionKeys = Object.keys(collections) as Collection[]
 const workspaceShape = shape({
+  customRoles: optional(
+    list(
+      shape({
+        id: identifier,
+        name: text,
+        base: option('member', 'manager'),
+        access: list(option(...sections)),
+        agentAccess: list(option(...agentKeys)),
+        tools: list(option(...personalTools)),
+      }),
+    ),
+  ),
   company: text,
   setupComplete: bool,
   proposal: optional(shape({ company: text, pipeline: text, stages: list(text), questions: list(text) })),
@@ -213,6 +227,26 @@ const workspaceShape = shape({
 export function validateWorkspace(value: unknown): Workspace {
   if (!workspaceShape(value)) throw new HttpError(400, 'The workspace contains invalid fields.')
   const workspace = value as Workspace
+  const roles = workspace.customRoles ?? []
+  if (roles.length > 100 || new Set(roles.map((r) => r.id)).size !== roles.length)
+    throw new HttpError(400, 'Use up to 100 roles with unique IDs.')
+  const names = new Set(Object.values(roleNames).map((n) => n.toLowerCase()))
+  for (const r of roles) {
+    const name = r.name.trim().replace(/\s+/g, ' ').toLowerCase()
+    if (!name || r.name.length > 60 || names.has(name) || Object.hasOwn(roleNames, r.id))
+      throw new HttpError(400, 'Give each role a unique name of up to 60 characters.')
+    names.add(name)
+    const subject = { role: r.base, access: r.access, active: true }
+    if (
+      !r.access.includes('Overview') ||
+      r.access.some((s) => s === 'Team' || s === 'Settings') ||
+      [r.access, r.agentAccess, r.tools].some((a) => new Set<string>(a).size !== a.length) ||
+      r.tools.some((k) => !eligible(subject, k)) ||
+      (r.agentAccess.includes('activate') &&
+        (r.base !== 'member' || !r.agentAccess.includes('email') || !r.access.includes('Workflows')))
+    )
+      throw new HttpError(400, 'Choose tools and actions compatible with this role and its modules.')
+  }
   for (const key of collectionKeys) {
     const ids = new Set(workspace[key].map((row) => row.id))
     if (ids.size !== workspace[key].length) throw new HttpError(400, `Duplicate ${key} IDs are unavailable.`)
@@ -271,6 +305,7 @@ export function scopeWorkspace(workspace: Workspace, member: Member): Workspace 
     company: workspace.company,
     setupComplete: workspace.setupComplete,
     ...(admin && workspace.proposal ? { proposal: workspace.proposal } : {}),
+    ...(admin && workspace.customRoles ? { customRoles: workspace.customRoles } : {}),
     members: admin
       ? workspace.members
       : workspace.members
@@ -439,7 +474,8 @@ export function mergeScopedWorkspace(current: Workspace, incoming: Workspace, me
     !admin &&
     (incoming.company !== visible.company ||
       incoming.setupComplete !== visible.setupComplete ||
-      incoming.proposal !== undefined)
+      incoming.proposal !== undefined ||
+      incoming.customRoles !== undefined)
   ) {
     throw new HttpError(403, 'Only administrators can update setup.')
   }
@@ -449,6 +485,7 @@ export function mergeScopedWorkspace(current: Workspace, incoming: Workspace, me
     setupComplete: admin ? incoming.setupComplete : current.setupComplete,
     proposal: admin ? incoming.proposal : current.proposal,
   }
+  if (admin && incoming.customRoles) merged.customRoles = incoming.customRoles
   for (const key of collectionKeys) {
     const visibleById = new Map(visible[key].map((row) => [row.id, row]))
     const incomingById = new Map(incoming[key].map((row) => [row.id, row]))
@@ -478,6 +515,14 @@ export function mergeScopedWorkspace(current: Workspace, incoming: Workspace, me
       rows.push(after)
     }
     Object.assign(merged, { [key]: rows })
+  }
+  if (admin) {
+    merged.members = merged.members.map((m) => {
+      if (!m.customRoleId) return m
+      const role = merged.customRoles?.find((r) => r.id === m.customRoleId)
+      if (!role) throw new HttpError(409, 'Reassign all members before deleting their role.')
+      return assignRole(m, role)
+    })
   }
   const remainingProjects = new Set(merged.projects.map((project) => project.id))
   const removedProjects = new Set(

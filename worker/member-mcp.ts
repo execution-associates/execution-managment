@@ -1,4 +1,11 @@
-import { eligible, personalTools, type PersonalTool, type AccessInfo } from '../src/mcp-policy'
+import {
+  eligible,
+  personalTools,
+  roleNames,
+  roleTools,
+  type PersonalTool,
+  type AccessInfo,
+} from '../src/mcp-policy'
 import type { Member } from '../src/model'
 import { requireAdmin } from './auth'
 import { digest, HttpError, json, newToken, readJsonObject } from './http'
@@ -22,10 +29,16 @@ export interface PersonalGrant {
   version: string
   grants: PersonalTool[]
 }
-function effective(row: Row, member: Member) {
+// A missing row or JSON null inherits. Existing arrays (including []) are explicit overrides.
+function effective(row: Row | null, member: Member, defaults: PersonalTool[]) {
+  if (!row || row.grants === 'null') return defaults
   const granted: unknown = JSON.parse(row.grants)
   return personalTools.filter(
-    (key) => Array.isArray(granted) && granted.includes(key) && eligible(member, key),
+    (key) =>
+      Array.isArray(granted) &&
+      granted.includes(key) &&
+      eligible(member, key) &&
+      (!member.customRoleId || defaults.includes(key)),
   )
 }
 const denied = () => new HttpError(403, 'This MCP action is not permitted.')
@@ -50,7 +63,7 @@ export async function identifyMember(env: Env, token: string): Promise<PersonalG
   const state = await requireWorkspace(env)
   const member = state.workspace.members.find((m) => m.id === row.member_id && m.active)
   if (!member) return null
-  const grants = effective(row, member)
+  const grants = effective(row, member, roleTools(member, state.workspace.customRoles))
   if (!grants.length) return null
   return { hash, version: row.version, member, state, grants }
 }
@@ -70,10 +83,15 @@ export async function memberMcpRoute(request: Request, env: Env, auth: AuthConte
   const member = auth.state.workspace.members.find((m) => m.id === memberId)
   if (!member) throw new HttpError(404, 'Member unavailable.')
   const row = await env.DB.prepare('SELECT * FROM member_mcp WHERE member_id=?').bind(memberId).first<Row>()
-  const grants = row ? effective(row, member) : []
+  const roles = auth.state.workspace.customRoles
+  const defaults = roleTools(member, roles)
+  const grants = effective(row, member, defaults)
   const version = row?.version ?? ''
   if (request.method === 'GET') {
     const result: AccessInfo = {
+      roleName: roles?.find((r) => r.id === member.customRoleId)?.name ?? roleNames[member.role],
+      inherited: !row || row.grants === 'null',
+      defaults,
       grants,
       version,
       connected: !!row?.token_hash,
@@ -104,24 +122,55 @@ export async function memberMcpRoute(request: Request, env: Env, auth: AuthConte
     return json({ ok: true })
   }
   if (input.version !== version) throw stale()
-  if (input.action === 'grant') {
+  if (input.action === 'grant' || input.action === 'inherit') {
     requireAdmin(auth)
-    const keys = input.grants
-    if (!Array.isArray(keys) || keys.some((k) => !personalTools.includes(k) || !eligible(member, k)))
+    const inherit = input.action === 'inherit'
+    const keys = inherit ? defaults : input.grants
+    if (
+      !Array.isArray(keys) ||
+      keys.some(
+        (k) =>
+          !personalTools.includes(k) ||
+          !eligible(member, k) ||
+          (member.customRoleId && !defaults.includes(k)),
+      )
+    )
       throw denied()
     const selected = personalTools.filter((k) => keys.includes(k))
     const result = await env.DB.prepare(
       `INSERT INTO member_mcp(member_id,version,grants)
        SELECT ?,?,? WHERE ${currentSession} AND (?='' OR EXISTS(SELECT 1 FROM member_mcp WHERE member_id=? AND version=?))
        ON CONFLICT(member_id) DO UPDATE SET grants=excluded.grants,version=excluded.version,pending=NULL,
-       token_hash=CASE WHEN excluded.grants='[]' THEN NULL ELSE member_mcp.token_hash END,
-       issued_at=CASE WHEN excluded.grants='[]' THEN NULL ELSE member_mcp.issued_at END
+       token_hash=CASE WHEN ? THEN NULL ELSE member_mcp.token_hash END,
+       issued_at=CASE WHEN ? THEN NULL ELSE member_mcp.issued_at END
        WHERE member_mcp.version=?`,
     )
-      .bind(memberId, next, JSON.stringify(selected), ...guard, version, memberId, version, version)
+      .bind(
+        memberId,
+        next,
+        inherit ? 'null' : JSON.stringify(selected),
+        ...guard,
+        version,
+        memberId,
+        version,
+        +!selected.length,
+        +!selected.length,
+        version,
+      )
       .run()
     if (result.meta.changes !== 1) throw stale()
     return json({ ok: true })
+  }
+  if (!row && self && input.action === 'issue' && grants.length) {
+    const token = 'exa_mcp_' + newToken()
+    const result = await env.DB.prepare(
+      `INSERT OR IGNORE INTO member_mcp(member_id,version,grants,token_hash,issued_at)
+       SELECT ?,?,'null',?,? WHERE ${currentSession}`,
+    )
+      .bind(memberId, next, await digest(token), now, ...guard)
+      .run()
+    if (result.meta.changes !== 1) throw stale()
+    return json({ token })
   }
   if (!row) throw denied()
   if (input.action === 'approve' || input.action === 'reject') {

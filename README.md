@@ -92,7 +92,7 @@ The optional [website builder](docs/website.md) in **Create → Website** publis
 
 Use [Workflows](docs/workflows.md) to build delayed email, SMS, Slack and Mattermost sequences. A new trigger or action can be developed in a trusted checkout with the Advanced CLI export.
 
-**For staff, use [personal MCP keys](docs/personal-mcp.md).** Choose tools in Team → MCP access. Members connect from Profile → Personal MCP. No CLI or shared token is needed. Personal tools are off until granted. Disable any existing shared token after migrating its clients.
+**For staff, use [personal MCP keys](docs/personal-mcp.md).** Tools follow each person's role and modules automatically. Administrators can create roles in Team → Roles and set individual exceptions in Team → MCP access. Members connect from Profile → Personal MCP. No CLI or shared token is needed. Disable any existing shared token after migrating its clients.
 
 **Optional shared service connection for administrator setup.** Set a separate `MCP_TOKEN` of at least 32 random characters. Use a client that supports remote MCP over HTTP with a custom bearer credential. Set the endpoint to `https://your-host/mcp`, with the token in its credential store. A local assistant can use the loopback URL. A hosted assistant must be able to reach the endpoint over HTTPS. If the client sends an Origin header from a different site, allow the exact trusted origin with `MCP_ORIGIN`.
 

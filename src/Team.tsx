@@ -1,4 +1,5 @@
-import McpAccess from './McpAccess'
+import McpAccess, { ToolGrid } from './McpAccess'
+import { assignRole, roleNames as roles, roleTools, eligible, type CustomRole } from './mcp-policy'
 import { hostedDemo } from './AIConnections'
 import { useEffect, useState, type FormEvent } from 'react'
 import {
@@ -33,7 +34,6 @@ interface InvitationResult {
 }
 
 const primaryAdminId = 'administrator'
-const roles: Record<Role, string> = { admin: 'Administrator', manager: 'Manager', member: 'Member' }
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 const grantableSections: Section[] = sections.filter(
   (section) => section !== 'Team' && section !== 'Settings',
@@ -78,6 +78,9 @@ type ConfirmAction =
 
 export default function Team({ data, me, save, notify, demo }: PageProps) {
   const [mcp, setMcp] = useState(false)
+  const [manageRoles, showRoles] = useState(false)
+  const roleLabel = (m: Member) =>
+    data.customRoles?.find((r) => r.id === m.customRoleId)?.name ?? roles[m.role]
   const [query, setQuery] = useState('')
   const [draft, setDraft] = useState<Member | null>(null)
   const [invites, setInvites] = useState<Invitation[]>([])
@@ -115,7 +118,7 @@ export default function Team({ data, me, save, notify, demo }: PageProps) {
 
   const normalized = query.trim().toLowerCase()
   const members = data.members.filter((member) =>
-    [member.name, member.email, roles[member.role]].some((value) => value.toLowerCase().includes(normalized)),
+    [member.name, member.email, roleLabel(member)].some((value) => value.toLowerCase().includes(normalized)),
   )
   const editing = !!draft && data.members.some((member) => member.id === draft.id)
 
@@ -281,6 +284,9 @@ export default function Team({ data, me, save, notify, demo }: PageProps) {
         description="Onboard employees and manage workspace access."
         actions={
           <div className="work-inline work-inline-wrap">
+            <button className="btn" onClick={() => showRoles(true)}>
+              <Shield size={15} /> Roles
+            </button>
             {!demo && !hostedDemo && (
               <button className="btn" onClick={() => setMcp(true)}>
                 MCP access
@@ -293,6 +299,7 @@ export default function Team({ data, me, save, notify, demo }: PageProps) {
         }
       />
       {mcp && <McpAccess members={data.members} me={me} close={() => setMcp(false)} />}
+      {manageRoles && <RoleManager data={data} save={save} close={() => showRoles(false)} />}
 
       {error && !draft && !confirm && (
         <p className="work-error" role="alert">
@@ -341,7 +348,7 @@ export default function Team({ data, me, save, notify, demo }: PageProps) {
                         member.role === 'admin' ? 'brass' : member.role === 'manager' ? 'blue' : undefined
                       }
                     >
-                      {roles[member.role]}
+                      {roleLabel(member)}
                     </span>
                     <span className="work-badge" data-tone={member.active ? 'green' : 'red'}>
                       {member.active ? 'Active' : 'Suspended'}
@@ -482,11 +489,20 @@ export default function Team({ data, me, save, notify, demo }: PageProps) {
                 Role
                 <select
                   name="role"
-                  value={draft.role}
+                  aria-label="Role"
+                  value={draft.customRoleId ?? draft.role}
                   disabled={draft.id === primaryAdminId}
                   onChange={(event) => {
+                    const custom = data.customRoles?.find((r) => r.id === event.target.value)
+                    if (custom) return setDraft(assignRole(draft, custom))
                     const role = event.target.value as Role
-                    setDraft({ ...draft, role, access: roleAccess(role), agentAccess: [] })
+                    setDraft({
+                      ...draft,
+                      customRoleId: undefined,
+                      role,
+                      access: roleAccess(role),
+                      agentAccess: [],
+                    })
                   }}
                 >
                   {Object.entries(roles).map(([value, label]) => (
@@ -494,6 +510,15 @@ export default function Team({ data, me, save, notify, demo }: PageProps) {
                       {label}
                     </option>
                   ))}
+                  {!!data.customRoles?.length && (
+                    <optgroup label="Custom roles">
+                      {data.customRoles.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
                 </select>
               </label>
               <label className="field">
@@ -507,102 +532,18 @@ export default function Team({ data, me, save, notify, demo }: PageProps) {
                   required
                 />
               </label>
-              {draft.role === 'admin' ? (
-                <p className="work-small work-muted span-2">
-                  Administrators have all modules and built-in AI actions. Personal MCP permissions start
-                  empty. Choose Manager or Member to limit access.
+              {draft.customRoleId ? (
+                <p className="work-small span-2">
+                  Modules and AI actions follow <strong>{roleLabel(draft)}</strong>. Edit this role in Team /
+                  Roles to change all assignments.
                 </p>
               ) : (
-                <fieldset className="work-team-permissions span-2">
-                  <legend>Module access</legend>
-                  <div className="work-team-permission-grid">
-                    {grantableSections.map((section) => (
-                      <label key={section} className="work-inline work-small">
-                        <input
-                          type="checkbox"
-                          checked={section === 'Overview' || draft.access.includes(section)}
-                          disabled={section === 'Overview'}
-                          onChange={(event) =>
-                            setDraft({
-                              ...draft,
-                              access: event.target.checked
-                                ? [...draft.access, section]
-                                : draft.access.filter((item) => item !== section),
-                            })
-                          }
-                        />{' '}
-                        {section}
-                      </label>
-                    ))}
-                  </div>
-                  <button
-                    className="work-text-button"
-                    type="button"
-                    onClick={() => setDraft({ ...draft, access: roleAccess(draft.role), agentAccess: [] })}
-                  >
-                    Use role defaults
-                  </button>
-                </fieldset>
+                <MemberPermissions draft={draft} setDraft={setDraft} />
               )}
-              {draft.role !== 'admin' && (
-                <fieldset className="work-team-permissions span-2">
-                  <legend>AI access & actions</legend>
-                  <p className="work-small work-muted">
-                    Choose how this person can chat, then what they can do. Leave both connections off to
-                    block built-in AI chat. Permission changes disconnect paired CLIs. Use Team → MCP access
-                    for external agents.
-                  </p>
-                  {agentKeys.map((key, index) => {
-                    if (key === 'activate' && draft.role !== 'member') return null
-                    const rights = draft.agentAccess ?? []
-                    const toggleAvailable = draft.access.includes('Workflows') && rights.includes('email')
-                    const [title, help] = agentRights[key]
-                    return (
-                      <div key={key}>
-                        {index === 2 && <strong className="work-small">Actions after review</strong>}
-                        <label
-                          className="work-inline work-small"
-                          style={{ alignItems: 'flex-start', paddingBlock: '6px' }}
-                        >
-                          <input
-                            type="checkbox"
-                            aria-label={title}
-                            checked={rights.includes(key) && (key !== 'activate' || toggleAvailable)}
-                            disabled={
-                              (index >= 2 && !rights.includes('api') && !rights.includes('cli')) ||
-                              (key === 'activate' && !toggleAvailable)
-                            }
-                            onChange={(e) => {
-                              const next = e.target.checked
-                                ? [...rights, key]
-                                : rights.filter((k) => k !== key && (key !== 'email' || k !== 'activate'))
-                              setDraft({
-                                ...draft,
-                                agentAccess: next.includes('api') || next.includes('cli') ? next : [],
-                              })
-                            }}
-                          />
-                          <span>
-                            <b>{title}</b>
-                            <br />
-                            <span className="work-muted">{help}</span>
-                          </span>
-                        </label>
-                      </div>
-                    )
-                  })}
-                  <small>
-                    {draft.role === 'manager' && draft.access.includes('Workflows') && (
-                      <b>
-                        Managers with Workflows can already edit and activate email and SMS rules
-                        manually.{' '}
-                      </b>
-                    )}{' '}
-                    These settings apply to AI Studio. Manual module permissions are separate. Keep the host
-                    MCP token private.
-                  </small>
-                </fieldset>
-              )}
+              <p className="work-small work-muted span-2">
+                Personal MCP · {roleTools({ ...draft, active: true }, data.customRoles).length} tools by
+                default. Individual overrides take priority. Role changes disconnect existing keys.
+              </p>
               {error && (
                 <p className="work-error span-2" role="alert">
                   {error}
@@ -693,5 +634,302 @@ export default function Team({ data, me, save, notify, demo }: PageProps) {
         </Modal>
       )}
     </div>
+  )
+}
+
+function RoleManager({ data, save, close }: Pick<PageProps, 'data' | 'save'> & { close: () => void }) {
+  const catalog = data.customRoles ?? []
+  const [draft, edit] = useState<CustomRole>()
+  const [busy, wait] = useState(false)
+  const count = (id: string) => data.members.filter((m) => m.customRoleId === id).length
+  async function commit(next: CustomRole[], message: string) {
+    if (busy) return
+    wait(true)
+    try {
+      const members = data.members.map((m) => {
+        const role = next.find((r) => r.id === m.customRoleId)
+        return role ? assignRole(m, role) : m
+      })
+      if (await save({ customRoles: next, members }, message)) edit(undefined)
+    } finally {
+      wait(false)
+    }
+  }
+  if (!draft)
+    return (
+      <Modal title="Roles" onClose={close}>
+        <div className="stack mcp-access">
+          <p>
+            Choose a role when adding or editing a teammate. Personal MCP follows the role unless you save an
+            individual override.
+          </p>
+          <div className="mcp-status">
+            <strong>Built-in roles</strong>
+            <p>
+              Members can read their modules. Managers can also make changes within their modules.
+              Administrators have all personal tools.
+            </p>
+          </div>
+          <div className="work-inline work-inline-wrap">
+            <strong>Custom roles</strong>
+            <button
+              className="btn primary"
+              disabled={busy}
+              onClick={() => {
+                const m = newMember()
+                edit({
+                  id: m.id,
+                  name: '',
+                  base: 'member',
+                  access: m.access,
+                  agentAccess: [],
+                  tools: roleTools(m),
+                })
+              }}
+            >
+              New role
+            </button>
+          </div>
+          {!catalog.length && (
+            <p className="work-muted">Create a reusable role for a team such as Sales or Customer Support.</p>
+          )}
+          {catalog.map((r) => (
+            <div key={r.id} className="mcp-status">
+              <strong>{r.name}</strong>
+              <small>
+                {roles[r.base]} · {count(r.id)} assigned · {r.tools.length} MCP tools
+              </small>
+              <button className="btn small" disabled={busy} onClick={() => edit(r)}>
+                Edit role
+              </button>
+              <button
+                className="btn small"
+                disabled={busy || !!count(r.id)}
+                onClick={() => {
+                  if (confirm('Delete ' + r.name + '?'))
+                    void commit(
+                      catalog.filter((x) => x.id !== r.id),
+                      'Role deleted',
+                    )
+                }}
+              >
+                Delete role
+              </button>
+              {!!count(r.id) && <small>Reassign members before deleting this role.</small>}
+            </div>
+          ))}
+        </div>
+      </Modal>
+    )
+  const subject = assignRole({ ...newMember(), id: draft.id }, draft)
+  const baseTools = roleTools({ ...subject, customRoleId: undefined })
+  const assigned = count(draft.id)
+  function update(m: Member) {
+    if (!draft || m.role === 'admin') return
+    const agentAccess = (m.agentAccess ?? []).filter(
+      (k) =>
+        k !== 'activate' ||
+        (m.role === 'member' && m.access.includes('Workflows') && m.agentAccess?.includes('email')),
+    )
+    edit({
+      ...draft,
+      base: m.role,
+      agentAccess,
+      access: m.access,
+      tools: draft.tools.filter((t) => eligible(m, t)),
+    })
+  }
+  return (
+    <Modal
+      key={draft.id}
+      title={catalog.some((r) => r.id === draft.id) ? 'Edit role' : 'New role'}
+      wide
+      onClose={() => edit(undefined)}
+    >
+      <form
+        className="stack mcp-access"
+        onSubmit={(e) => {
+          e.preventDefault()
+          const role = { ...draft, name: draft.name.trim().replace(/\s+/g, ' ') }
+          if (
+            assigned &&
+            !confirm(
+              'Update this role for ' +
+                assigned +
+                ' assigned teammates? Changes to their tool access disconnect personal keys.',
+            )
+          )
+            return
+          void commit([...catalog.filter((r) => r.id !== draft.id), role], 'Role saved')
+        }}
+      >
+        <label className="field">
+          Role name
+          <input
+            value={draft.name}
+            maxLength={60}
+            required
+            placeholder="Sales coordinator"
+            onChange={(e) => edit({ ...draft, name: e.target.value })}
+          />
+        </label>
+        <label className="field">
+          Base role
+          <select
+            value={draft.base}
+            onChange={(e) => {
+              const base = e.target.value as CustomRole['base']
+              const access = roleAccess(base)
+              edit({
+                ...draft,
+                base,
+                access,
+                agentAccess: [],
+                tools: roleTools({ ...subject, customRoleId: undefined, access, role: base }),
+              })
+            }}
+          >
+            <option value="member">Member</option>
+            <option value="manager">Manager</option>
+          </select>
+        </label>
+        <small>
+          Changing the base resets selections. Managers can see team-wide deals and projects in enabled
+          modules. Team and Settings stay admin-only.
+        </small>
+        <MemberPermissions draft={subject} setDraft={update} />
+        <strong>Personal MCP tools</strong>
+        <p>
+          These tools set the maximum for this role. Website and team tools are separate delegations. Review
+          actions require personal confirmation.
+        </p>
+        <div className="mcp-control">
+          <strong>{draft.tools.length} selected</strong>
+          <button type="button" className="btn small" onClick={() => edit({ ...draft, tools: baseTools })}>
+            Use base tools
+          </button>
+          <button type="button" className="btn small" onClick={() => edit({ ...draft, tools: [] })}>
+            Clear tools
+          </button>
+          <button className="btn primary" disabled={busy || !draft.name.trim()}>
+            Save role
+          </button>
+        </div>
+        <ToolGrid
+          member={subject}
+          selected={draft.tools}
+          busy={busy}
+          pick={(tools) => edit({ ...draft, tools })}
+        />
+        <div className="work-inline">
+          <button type="button" className="btn" onClick={() => edit(undefined)}>
+            Cancel
+          </button>
+          <button className="btn primary" disabled={busy || !draft.name.trim()}>
+            Save changes
+          </button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
+function MemberPermissions({ draft, setDraft }: { draft: Member; setDraft: (next: Member) => void }) {
+  return (
+    <>
+      {draft.role === 'admin' ? (
+        <p className="work-small work-muted span-2">
+          Administrators have all modules and built-in AI actions. Their personal MCP defaults include all
+          tools. Choose Manager or Member to limit access.
+        </p>
+      ) : (
+        <fieldset className="work-team-permissions span-2">
+          <legend>Module access</legend>
+          <div className="work-team-permission-grid">
+            {grantableSections.map((section) => (
+              <label key={section} className="work-inline work-small">
+                <input
+                  type="checkbox"
+                  checked={section === 'Overview' || draft.access.includes(section)}
+                  disabled={section === 'Overview'}
+                  onChange={(event) =>
+                    setDraft({
+                      ...draft,
+                      access: event.target.checked
+                        ? [...draft.access, section]
+                        : draft.access.filter((item) => item !== section),
+                    })
+                  }
+                />{' '}
+                {section}
+              </label>
+            ))}
+          </div>
+          <button
+            className="work-text-button"
+            type="button"
+            onClick={() => setDraft({ ...draft, access: roleAccess(draft.role), agentAccess: [] })}
+          >
+            Use role defaults
+          </button>
+        </fieldset>
+      )}
+      {draft.role !== 'admin' && (
+        <fieldset className="work-team-permissions span-2">
+          <legend>AI access & actions</legend>
+          <p className="work-small work-muted">
+            Choose how this person can chat, then what they can do. Leave both connections off to block
+            built-in AI chat. Permission changes disconnect paired CLIs. Use Team → MCP access for external
+            agents.
+          </p>
+          {agentKeys.map((key, index) => {
+            if (key === 'activate' && draft.role !== 'member') return null
+            const rights = draft.agentAccess ?? []
+            const toggleAvailable = draft.access.includes('Workflows') && rights.includes('email')
+            const [title, help] = agentRights[key]
+            return (
+              <div key={key}>
+                {index === 2 && <strong className="work-small">Actions after review</strong>}
+                <label
+                  className="work-inline work-small"
+                  style={{ alignItems: 'flex-start', paddingBlock: '6px' }}
+                >
+                  <input
+                    type="checkbox"
+                    aria-label={title}
+                    checked={rights.includes(key) && (key !== 'activate' || toggleAvailable)}
+                    disabled={
+                      (index >= 2 && !rights.includes('api') && !rights.includes('cli')) ||
+                      (key === 'activate' && !toggleAvailable)
+                    }
+                    onChange={(e) => {
+                      const next = e.target.checked
+                        ? [...rights, key]
+                        : rights.filter((k) => k !== key && (key !== 'email' || k !== 'activate'))
+                      setDraft({
+                        ...draft,
+                        agentAccess: next.includes('api') || next.includes('cli') ? next : [],
+                      })
+                    }}
+                  />
+                  <span>
+                    <b>{title}</b>
+                    <br />
+                    <span className="work-muted">{help}</span>
+                  </span>
+                </label>
+              </div>
+            )
+          })}
+          <small>
+            {draft.role === 'manager' && draft.access.includes('Workflows') && (
+              <b>Managers with Workflows can already edit and activate email and SMS rules manually. </b>
+            )}{' '}
+            These settings apply to AI Studio. Manual module permissions are separate. Keep the host MCP token
+            private.
+          </small>
+        </fieldset>
+      )}
+    </>
   )
 }

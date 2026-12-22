@@ -1,4 +1,5 @@
 import { emptyWorkspace, type Member, type Section, type Snapshot, type Workspace } from '../src/model'
+import { roleTools } from '../src/mcp-policy'
 import { adminId, canAccess, scopeWorkspace, sections, validateWorkspace } from './access'
 import { type AutomationEnv, type AutomationEvent, prepareAutomationStatements } from './automation'
 import { HttpError } from './http'
@@ -179,33 +180,54 @@ function triggeredEvents(before: Workspace, after: Workspace, writeId: string): 
 
 function memberChanges(
   env: Env,
-  previous: Member[],
-  next: Member[],
+  previous: Workspace,
+  next: Workspace,
   writeId: string,
   now: string,
   retained?: { memberId: string; hash: string },
 ) {
-  const members = new Map(next.map((member) => [member.id, member]))
+  const members = new Map(next.members.map((member) => [member.id, member]))
   const identityChanged: string[] = []
   const revoke: string[] = []
   const disconnect: string[] = []
   const resetKeys: string[] = []
+  const changedTools = new Set<string>()
+  for (const role of previous.customRoles ?? []) {
+    const current = next.customRoles?.find((r) => r.id === role.id)
+    if (
+      !current ||
+      role.tools.length !== current.tools.length ||
+      role.tools.some((t) => !current.tools.includes(t))
+    )
+      changedTools.add(role.id)
+  }
+  const ceilings = new Map<string, string[]>()
   const resetZoom: string[] = []
-  for (const before of previous) {
+  for (const before of previous.members) {
     const after = members.get(before.id)
     const changed = !after || after.email.trim().toLowerCase() !== before.email.trim().toLowerCase()
     if (changed) identityChanged.push(before.id)
     if (changed || (canAccess(before, 'Calendar') && after && !canAccess(after, 'Calendar')))
       resetZoom.push(before.id)
+    const reassigned = before.role !== after?.role || before.customRoleId !== after?.customRoleId
+    const policyChanged = reassigned || (after?.customRoleId && changedTools.has(after.customRoleId))
+    if (after && policyChanged) {
+      // A previous delegation (e.g. offboarding) cannot outlive a move to a narrower role.
+      const tools = JSON.stringify(roleTools(after, next.customRoles))
+      if (!ceilings.has(tools)) ceilings.set(tools, [])
+      ceilings.get(tools)!.push(before.id)
+    }
     if (
       changed ||
-      (!after?.active && before.active) ||
-      before.role !== after?.role ||
-      before.access.some((section) => !after?.access.includes(section))
+      before.active !== after?.active ||
+      policyChanged ||
+      before.access.length !== after?.access.length ||
+      before.access.some((s) => !after?.access.includes(s))
     )
       resetKeys.push(before.id)
     if (
       before.role !== after?.role ||
+      before.customRoleId !== after?.customRoleId ||
       JSON.stringify(before.agentAccess ?? []) !== JSON.stringify(after?.agentAccess ?? [])
     )
       disconnect.push(before.id)
@@ -226,8 +248,19 @@ function memberChanges(
   if (resetKeys.length)
     resetAI.push(
       env.DB.prepare(
-        'DELETE FROM member_mcp WHERE member_id IN (SELECT value FROM json_each(?)) ' + guarded,
-      ).bind(JSON.stringify(resetKeys), writeId),
+        `UPDATE member_mcp SET version=lower(hex(randomblob(16))), token_hash=NULL, issued_at=NULL,
+         last_used=NULL,last_tool=NULL,pending=NULL,
+         grants=CASE WHEN grants!='null' AND member_id IN (SELECT value FROM json_each(?)) THEN '[]' ELSE grants END
+         WHERE member_id IN (SELECT value FROM json_each(?)) ` + guarded,
+      ).bind(JSON.stringify(revoke), JSON.stringify(resetKeys), writeId),
+    )
+  for (const [tools, ids] of ceilings)
+    resetAI.push(
+      env.DB.prepare(
+        `UPDATE member_mcp SET grants=(SELECT json_group_array(value) FROM json_each(member_mcp.grants)
+        WHERE value IN (SELECT value FROM json_each(?)))
+        WHERE grants!='null' AND member_id IN (SELECT value FROM json_each(?)) ` + guarded,
+      ).bind(tools, JSON.stringify(ids), writeId),
     )
   if (resetZoom.length)
     resetAI.push(
@@ -348,7 +381,7 @@ export async function writeWorkspace(
       ]
     }),
     ...automation,
-    ...memberChanges(env, current.workspace.members, workspace.members, writeId, now, retained),
+    ...memberChanges(env, current.workspace, workspace, writeId, now, retained),
     ...(options.writes?.(writeId) ?? []),
   ]
   const result = additional.length ? (await env.DB.batch([write, ...additional]))[0] : await write.run()

@@ -34,6 +34,7 @@ try {
     '0281dca9efe857a8fe761b30c4560658660a99e1',
     '5ce30928361093270c25fde89cbc8eed68d7affe',
     'ed236318677ea00e690eae09456b3a7a95dc73b7',
+    '1f16fd6446b72fc7a5389fdf0d8de6cfe46b25b4',
   ]) {
     const folder = join(temp.path, revision)
     const data = join(folder, 'synthetic')
@@ -82,6 +83,7 @@ try {
     }
     process.chdir(folder)
     const old = open(previous)
+    const checkOverride = revision.startsWith('1f16fd64')
     let file
     try {
       const login = await old.call('/api/login', { token: secrets.ADMIN_TOKEN })
@@ -118,6 +120,10 @@ try {
         notes: '',
       })
       await old.call('/api/workspace', { revision, workspace }, 'PUT')
+      if (checkOverride) {
+        const info = await (await old.call('/api/mcp-access')).json()
+        await old.call('/api/mcp-access', { action: 'grant', version: info.version, grants: ['list_tasks'] })
+      }
       await old.call('/api/providers/configure', {
         provider: 'google',
         GOOGLE_CLIENT_ID: 'fixture',
@@ -132,6 +138,10 @@ try {
     }
     const upgraded = open(current)
     try {
+      const policy = await (await upgraded.call('/api/mcp-access')).json()
+      assert.equal(policy.inherited, !checkOverride)
+      if (checkOverride) assert.deepEqual(policy.grants, ['list_tasks'])
+      else assert.ok(policy.grants.includes('list_contacts'))
       const { workspace, revision: version } = await (await upgraded.call('/api/workspace')).json()
       assert.equal(workspace.company, 'Synthetic Upgrade')
       assert.equal(workspace.deals[0].contactId, workspace.contacts[0].id)
