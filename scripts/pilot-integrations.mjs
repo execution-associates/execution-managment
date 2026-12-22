@@ -907,7 +907,9 @@ async function runPilot() {
       false,
     )
     await go('Inbox')
+    await click('Inbox & sent')
     await click('Texts')
+    await page.locator('.work-inbox-row').filter({hasText:'Text message'}).first().click()
     await page.getByRole('heading', { name: 'Text message' }).waitFor()
     assert.equal((await json('mail?folder=messages&channel=sms')).messages.length, 2)
     await page.getByText('To +14155550104', { exact: true }).first().waitFor()

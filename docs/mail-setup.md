@@ -46,7 +46,7 @@ Set `RECOVERY_FROM` to a verified sender address. The public recovery endpoint u
 
 **Compose → Format as HTML** supports bold, italic, headings and bullets with a preview and a text alternative. The sender cannot inject raw markup. **Save draft** stores the text, addressing and formatting privately. Open **Drafts** to resume or discard. Up to 40 drafts per member. Remove attachments before saving and attach them again before sending. Closing a composer without saving discards unsaved changes.
 
-Archive or delete individual messages. Archive and Trash have separate views. Restore returns the message to Incoming or Sent. **Delete forever** in Trash removes that copy and schedules its private original for cleanup. It does not delete separate Drive files or other people's copies. Automated delivery records stay in the delivery log.
+Archive or delete individual messages. Archive and Trash have separate views. Restore returns the message to Inbox or Sent. **Delete forever** in Trash removes that copy and schedules its private original for cleanup. It does not delete separate Drive files or other people's copies. Automated delivery records stay in the delivery log.
 
 ## Import original messages
 

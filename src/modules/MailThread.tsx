@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { MessagesSquare } from 'lucide-react'
+import { ChevronDown, MessagesSquare } from 'lucide-react'
 import type { Message } from '../model'
 import { api } from '../ui'
 import { threadKey } from '../mail-compose'
@@ -46,19 +46,22 @@ export function useConversation(
 }
 
 export function MailThread({
+  expanded,
   messages,
   current,
   onSelect,
 }: {
+  expanded?: boolean
   messages: Message[]
   current: string
   onSelect: (id: string) => void
 }) {
   if (messages.length < 2) return null
   return (
-    <details className="mail-thread" open={messages.length <= 6}>
+    <details className="mail-thread" open={expanded}>
       <summary>
         <MessagesSquare size={14} aria-hidden="true" /> Conversation · {messages.length} messages
+        <ChevronDown size={15} aria-hidden="true" />
       </summary>
       <ol aria-label="Messages in this conversation">
         {messages.map((item) => {
