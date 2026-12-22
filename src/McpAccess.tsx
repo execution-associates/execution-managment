@@ -86,7 +86,7 @@ function Controls({
       if (result.invitation)
         setInvite(location.origin + '/#invite=' + encodeURIComponent(result.invitation.token))
       say(
-        action === 'grant'
+        action === 'grant' || action === 'inherit'
           ? 'Permissions saved. Changes apply on the next request.'
           : action === 'revoke'
             ? 'Key revoked.'
@@ -119,6 +119,10 @@ function Controls({
           <div className="mcp-status">
             <strong>{info.connected ? 'Active key' : 'No active key'}</strong> · {info.grants.length}{' '}
             permissions
+            <small>
+              {info.roleName} · {info.inherited ? 'Following role' : 'Individual override'} ·{' '}
+              {info.defaults.length} role {info.defaults.length === 1 ? 'tool' : 'tools'}
+            </small>
             {info.lastUsed && (
               <small>
                 Last request · {info.lastTool} · {new Date(info.lastUsed).toLocaleString()}
@@ -143,12 +147,28 @@ function Controls({
           {manage ? (
             <>
               <p>
-                Choose exactly what {member.name}’s external AI can do. Each permission stands alone. Locked
-                tools require the matching module or admin role. Team requests require this person’s
-                confirmation.
+                Saving sets an individual override for {member.name}. Locked tools require the matching
+                module, custom role or admin access. Team requests require personal confirmation.
               </p>
               <div className="mcp-control">
                 <strong>{selected.length} selected</strong>
+                {!info.inherited && (
+                  <button
+                    className="btn small"
+                    disabled={busy}
+                    onClick={() =>
+                      act(
+                        'inherit',
+                        {},
+                        'Replace this override with ' +
+                          info.roleName +
+                          ' permissions? Future role updates will apply automatically.',
+                      )
+                    }
+                  >
+                    Follow role
+                  </button>
+                )}
                 <button className="btn small" disabled={busy || !selected.length} onClick={() => pick([])}>
                   Clear all
                 </button>
@@ -161,33 +181,16 @@ function Controls({
                 </button>
               </div>
               {!selected.length && info.connected && <p>Saving revokes this key and prevents new keys.</p>}
-              <div className="mcp-grid">
-                {groups.map((group) => (
-                  <fieldset key={group}>
-                    <legend>{group}</legend>
-                    {personalTools
-                      .filter((k) => permissions[k].group === group)
-                      .map((k) => (
-                        <label key={k} title={k}>
-                          <input
-                            type="checkbox"
-                            checked={selected.includes(k)}
-                            disabled={busy || !eligible(member, k)}
-                            onChange={(e) =>
-                              pick(e.target.checked ? [...selected, k] : selected.filter((x) => x !== k))
-                            }
-                          />
-                          <b>{permissions[k].mode}</b>
-                          <span>{permissions[k].label}</span>
-                        </label>
-                      ))}
-                  </fieldset>
-                ))}
-              </div>
+              <ToolGrid
+                selected={selected}
+                pick={pick}
+                busy={busy}
+                member={member}
+                ceiling={member.customRoleId ? info.defaults : undefined}
+              />
               <p>
-                Members connect from Profile → Personal MCP. Changing a role, email or removing module access
-                clears the member’s MCP permissions. API chat and CLI pairing are managed separately under
-                Edit member.
+                Members connect from Profile → Personal MCP. Role changes disconnect existing keys. API chat
+                and CLI pairing are managed separately from personal MCP.
               </p>
               {info.sharedConfigured && (
                 <div className="mcp-status">
@@ -339,4 +342,44 @@ function Controls({
       wait(false)
     }
   }
+}
+
+export function ToolGrid({
+  selected,
+  pick,
+  busy,
+  member,
+  ceiling,
+}: {
+  selected: PersonalTool[]
+  pick: (next: PersonalTool[]) => void
+  busy: boolean
+  member: Member
+  ceiling?: PersonalTool[]
+}) {
+  return (
+    <div className="mcp-grid">
+      {groups.map((group) => (
+        <fieldset key={group}>
+          <legend>{group}</legend>
+          {personalTools
+            .filter((k) => permissions[k].group === group)
+            .map((k) => (
+              <label key={k} title={k}>
+                <input
+                  type="checkbox"
+                  checked={selected.includes(k)}
+                  disabled={busy || !eligible(member, k) || (!!ceiling && !ceiling.includes(k))}
+                  onChange={(e) =>
+                    pick(e.target.checked ? [...selected, k] : selected.filter((x) => x !== k))
+                  }
+                />
+                <b>{permissions[k].mode}</b>
+                <span>{permissions[k].label}</span>
+              </label>
+            ))}
+        </fieldset>
+      ))}
+    </div>
+  )
 }

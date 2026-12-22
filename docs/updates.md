@@ -1,5 +1,11 @@
 ﻿# Updating an existing CRM
 
+## v0.10.0 Roles and automatic personal MCP access
+
+Back up the workspace before upgrading. Update the server and web assets together. No additional migrations, settings or credentials are needed after v0.9.0. Custom roles are stored in the workspace. Use the pre-upgrade backup if rolling back after roles are saved.
+
+**Access change** — accounts without a saved MCP selection can now create their own key with [role defaults](personal-mcp.md#role-defaults). Members get read tools in assigned modules, managers also get module writes, and administrators get all personal tools. Review Inbox access and workflow triggers before rollout. The upgrade creates no keys. Existing individual selections, including empty selections, stay in place. Use Team → MCP access → Follow role to remove an override. Shared service tokens and AI studio connections remain separate.
+
 ## v0.9.0 Personal AI connections, Contacts lists and calendar sync
 
 Back up your workspace. Apply all pending D1 migrations through `0040_contact_lists.sql` before publishing on Cloudflare. The VM applies pending migrations automatically at startup. Install the locked dependencies and deploy the server and web assets together. The migration adds the shared contact list tables and membership index if missing. It does not replace existing lists.

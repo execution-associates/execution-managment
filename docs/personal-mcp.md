@@ -1,6 +1,6 @@
 # Give each person their own MCP access
 
-For [optional Finance](finance.md), grant `finance_summary` separately from checkout and reporting permissions. It requires current Finance access, returns totals in cents and cannot make changes.
+For [optional Finance](finance.md), `finance_summary` requires current Finance access as well as Payments. It returns totals in cents and cannot make changes.
 
 The **Integrations** read permission grants `integration_setup` for [connection guidance](direct-connections.md). It exposes setup steps and field names only. It cannot view credentials, save a key or publish.
 
@@ -19,9 +19,24 @@ The browser cannot inspect installed software. A trusted local desktop agent can
 
 The desktop agent should report any failure without exposing credential contents. Use the app’s sign-in screen, unlock its credential store or use a protected remote MCP field if the native client is missing. A missing module, revoked key or empty tool list needs a permissions check, never a shared token. Remove old registrations from the app and revoke the key in Profile when retiring the connection. The helper’s protected local files live under `~/.execution-managment/<server-name>`.
 
+## Role defaults
+
+Personal tools follow each person's assigned role. This works for new teammates and existing accounts that have never had individual permissions saved. Each person still chooses whether to create a private key.
+
+| Role | Automatic personal MCP access |
+| --- | --- |
+| Member | Read tools for assigned modules, including personal mail when Inbox is enabled |
+| Manager | Member tools plus module writes such as creating contacts and moving deals |
+| Administrator | All personal tools, subject to feature availability and review requirements |
+| Custom | Exactly the selected tools, within the base role's eligibility and enabled modules |
+
+**Team → Roles → New role** starts from Member or Manager. Choose the base first, then modules, in-app AI actions and personal tools. For example, a booking coordinator could have Calendar with only private event creation and event search. Use **Clear tools** to create a role without MCP. Website tools, integration guidance and team requests require explicit selection for non-admins. Team and Settings stay admin-only.
+
+Assign the role from **Add member** or **Edit member**. Editing the role updates everyone assigned to it, including suspended accounts. Reassign everyone before deleting a role. A change to role assignment, module access or role tools disconnects affected keys. Members can create a new key from their profile if tools remain.
+
 ## Admin setup
 
-1. Open **Team → MCP access**, choose the member and select the individual tools their AI needs. Click **Save permissions**. Even an admin starts with zero personal tools. A member can use the tools for a module only if they also have that module. Website and team requests are independent delegations. The two analytics tools require administrator status.
+1. For an exception, open **Team → MCP access**, choose the member and click **Save permissions** after editing their selection. The individual override replaces automatic defaults. Custom roles set a hard limit. Reassigning someone keeps only the override tools allowed by their new role. Select **Follow role** to resume automatic updates. The two analytics tools require administrator status.
 2. Have the member open **Profile → Personal MCP** from their avatar, copy the endpoint and create a key. Only the member can issue their key. The app displays it once and retains a hash. Put it in the client's secure bearer credential field. Never put it in a prompt or a URL. Use HTTPS outside loopback. Use a client that supports custom bearer credentials, as an OAuth-only client cannot connect this way.
 3. Have the AI list tools. No business data needs to be opened for verification. Changes apply on the next request, even when a client caches the list. Refresh the list if new tools are missing.
 4. For existing installations, inventory integrations using the host's shared token. When ready, click **Disable shared token** under **Team → MCP access**. This disconnects shared integrations, including shared Studio MCP pairing. Remove the secret from the host to retire it permanently. The admin setup prompt that uses `workspace_context` and `propose_onboarding` requires the shared service connection. Personal keys never receive those tools.
@@ -47,7 +62,7 @@ Keep built-in API chat and CLI permissions off in **Team → Edit member** for m
 ## Disconnecting
 
 - **Revoke key** disconnects existing clients. The member can issue a replacement if permissions remain. Replacing a key also invalidates the previous one. Ordinary sign-out leaves the key working.
-- **Clear all → Save permissions** revokes the key and prevents another from being issued. Suspending or removing a member, changing email or role, or taking away module access clears their personal grants too. Revoking all sessions invalidates the key but preserves grants.
+- **Clear all → Save permissions** revokes the key and blocks new keys until an admin changes that override. Suspending, removing or changing a person's email disconnects their key and clears individual delegations. Restored accounts that followed a role continue to inherit its tools. Revoking sessions or resetting a password invalidates the key and preserves permissions.
 - The panel shows the last permitted tool requested and its time, including failed attempts at that tool. This is not a full activity history. Revocation cannot remove data already returned to the AI client or reverse completed writes.
 
 Cloudflare operators must apply migration `0028_member_mcp.sql` before deploying. The VM applies pending migrations at startup. The public sample does not issue personal keys.

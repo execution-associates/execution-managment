@@ -13,6 +13,7 @@ export type Section =
   | 'Team'
   | 'Settings'
 export interface Member {
+  customRoleId?: string
   id: string
   name: string
   email: string
@@ -186,6 +187,7 @@ export interface SetupProposal {
   questions: string[]
 }
 export interface Workspace {
+  customRoles?: import('./mcp-policy').CustomRole[]
   company: string
   setupComplete: boolean
   proposal?: SetupProposal

@@ -1,6 +1,15 @@
 import type { Member, Section } from './model'
 
-// Personal keys have no implicit tools. This list is separate from the service token.
+// Personal tools are independent of the service token.
+export type CustomRole = {
+  id: string
+  name: string
+  base: 'member' | 'manager'
+  access: Section[]
+  agentAccess: NonNullable<Member['agentAccess']>
+  tools: PersonalTool[]
+}
+export const roleNames = { admin: 'Administrator', manager: 'Manager', member: 'Member' }
 type Entry = {
   group: string
   mode: 'Read' | 'Write' | 'Review'
@@ -55,7 +64,7 @@ export const permissions = {
 } as const
 export type PersonalTool = keyof typeof permissions
 export const personalTools = Object.keys(permissions) as PersonalTool[]
-export function eligible(member: Member, tool: PersonalTool) {
+export function eligible(member: Pick<Member, 'role' | 'access' | 'active'>, tool: PersonalTool) {
   const item = permissions[tool]
   return (
     member.active &&
@@ -63,6 +72,9 @@ export function eligible(member: Member, tool: PersonalTool) {
   )
 }
 export type AccessInfo = {
+  inherited: boolean
+  roleName: string
+  defaults: PersonalTool[]
   version: string
   grants: PersonalTool[]
   connected: boolean
@@ -72,4 +84,25 @@ export type AccessInfo = {
   shared?: boolean
   sharedConfigured?: boolean
   pending?: { id: string; team: import('./agent-permissions').TeamAction }
+}
+
+export function roleTools(member: Member, roles: CustomRole[] = []) {
+  const custom = roles.find((r) => r.id === member.customRoleId)
+  return personalTools.filter((key) => {
+    if (!eligible(member, key)) return false
+    if (member.customRoleId) return custom?.base === member.role && custom.tools.includes(key)
+    if (member.role === 'admin') return true
+    const tool = permissions[key]
+    return !!tool.section && (tool.mode === 'Read' || member.role === 'manager')
+  })
+}
+
+export function assignRole(member: Member, role: CustomRole): Member {
+  return {
+    ...member,
+    customRoleId: role.id,
+    role: role.base,
+    access: role.access,
+    agentAccess: role.agentAccess,
+  }
 }

@@ -214,8 +214,8 @@ export default function Settings({
           </h2>
           {!hostedDemo && !demo && (
             <p>
-              <strong>Using your own AI app?</strong> Choose permissions under Team → MCP access, then connect
-              from Profile → Personal MCP. No local CLI is required.
+              <strong>Using your own AI app?</strong> Connect from Profile → Personal MCP.
+              Tools follow your role. Administrators can adjust them in Team → MCP access.
             </p>
           )}
           <AIConnections demo={demo} choose={openStudio} />
