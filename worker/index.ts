@@ -1,3 +1,4 @@
+import { zoomCallback, zoomRoute } from './zoom'
 import { drafts } from './mail-drafts'
 import { recovery, recoveryAdmin } from './recovery'
 import { archiveRoute } from './mail-import'
@@ -155,16 +156,34 @@ async function workspaceRoute(request: Request, env: Env, auth: AuthContext) {
     })
   )
     throw new HttpError(409, 'Use the contact or deal editor to change paged records. Refresh to continue.')
+  const kept = new Set(merged.events.map((event) => event.id))
+  const removed = base.events.filter((event) => !kept.has(event.id)).map((event) => event.id)
+  const condition = removed.length
+    ? {
+        sql: 'NOT EXISTS (SELECT 1 FROM zoom_meetings WHERE event_id IN (SELECT value FROM json_each(?)))',
+        params: [JSON.stringify(removed)],
+      }
+    : undefined
   const next = await writeWorkspace(env, auth.state, merged, {
+    condition,
     sessionHash: auth.sessionHash,
     retainSessionFor: auth.member.id,
   })
+  if (
+    !next &&
+    condition &&
+    (await env.DB.prepare('SELECT 1 FROM zoom_meetings WHERE event_id IN (SELECT value FROM json_each(?))')
+      .bind(...condition.params)
+      .first())
+  )
+    throw new HttpError(409, 'Cancel or unlink the Zoom meeting before removing this event.')
   if (!next) throw new HttpError(409, 'The workspace changed. Refresh and try again.')
   const member = merged.members.find((item) => item.id === auth.member.id && item.active)
   return json(await fullSnapshot(env, next, member ?? auth.member))
 }
 
 async function api(request: Request, env: Env, pathname: string, ctx?: ExecutionContext) {
+  if (pathname === '/api/zoom/callback') return zoomCallback(request, env)
   const voice = pathname.match(/^\/api\/voice\/(twilio|vonage)\/(answer|turn)$/)
   if (voice)
     return incomingVoice(request, env, voice[1] === 'twilio' ? 'twilio' : 'vonage', voice[2] === 'answer')
@@ -202,6 +221,7 @@ async function api(request: Request, env: Env, pathname: string, ctx?: Execution
   }
 
   const auth = await authenticate(request, env)
+  if (pathname === '/api/zoom') return zoomRoute(request, env, auth)
   if (pathname === '/api/mail/drafts') return drafts(request, env, auth)
   if (pathname === '/api/mail/recovery') return recoveryAdmin(request, env, auth)
   if (pathname.startsWith('/api/finance/')) return financeRoute(request, env, auth)

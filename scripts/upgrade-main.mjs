@@ -32,6 +32,7 @@ try {
     'e40c32de82d001f81d4e4fdd49f3acc0a862317d',
     '248f704b919f468ea6faa72f87460c7d85542bbf',
     '0281dca9efe857a8fe761b30c4560658660a99e1',
+    '5ce30928361093270c25fde89cbc8eed68d7affe',
   ]) {
     const folder = join(temp.path, revision)
     const data = join(folder, 'synthetic')
