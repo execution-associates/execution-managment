@@ -129,8 +129,9 @@ export function counterpart(message: Pick<Message, 'direction' | 'to' | 'from' |
  * original because replies go to the Reply-To address or sender.
  */
 export function threadKey(
-  message: Pick<Message, 'direction' | 'to' | 'from' | 'replyTo' | 'subject' | 'channel'>,
+  message: Pick<Message, 'direction' | 'to' | 'from' | 'replyTo' | 'subject' | 'channel' | 'threadRoot'>,
 ) {
+  if (message.threadRoot) return 'rfc822\n' + message.threadRoot
   if (message.channel === 'sms') return 'sms\n' + counterpart(message)
   return 'email\n' + baseSubject(message.subject) + '\n' + counterpart(message)
 }

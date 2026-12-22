@@ -26,7 +26,7 @@ import { type EmailMetadata, emailMetadata, hashEmail, maxEmailBytes } from './e
 const maxUpload = 20 * 1024 * 1024
 const prefix = 'workspace/'
 
-async function stageFile(env: Env, id: string, data: Blob | ArrayBuffer) {
+export async function stageFile(env: Env, id: string, data: Blob | ArrayBuffer) {
   const cleanupAfter = new Date(Date.now() + 30 * 60_000).toISOString()
   await env.DB.prepare('INSERT INTO file_cleanup (id, delete_after) VALUES (?, ?) ON CONFLICT(id) DO NOTHING')
     .bind(id, cleanupAfter)

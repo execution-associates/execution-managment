@@ -1,5 +1,6 @@
 import { drafts } from './mail-drafts'
 import { recovery, recoveryAdmin } from './recovery'
+import { archiveRoute } from './mail-import'
 import { importEmail } from './files'
 import { routeSettings } from './mail-routes'
 import { deviceRoute } from './mail-push'
@@ -222,6 +223,8 @@ async function api(request: Request, env: Env, pathname: string, ctx?: Execution
     return assistantRoute(request, env, auth)
   if (pathname === '/api/mail/routes' || pathname === '/api/mail/identities')
     return routeSettings(request, env, auth)
+  if (pathname === '/api/mail/import/archive' || pathname === '/api/mail/import/archive/check')
+    return archiveRoute(request, env, auth)
   if (pathname === '/api/mail/import') return importEmail(request, env, auth)
   if (pathname === '/api/mail/device') return deviceRoute(request, env, auth)
   if (pathname === '/api/mail' || pathname === '/api/mail/count') return mailboxRoute(request, env, auth)

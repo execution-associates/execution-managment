@@ -118,6 +118,11 @@ export interface FileEntry {
   createdAt: string
 }
 export interface Message {
+  flagged?: boolean
+  sourceFolders?: string[]
+  sourceRole?: string
+  mailFolder?: string
+  threadRoot?: string
   id: string
   memberId: string
   channel?: 'email' | 'sms'

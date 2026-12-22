@@ -1,4 +1,6 @@
-# Mail setup for v0.7.0
+# Mail setup for v0.7.0 and later
+
+For a full mailbox transfer, use the [v0.7.1 export and import workflow](mail-import.md) before switching mail routing.
 
 This release uses the same application and session system on Workers and VM installations. The Inbox web app needs an online connection. Existing passwords, invitations and sign-in continue to work.
 

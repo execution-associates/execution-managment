@@ -19,7 +19,7 @@ export function parseHeaderBlock(head: string) {
   return headers
 }
 
-function messageIds(value: string | undefined) {
+export function messageIds(value: string | undefined) {
   return (value?.match(/<[^<>\s]+>/g) ?? []).filter((id) => messageIdPattern.test(id))
 }
 
