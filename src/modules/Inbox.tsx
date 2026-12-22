@@ -46,7 +46,7 @@ const shortTime = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: 
 const maxSubjectLength = 200
 const maxBodyLength = 10_000
 
-type MailScope = 'messages' | 'all' | 'unread' | 'read' | 'sent'
+type MailScope = 'messages' | 'all' | 'unread' | 'read' | 'sent' | 'archive' | 'trash'
 const channels = [
   ['all', 'All messages', InboxIcon],
   ['email', 'Email', Mail],
@@ -61,7 +61,12 @@ const connections = [
   ['twilio', 'Send workflow texts. Route incoming texts to one member with a signed webhook.'],
   ['textlink', 'Send workflow texts from a connected device.'],
 ] as const
+import { formatMail } from '../mail-format'
+import { MailDevice } from './MailDevice'
 type ComposeDraft = {
+  from?: string
+  draftId?: string
+  formatted?: boolean
   gmail?: boolean
   to: string
   cc: string
@@ -129,6 +134,8 @@ export default function Inbox({
   const [search, setSearch] = useState('')
   const [saving, setSaving] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
+  const [drafts, showDrafts] = useState<ComposeDraft[]>()
+  const [preview, showPreview] = useState('')
   const [compose, setCompose] = useState<ComposeDraft | null>(null)
   const [opened, setOpened] = useState<OpenEmail>()
   const [chosen, setChosen] = useState<MailFile[]>([])
@@ -142,6 +149,13 @@ export default function Inbox({
   const sendPending = useRef(false)
   const attempts = useRef(new Map<string, string>())
   const signature = useSignature(demo, me.id)
+  const [identities, setIdentities] = useState<string[]>([])
+  useEffect(() => {
+    if (!demo)
+      void api<{ addresses: string[] }>('mail/identities')
+        .then((x) => setIdentities(x.addresses ?? []))
+        .catch(() => {})
+  }, [demo, me.id])
   const [editSignature, setEditSignature] = useState(false)
   // A message opened from its conversation that is on another page of the list.
   const [held, hold] = useState<Message>()
@@ -204,11 +218,17 @@ export default function Inbox({
     : mailbox.filter((message) => message.direction !== 'sent' && !message.read).length
   const query = search.trim().toLowerCase()
   const folder = mailbox.filter(
-    (message) => scope === 'messages' || (message.direction === 'sent') === (scope === 'sent'),
+    (message) =>
+      scope === 'archive' ||
+      scope === 'trash' ||
+      scope === 'messages' ||
+      (message.direction === 'sent') === (scope === 'sent'),
   )
   const matches = folder
     .filter(
       (message) =>
+        scope === 'archive' ||
+        scope === 'trash' ||
         scope === 'messages' ||
         scope === 'all' ||
         scope === 'sent' ||
@@ -233,7 +253,7 @@ export default function Inbox({
   const conversation = useConversation(message, mailbox, demo, data)
   const sent = message?.direction === 'sent'
   const sms = message?.channel === 'sms'
-  const original = !demo && !sent && !sms && message?.fileIds.includes(message.id)
+  const original = !demo && !sms && message?.fileIds.includes(message.id)
   const full = original && opened?.id === message.id ? opened : undefined
   const address = sent ? message?.to : message?.from
   const contact = useContactMatch(!sms && address ? bareAddress(address) : undefined, demo, data.contacts)
@@ -241,7 +261,7 @@ export default function Inbox({
   const hidden = sent ? ((message as MailMessage | undefined)?.bcc ?? []) : []
   const everyone =
     message && !sms && !message.workflow
-      ? replyAllRecipients(message, me.email, full ? [...full.to, ...full.cc] : [])
+      ? replyAllRecipients(message, me.email, full ? [...full.to, ...full.cc] : [], identities)
       : undefined
   const canReplyAll = Boolean(everyone?.cc.length)
   const provider =
@@ -303,7 +323,12 @@ export default function Inbox({
     const subject = source?.subject.trim() || '(No subject)'
     const received = Boolean(source && source.direction !== 'sent' && !source.workflow)
     const opened = received && full?.id === source?.id ? full : undefined
-    const blank = { cc: '', bcc: '', copies: false }
+    const blank = {
+      from: source && identities.includes(source.to) ? source.to : me.email,
+      cc: '',
+      bcc: '',
+      copies: false,
+    }
     if (mode === 'forward' && source) {
       // Bcc is never quoted. Only the recipients everyone on the original could see.
       const cc = [...((source as MailMessage).cc ?? []), ...(opened?.cc ?? [])]
@@ -340,7 +365,7 @@ export default function Inbox({
     }
     const recipients =
       mode === 'replyAll'
-        ? replyAllRecipients(source, me.email, opened ? [...opened.to, ...opened.cc] : [])
+        ? replyAllRecipients(source, me.email, opened ? [...opened.to, ...opened.cc] : [], identities)
         : { to: bareAddress(source.replyTo ?? source.from), cc: [] }
     setCompose({
       ...blank,
@@ -355,9 +380,59 @@ export default function Inbox({
     })
   }
 
+  async function move(id: string, move: string) {
+    try {
+      await api('mail', { id, move })
+      hold(undefined)
+      filter(scope)
+      await refresh()
+      notify(
+        move === 'purge'
+          ? 'Message permanently deleted'
+          : move === 'inbox'
+            ? 'Message restored'
+            : move === 'archive'
+              ? 'Message archived'
+              : 'Moved to Trash',
+      )
+    } catch (e) {
+      notify((e as Error).message)
+    }
+  }
+  async function listDrafts() {
+    try {
+      showDrafts((await api<{ drafts: ComposeDraft[] }>('mail/drafts')).drafts)
+    } catch (e) {
+      notify((e as Error).message)
+    }
+  }
+  async function saveDraft(form: HTMLFormElement) {
+    if (!compose || sending) return
+    if (chosen.length) {
+      setSendError('Drafts save text only. Remove attachments before saving and reattach before sending.')
+      return
+    }
+    setSending(true)
+    try {
+      const fields = new FormData(form)
+      await api('mail/drafts', {
+        ...compose,
+        forward: undefined,
+        id: compose.draftId || newId(),
+        ...Object.fromEntries(['to', 'cc', 'bcc', 'body', 'subject'].map((k) => [k, fields.get(k) || ''])),
+      })
+      closeComposer()
+      notify('Draft saved')
+    } catch (e) {
+      setSendError((e as Error).message)
+    } finally {
+      setSending(false)
+    }
+  }
   function closeComposer() {
     if (sendPending.current) return
     attempts.current.clear()
+    showPreview('')
     setCompose(null)
     setChosen([])
   }
@@ -403,7 +478,15 @@ export default function Inbox({
     setSending(true)
     try {
       const fileIds = await storeMailFiles(chosen, uploaded.current)
-      const fingerprint = JSON.stringify([to, subject, body, ...fileIds, copies])
+      const fingerprint = JSON.stringify([
+        compose?.formatted,
+        compose?.from,
+        to,
+        subject,
+        body,
+        ...fileIds,
+        copies,
+      ])
       const requestId = attempts.current.get(fingerprint) ?? newId()
       attempts.current.set(fingerprint, requestId)
       if (demo) {
@@ -426,6 +509,8 @@ export default function Inbox({
         }
       } else {
         const result = await api<{ ok: boolean }>('mail/send', {
+          from: gmail ? undefined : compose?.from,
+          formatted: !gmail && compose?.formatted,
           to,
           subject,
           body,
@@ -445,6 +530,10 @@ export default function Inbox({
       setSending(false)
     }
 
+    if (compose?.draftId)
+      await api('mail/drafts', { id: compose.draftId, remove: true }).catch(() =>
+        notify('Sent. Remove the saved draft manually.'),
+      )
     closeComposer()
     setChannel('email')
     setSearch('')
@@ -475,6 +564,7 @@ export default function Inbox({
                 <Plus size={15} /> Connect accounts
               </button>
             )}
+            {!demo && <MailDevice />}
             <button className="btn" onClick={() => setEditSignature(true)}>
               <Signature size={15} /> Signature
             </button>
@@ -520,6 +610,17 @@ export default function Inbox({
           <button aria-pressed={scope === 'sent'} onClick={() => filter('sent')}>
             Sent
           </button>
+          {!demo && (
+            <>
+              <button aria-pressed={scope === 'archive'} onClick={() => filter('archive')}>
+                Archive
+              </button>
+              <button aria-pressed={scope === 'trash'} onClick={() => filter('trash')}>
+                Trash
+              </button>
+              <button onClick={() => void listDrafts()}>Drafts</button>
+            </>
+          )}
         </div>
         <label className="work-search">
           <Search size={15} aria-hidden="true" />
@@ -564,7 +665,7 @@ export default function Inbox({
           </button>
         </div>
       )}
-      <div className="work-inbox-layout" aria-busy={reading}>
+      <div className={'work-inbox-layout' + (selected && message ? ' mail-reading' : '')} aria-busy={reading}>
         <section
           className="work-panel work-inbox-list"
           aria-label={
@@ -583,7 +684,10 @@ export default function Inbox({
                   className="work-inbox-row"
                   aria-pressed={thread.messages.some((entry) => entry.id === message?.id)}
                   aria-label={count > 1 ? `${address}, ${count} messages` : undefined}
-                  onClick={() => setSelected(item.id)}
+                  onClick={() => {
+                    setSelected(item.id)
+                    if (matchMedia('(max-width:740px)').matches) window.scrollTo(0, 0)
+                  }}
                 >
                   <span
                     className="work-inbox-avatar"
@@ -672,6 +776,9 @@ export default function Inbox({
 
         {message ? (
           <section className="work-panel work-inbox-message" aria-label="Message">
+            <button className="btn mail-back" onClick={() => setSelected('')}>
+              ← Back to messages
+            </button>
             <div className="work-toolbar">
               <div className="work-inline work-inline-wrap">
                 <span className="work-badge" data-tone={sms ? 'blue' : undefined}>
@@ -717,6 +824,35 @@ export default function Inbox({
                 </div>
               )}
             </div>
+            {!demo && !message.workflow && (
+              <div className="actions">
+                {scope === 'archive' || scope === 'trash' ? (
+                  <button className="btn small" onClick={() => void move(message.id, 'inbox')}>
+                    Restore
+                  </button>
+                ) : (
+                  <button className="btn small" onClick={() => void move(message.id, 'archive')}>
+                    Archive message
+                  </button>
+                )}
+                {scope === 'trash' && (
+                  <button
+                    className="btn small"
+                    onClick={() => {
+                      if (confirm('Permanently delete this message and its original from your mailbox?'))
+                        void move(message.id, 'purge')
+                    }}
+                  >
+                    Delete forever
+                  </button>
+                )}
+                {scope !== 'trash' && (
+                  <button className="btn small" onClick={() => void move(message.id, 'trash')}>
+                    Delete message
+                  </button>
+                )}
+              </div>
+            )}
             <h2>{sms ? 'Text message' : message.subject || '(No subject)'}</h2>
             <div className="work-inline">
               <span className="work-inbox-avatar" aria-hidden="true">
@@ -745,7 +881,12 @@ export default function Inbox({
                 setSelected(id)
               }}
             />
-            {original ? (
+            {(message as MailMessage).formatted ? (
+              <div
+                className="mail-formatted"
+                dangerouslySetInnerHTML={{ __html: formatMail(message.body) }}
+              />
+            ) : original ? (
               <MailReader key={message.id} message={message} opened={full} onOpen={setOpened} />
             ) : (
               <p className="work-inbox-message-body work-prewrap">
@@ -757,7 +898,7 @@ export default function Inbox({
                 <Paperclip size={15} aria-label="Attachments" />
                 {message.fileIds.map((id, index) => {
                   const file = data.files.find((item) => item.id === id)
-                  if (sent && !file)
+                  if (sent && !file && !original)
                     return (
                       <span className="work-small work-muted" key={id}>
                         Attachment unavailable in Files
@@ -838,6 +979,41 @@ export default function Inbox({
           onSaved={() => void reload()}
         />
       )}
+      {drafts && (
+        <Modal title="Saved drafts" onClose={() => showDrafts(undefined)}>
+          <div className="stack">
+            {!drafts.length && <p>No saved drafts.</p>}
+            {drafts.map((d) => (
+              <div className="actions" key={d.draftId}>
+                <button
+                  className="btn"
+                  onClick={() => {
+                    showDrafts(undefined)
+                    setSendError('')
+                    setChosen([])
+                    setCompose(d)
+                  }}
+                >
+                  {d.subject || 'Untitled'} · {d.to || 'No recipient'}
+                </button>
+                <button
+                  className="btn small"
+                  onClick={async () => {
+                    try {
+                      await api('mail/drafts', { id: d.draftId, remove: true })
+                      await listDrafts()
+                    } catch (e) {
+                      notify((e as Error).message)
+                    }
+                  }}
+                >
+                  Discard
+                </button>
+              </div>
+            ))}
+          </div>
+        </Modal>
+      )}
       {editSignature && (
         <SignatureDialog
           signature={signature.signature}
@@ -872,7 +1048,21 @@ export default function Inbox({
                 Sending as the workspace Gmail account. One recipient, plain text only. Replies go to Gmail.
               </p>
             )}
-            {me.email && !gmail && (
+            {!gmail && identities.length > 1 && (
+              <label className="field">
+                From
+                <select
+                  disabled={sending}
+                  value={compose.from || me.email}
+                  onChange={(e) => setCompose({ ...compose, from: e.target.value })}
+                >
+                  {identities.map((a) => (
+                    <option key={a}>{a}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {me.email && !gmail && identities.length <= 1 && (
               <p className="work-small">
                 <span className="work-muted">From</span> {me.email}
               </p>
@@ -935,6 +1125,75 @@ export default function Inbox({
                 readOnly={sending}
               />
             </label>
+            {!gmail && !demo && (
+              <>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={!!compose.formatted}
+                    onChange={(e) => {
+                      showPreview('')
+                      setCompose({ ...compose, formatted: e.target.checked })
+                    }}
+                  />{' '}
+                  Format as HTML
+                </label>
+                {compose.formatted && (
+                  <>
+                    <small>
+                      Use **bold**, __italic__, # heading or - bullet. A text version is included.
+                    </small>
+                    <div className="actions">
+                      {[
+                        ['Bold', '**'],
+                        ['Italic', '__'],
+                        ['Heading', '# '],
+                        ['Bullet', '- '],
+                      ].map(([label, mark]) => (
+                        <button
+                          type="button"
+                          key={label}
+                          className="btn small"
+                          onClick={(e) => {
+                            const area = e.currentTarget.form!.elements.namedItem(
+                              'body',
+                            ) as HTMLTextAreaElement
+                            const selection = area.value.slice(area.selectionStart, area.selectionEnd)
+                            area.setRangeText(
+                              mark + (selection || label) + (mark.endsWith(' ') ? '' : mark),
+                              area.selectionStart,
+                              area.selectionEnd,
+                              'select',
+                            )
+                            area.focus()
+                            showPreview('')
+                          }}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                      <button
+                        className="btn small"
+                        type="button"
+                        onClick={(e) =>
+                          showPreview(
+                            formatMail(String(new FormData(e.currentTarget.form!).get('body') || '')),
+                          )
+                        }
+                      >
+                        Preview HTML
+                      </button>
+                    </div>
+                    {!!preview && (
+                      <div
+                        className="card inset mail-formatted"
+                        dangerouslySetInnerHTML={{ __html: preview }}
+                      />
+                    )}
+                  </>
+                )}
+              </>
+            )}
             {compose.forward && (
               <p className="work-small work-muted">
                 {compose.forward.unopened
@@ -948,6 +1207,7 @@ export default function Inbox({
               <span>Message</span>
               <textarea
                 name="body"
+                onInput={() => showPreview('')}
                 defaultValue={compose.body}
                 rows={7}
                 maxLength={maxBodyLength}
@@ -986,6 +1246,16 @@ export default function Inbox({
               </p>
             )}
             <div className="modal-actions">
+              {!demo && (
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={sending}
+                  onClick={(e) => void saveDraft(e.currentTarget.form!)}
+                >
+                  Save draft
+                </button>
+              )}
               <button className="btn" type="button" disabled={sending} onClick={closeComposer}>
                 Cancel
               </button>

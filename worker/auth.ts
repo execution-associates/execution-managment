@@ -72,7 +72,7 @@ function deadline(start: string, seconds: number) {
   return new Date(Date.parse(start) + seconds * 1000).toISOString()
 }
 
-async function checkAttempts(env: Env, request: Request, email: string) {
+export async function checkAttempts(env: Env, request: Request, email: string) {
   const client = request.headers.get('CF-Connecting-IP') ?? 'unknown'
   const bucket = Math.floor(Date.now() / (15 * 60 * 1000))
   const key = await digest(email ? `${client}\n${email}` : client)
@@ -87,7 +87,7 @@ async function checkAttempts(env: Env, request: Request, email: string) {
     throw new HttpError(429, 'Too many sign-in attempts. Try again in 15 minutes.')
 }
 
-async function passphraseHash(passphrase: string, salt: string) {
+export async function passphraseHash(passphrase: string, salt: string) {
   const encoder = new TextEncoder()
   const key = await crypto.subtle.importKey('raw', encoder.encode(passphrase), 'PBKDF2', false, [
     'deriveBits',
@@ -105,6 +105,17 @@ interface Credential {
   passphrase_hash: string
 }
 
+export async function sessionResponse(
+  request: Request,
+  env: Env,
+  state: AuthContext['state'],
+  member: Member,
+  token: string,
+) {
+  return json(await fullSnapshot(env, state, member), 200, {
+    'Set-Cookie': cookie(request, env, token, sessionLifetime),
+  })
+}
 export async function login(request: Request, env: Env) {
   const input = await readJsonObject(request)
   // Accept the previous release's two-password form only with its original grant.
@@ -388,6 +399,10 @@ export async function pruneAuth(env: Env) {
   const bucket = Math.floor(Date.now() / (15 * 60 * 1000))
   await env.DB.batch([
     env.DB.prepare('DELETE FROM member_sessions WHERE expires_at < ? OR revoked_at < ?').bind(now, cutoff),
+    env.DB.prepare('DELETE FROM recovery_grants WHERE expires<=?').bind(Date.now()),
+    env.DB.prepare(
+      'DELETE FROM mail_devices WHERE NOT EXISTS(SELECT 1 FROM member_sessions WHERE token_hash=mail_devices.session_hash AND revoked_at IS NULL AND expires_at>?)',
+    ).bind(now),
     env.DB.prepare('DELETE FROM login_attempts WHERE bucket < ?').bind(bucket - 2),
   ])
 }

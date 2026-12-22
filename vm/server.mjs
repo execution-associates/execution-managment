@@ -27,6 +27,7 @@ const types = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript',
   '.css': 'text/css',
+  '.webmanifest': 'application/manifest+json',
   '.png': 'image/png',
   '.webp': 'image/webp',
   '.woff2': 'font/woff2',
@@ -120,6 +121,8 @@ const server = createServer(async (req, res) => {
     if (result.body) await pipeline(Readable.fromWeb(result.body), res)
     else res.end()
   } catch (error) {
+    // A navigation can cancel a streaming asset before the pipe is attached.
+    if (res.destroyed && (error.code === 'ERR_STREAM_UNABLE_TO_PIPE' || error.code === 'ERR_STREAM_PREMATURE_CLOSE')) return
     console.error('Request failed', error.name, error.code || '')
     if (!res.headersSent) res.writeHead(500)
     res.end()

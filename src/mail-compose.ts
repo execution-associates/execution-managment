@@ -10,6 +10,7 @@ export const signatureDelimiter = '-- '
 
 /** Extra fields kept on stored email entries. Bcc stays only in the sender's own Sent copy. */
 export interface MailMessage extends Message {
+  formatted?: boolean
   cc?: string[]
   bcc?: string[]
   /** The received message this one replies to, in the same member mailbox. */
@@ -172,10 +173,11 @@ export function replyAllRecipients(
   message: Pick<MailMessage, 'direction' | 'to' | 'from' | 'replyTo' | 'cc'>,
   me: string,
   visible: string[] = [],
+  identities: string[] = [],
 ) {
   const self = me.trim().toLowerCase()
   const to = counterpart(message)
-  const seen = new Set([self, to])
+  const seen = new Set([self, to, ...identities.map((a) => a.toLowerCase())])
   const cc: string[] = []
   for (const value of [message.direction === 'sent' ? '' : message.to, ...(message.cc ?? []), ...visible]) {
     const address = mailAddress(bareAddress(value))

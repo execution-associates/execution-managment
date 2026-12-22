@@ -1,0 +1,67 @@
+name: CRM
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: crm-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: ${{ matrix.target }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [vm, cloudflare, contracts]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # Upgrade tests run archived releases from this checkout.
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 26.7.0
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Check types, focused suites and historical upgrades
+        if: matrix.target == 'contracts'
+        run: |
+          npm run check
+          npm test
+          node scripts/upgrade-main.mjs
+      - name: Install Chromium
+        if: matrix.target != 'contracts'
+        run: npx --no-install playwright-core install --with-deps chromium
+      - name: Run browser journeys on ${{ matrix.target }}
+        if: matrix.target != 'contracts'
+        run: |
+          CHROME_PATH="$(node -p "require('playwright-core').chromium.executablePath()")"
+          export CHROME_PATH
+          if [ "${{ matrix.target }}" = vm ]; then
+            npm run pilot
+          else
+            npm run build:web
+            npx --no-install wrangler deploy --dry-run --outdir test-results/worker
+            export CRM_E2E_TARGET=cloudflare
+            node scripts/pilot-first-access.mjs
+            node scripts/pilot-mail.mjs
+            node scripts/pilot-team.mjs
+          fi
+
+  acceptance:
+    name: CRM acceptance
+    if: always()
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require every job to pass
+        run: test "${{ needs.verify.result }}" = success

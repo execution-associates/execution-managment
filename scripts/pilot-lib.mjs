@@ -39,27 +39,35 @@ export async function startPilot(extraEnv = {}) {
     ENVIRONMENT: 'development',
     DATA_DIR: dataDir,
   }
-  const child = spawn(process.execPath, ['build/server.mjs'], {
-    env,
-    windowsHide: true,
-    stdio: ['ignore', 'pipe', 'inherit'],
-  })
+  const stopWorker =
+    process.env.CRM_E2E_TARGET === 'cloudflare'
+      ? await (await import('./pilot-cloudflare.mjs')).cloudPilot(env)
+      : undefined
+  const child = stopWorker
+    ? undefined
+    : spawn(process.execPath, ['build/server.mjs'], {
+        env,
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'inherit'],
+      })
   let browser
   async function stop() {
     await browser?.close()
-    if (child.exitCode === null && child.signalCode === null) {
+    if (stopWorker) await stopWorker()
+    if (child && child.exitCode === null && child.signalCode === null) {
       child.kill()
       await once(child, 'exit')
     }
     await rm(dataDir, { recursive: true, force: true, maxRetries: 3 })
   }
   try {
-    await Promise.race([
-      once(child.stdout, 'data'),
-      once(child, 'exit').then(() => {
-        throw Error('VM exited')
-      }),
-    ])
+    if (child)
+      await Promise.race([
+        once(child.stdout, 'data'),
+        once(child, 'exit').then(() => {
+          throw Error('VM exited')
+        }),
+      ])
     assert.equal((await fetch(url + '/api/health')).status, 200)
     browser = await chromium.launch({ executablePath: process.env.CHROME_PATH, headless: true })
     const page = await browser.newPage({ viewport: { width: 1440, height: 920 } })

@@ -1,3 +1,6 @@
+import { routing, resolveMail } from './mail-routes'
+import { notifyMail } from './mail-push'
+import { requireAdmin } from './auth'
 import { bridgeSupportEmail } from './support-channels'
 import { recordWorkflowReply } from './automation'
 import { quotaSql, quotaArgs, usedBytes } from './storage-quota'
@@ -285,9 +288,7 @@ export async function downloadFile(request: Request, env: Env, auth: AuthContext
   const visible = canAccess(member, 'Files') && entry && (entry.shared || entry.ownerId === member.id)
   const mail =
     canAccess(member, 'Inbox') &&
-    (await env.DB.prepare('SELECT id FROM mailbox WHERE member_id=? AND sent=0 AND id=?')
-      .bind(member.id, id)
-      .first())
+    (await env.DB.prepare('SELECT id FROM mailbox WHERE member_id=? AND id=?').bind(member.id, id).first())
   if (!visible && !mail) throw new HttpError(404, 'File not found.')
   const file = await storedFile(env, id, entry?.ownerId ?? member.id, auth.state.revision)
   const range = fileRange(request.headers.get('Range'), file.size)
@@ -405,59 +406,139 @@ export async function receiveEmail(message: ForwardableEmailMessage, env: Env) {
   }
 }
 
-export async function storeInboundEmail(env: Env, metadata: EmailMetadata, raw: ArrayBuffer) {
-  const recipient = metadata.recipient.trim().toLowerCase()
-  const state = await readWorkspace(env)
-  const recipientMember = state?.workspace.members.find(
-    (member) => member.email.trim().toLowerCase() === recipient && canAccess(member, 'Inbox'),
+interface ArchivedMail {
+  memberId: string
+  sent: boolean
+  date: string
+  read: boolean
+  sessionHash: string
+  revision: number
+}
+
+export async function importEmail(req: Request, env: Env, auth: AuthContext) {
+  requireAdmin(auth)
+  if (req.method !== 'POST') throw new HttpError(405, 'Use POST.')
+  const h = req.headers
+  const memberId = h.get('X-Mail-Member') || ''
+  const direction = h.get('X-Mail-Direction')
+  if (!memberId || !['sent', 'received'].includes(direction ?? ''))
+    throw new HttpError(400, 'Choose a mailbox and direction.')
+  const raw = await readBody(req, maxEmailBytes)
+  const parsed = await PostalMime.parse(raw.slice(0, 128 * 1024), {
+    maxNestingDepth: 20,
+    maxPartCount: 200,
+    maxHeadersSize: 128 * 1024,
+  }).catch(() => {
+    throw new HttpError(400, 'Cannot parse this email. Check the original message headers.')
+  })
+  const date = new Date(h.get('X-Mail-Date') || parsed.date || '')
+  if (!raw.byteLength || !Number.isFinite(+date) || !parsed.from?.address)
+    throw new HttpError(400, 'An original message with sender and valid date is required.')
+  const to = parsed.to?.find((a) => 'address' in a)
+  const recipient = h.get('X-Mail-Recipient') || (to && 'address' in to ? to.address : '') || ''
+  if (!recipient && direction === 'sent') throw new HttpError(400, 'Supply the sent recipient.')
+  const saved = await storeInboundEmail(
+    env,
+    {
+      sender: parsed.from.address,
+      recipient,
+      subject: parsed.subject || '(No subject)',
+      contentType: '',
+      transferEncoding: '',
+    },
+    raw,
+    {
+      memberId,
+      sent: direction === 'sent',
+      date: date.toISOString(),
+      read: h.get('X-Mail-Read') !== '0',
+      sessionHash: auth.sessionHash,
+      revision: auth.state.revision,
+    },
   )
-  if (!recipientMember) throw new HttpError(404, 'Recipient mailbox is unavailable.')
-  const id = await digest(`${recipientMember.id}\n${await hashEmail(raw)}`)
-  const receivedAt = new Date().toISOString()
-  const file: FileEntry = {
-    id,
-    ownerId: recipientMember.id,
-    name: 'original-message.eml',
-    size: raw.byteLength,
-    type: 'message/rfc822',
-    shared: false,
-    createdAt: receivedAt,
-  }
-  const messageEntry: Message = {
-    id: file.id,
-    memberId: recipientMember.id,
-    from: metadata.sender,
-    to: recipient,
-    ...(await emailPreview(raw, metadata)),
-    createdAt: receivedAt,
-    read: false,
-    fileIds: [file.id],
-  }
+  return json({ imported: !!saved })
+}
+
+export async function storeInboundEmail(
+  env: Env,
+  metadata: EmailMetadata,
+  raw: ArrayBuffer,
+  history?: ArchivedMail,
+) {
+  const recipient = metadata.recipient.trim().toLowerCase()
+  const hash = await hashEmail(raw)
+  const createdAt = history?.date ?? new Date().toISOString()
+  const preview = await emailPreview(raw, metadata)
+  const sent = !!history?.sent
+  const read = sent || !!history?.read
+  const staged = new Set<string>()
   for (let attempt = 0; attempt < 4; attempt++) {
-    const current = await requireWorkspace(env)
-    if (await env.DB.prepare('SELECT id FROM mailbox WHERE id=?').bind(id).first()) return
-    const member = current.workspace.members.find(
-      (row) => row.id === recipientMember.id && row.email.trim().toLowerCase() === recipient,
-    )
-    if (!member || !canAccess(member, 'Inbox')) throw new HttpError(404, 'Recipient mailbox is unavailable.')
-    if ((await usedBytes(env, member.id)) + file.size > member.quotaGB * 1024 ** 3)
-      throw new HttpError(413, 'Recipient mailbox is full.')
-    if (attempt === 0) await stageFile(env, file.id, raw)
-    const next = await writeWorkspace(env, current, current.workspace, {
-      writes: (writeId) => [
-        insertFile(env, file, writeId, false),
-        clearCleanup(env, file.id, writeId),
-        env.DB.prepare(
-          'INSERT INTO mailbox(id,member_id,sent,is_read,message) SELECT ?,?,0,0,? WHERE EXISTS (SELECT 1 FROM workspace_state WHERE id=1 AND last_write=?)',
-        ).bind(id, member.id, JSON.stringify(messageEntry), writeId),
-        recordWorkflowReply(env, id, member.id, 'email', metadata.sender),
-      ],
-    })
-    if (next) {
-      if (env.SUPPORT_INBOX_EMAIL)
-        await bridgeSupportEmail(env, metadata, raw, messageEntry, (event) => receiveSupport(env, event))
-      return
+    const current = await readWorkspace(env)
+    if (!current) throw new HttpError(404, 'Recipient mailbox is unavailable.')
+    if (history && history.revision !== current.revision) throw new HttpError(409, 'Please retry the import.')
+    const members = current.workspace.members
+    const targets = history
+      ? members.filter((m) => m.id === history.memberId && canAccess(m, 'Inbox'))
+      : resolveMail(await routing(env), members, recipient)
+    if (!targets.length) throw new HttpError(404, 'Recipient mailbox is unavailable.')
+    const entries: { file: FileEntry; member: (typeof members)[number]; message: Message }[] = []
+    for (const member of targets) {
+      const id = await digest(member.id + '\n' + (sent ? 'sent\n' : '') + hash)
+      if (await env.DB.prepare('SELECT id FROM mailbox WHERE id=?').bind(id).first()) continue
+      if ((await usedBytes(env, member.id)) + raw.byteLength > member.quotaGB * 1024 ** 3)
+        throw new HttpError(413, 'Recipient mailbox is full.')
+      const file: FileEntry = {
+        id,
+        ownerId: member.id,
+        name: 'original-message.eml',
+        size: raw.byteLength,
+        type: 'message/rfc822',
+        shared: false,
+        createdAt,
+      }
+      const message: Message = {
+        id,
+        memberId: member.id,
+        from: metadata.sender,
+        to: recipient || member.email,
+        ...preview,
+        createdAt,
+        read,
+        fileIds: [id],
+        ...(sent ? { direction: 'sent' as const } : {}),
+      }
+      entries.push({ member, file, message })
     }
+    if (!entries.length) return false
+    for (const { file } of entries) {
+      if (!staged.has(file.id)) {
+        await stageFile(env, file.id, raw)
+        staged.add(file.id)
+      }
+    }
+    const next = await writeWorkspace(env, current, current.workspace, {
+      sessionHash: history?.sessionHash,
+      writes: (writeId) =>
+        entries.flatMap(({ file, member, message }) => [
+          insertFile(env, file, writeId, false),
+          clearCleanup(env, file.id, writeId),
+          env.DB.prepare(
+            'INSERT INTO mailbox(id,member_id,sent,is_read,message) SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM workspace_state WHERE id=1 AND last_write=?)',
+          ).bind(file.id, member.id, +sent, +read, JSON.stringify(message), writeId),
+          ...(history ? [] : [recordWorkflowReply(env, file.id, member.id, 'email', metadata.sender)]),
+        ]),
+    })
+    if (!next) continue
+    if (!history) {
+      await Promise.allSettled(
+        entries.map(({ member }) => notifyMail(env, member.id, member.email.trim().toLowerCase())),
+      )
+      if (env.SUPPORT_INBOX_EMAIL)
+        await bridgeSupportEmail(env, metadata, raw, entries[0].message, (event) =>
+          receiveSupport(env, event),
+        )
+    }
+    return true
   }
   throw new HttpError(409, 'The workspace changed. Retry inbound email delivery.')
 }

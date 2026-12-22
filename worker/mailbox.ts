@@ -58,9 +58,11 @@ async function signatureRoute(request: Request, env: Env, memberId: string, inpu
 
 // A conversation: this member's own messages with the same base subject and other party.
 async function threadRoute(env: Env, memberId: string, id: string) {
-  const anchor = await env.DB.prepare('SELECT is_read, message FROM mailbox WHERE id=? AND member_id=?')
+  const anchor = await env.DB.prepare(
+    'SELECT is_read, message, folder FROM mailbox WHERE id=? AND member_id=?',
+  )
     .bind(id, memberId)
-    .first<{ is_read: number; message: string }>()
+    .first<{ is_read: number; message: string; folder: string }>()
   if (!anchor) throw new HttpError(404, 'Message unavailable.')
   const first = JSON.parse(anchor.message) as Message
   const key = threadKey(first)
@@ -73,9 +75,9 @@ async function threadRoute(env: Env, memberId: string, id: string) {
     ? `${mailboxChannel}='sms'`
     : `${mailboxChannel}='email' AND instr(lower(json_extract(message,'$.subject')), ?) > 0`
   const { results } = await env.DB.prepare(
-    `SELECT is_read, message FROM mailbox WHERE member_id=? AND ${filter} ORDER BY position DESC LIMIT ${threadScan}`,
+    `SELECT is_read, message FROM mailbox WHERE member_id=? AND folder=? AND ${filter} ORDER BY position DESC LIMIT ${threadScan}`,
   )
-    .bind(...(sms ? [memberId] : [memberId, word]))
+    .bind(...(sms ? [memberId, anchor.folder] : [memberId, anchor.folder, word]))
     .all<{ is_read: number; message: string }>()
   const messages = results
     .map((row) => ({ ...(JSON.parse(row.message) as Message), read: !!row.is_read }))
@@ -119,6 +121,33 @@ export async function mailboxRoute(request: Request, env: Env, auth: AuthContext
     const input = await readJsonObject(request)
     if ('signature' in input) return signatureRoute(request, env, member.id, input)
     const id = requiredText(input.id, 'message', 100)
+    if (input.move === 'purge') {
+      const target = "EXISTS(SELECT 1 FROM mailbox WHERE id=? AND member_id=? AND folder='trash')"
+      const original =
+        "id=? AND owner_id=? AND media_type='message/rfc822' AND drive_shared IS NULL AND " + target
+      const [, , deleted] = await env.DB.batch([
+        env.DB.prepare(
+          'INSERT OR IGNORE INTO file_cleanup(id,delete_after) SELECT id,? FROM workspace_files WHERE ' +
+            original,
+        ).bind(new Date(Date.now() + 1800000).toISOString(), id, member.id, id, member.id),
+        env.DB.prepare('DELETE FROM workspace_files WHERE ' + original).bind(id, member.id, id, member.id),
+        env.DB.prepare("DELETE FROM mailbox WHERE id=? AND member_id=? AND folder='trash'").bind(
+          id,
+          member.id,
+        ),
+      ])
+      if (!deleted.meta.changes) throw new HttpError(404, 'Message unavailable.')
+      return json({ ok: true })
+    }
+    if (input.move !== undefined) {
+      if (!['archive', 'trash', 'inbox'].includes(String(input.move)) || typeof input.move !== 'string')
+        throw new HttpError(400, 'Invalid folder.')
+      const changed = await env.DB.prepare('UPDATE mailbox SET folder=? WHERE member_id=? AND id=?')
+        .bind(input.move, member.id, id)
+        .run()
+      if (!changed.meta.changes) throw new HttpError(404, 'Message unavailable.')
+      return json({ ok: true })
+    }
     if (typeof input.read !== 'boolean') throw new HttpError(400, 'Choose a read status.')
     const result = await env.DB.prepare('UPDATE mailbox SET is_read=? WHERE id=? AND member_id=? AND sent=0')
       .bind(input.read ? 1 : 0, id, member.id)
@@ -142,11 +171,12 @@ export async function mailboxRoute(request: Request, env: Env, auth: AuthContext
   if (
     !['all', 'email', 'sms'].includes(channel) ||
     search.length > 200 ||
-    !['all', 'messages', 'read', 'unread', 'sent'].includes(folder)
+    !['all', 'messages', 'read', 'unread', 'sent', 'archive', 'trash'].includes(folder)
   )
     throw new HttpError(400, 'Invalid mailbox filter.')
-  const filters = ['member_id=?']
-  const params: (number | string)[] = [member.id]
+  const stored = folder === 'archive' || folder === 'trash'
+  const filters = ['member_id=?', 'folder=?']
+  const params: (number | string)[] = [member.id, 'inbox']
   if (channel !== 'all') {
     filters.push(mailboxChannel + '=?')
     params.push(channel)
@@ -158,7 +188,8 @@ export async function mailboxRoute(request: Request, env: Env, auth: AuthContext
     .first<{ total: number }>()
   const unread = count?.total ?? 0
   if (url.pathname === '/api/mail/count') return json({ unread })
-  if (folder !== 'messages') {
+  if (stored) params[1] = folder
+  if (!stored && folder !== 'messages') {
     filters.push('sent=?')
     params.push(folder === 'sent' ? 1 : 0)
   }

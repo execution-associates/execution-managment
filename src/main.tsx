@@ -311,7 +311,7 @@ function App() {
   }, [demo, snapshot])
   useEffect(() => {
     if (checkout === 'success' || checkout === 'canceled') return
-    const onboarding = location.hash.startsWith('#invite=') || location.hash === '#first'
+    const onboarding = location.hash.startsWith('#access=') || location.hash.startsWith('#invite=') || location.hash === '#first'
     if (
       !onboarding &&
       (sessionStorage.getItem('execution-sample') === '1' ||
@@ -435,7 +435,7 @@ function App() {
             sessionStorage.removeItem('execution-sample')
             setDemo(false)
             setSnapshot(s)
-            if (!office) go('Overview')
+            if (!office) go(section==='Inbox'?'Inbox':'Overview')
           }}
           tryDemo={() => {
             explore()

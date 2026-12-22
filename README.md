@@ -61,7 +61,7 @@ Admins can reopen setup from Overview while the workspace has no pipeline. Setti
 
 When an invited administrator changes their own sign-in address, their passphrase still works with the new email. Other sessions end. When an administrator changes another member’s email, sign-in resets and any outstanding invitation expires. Issue a fresh invitation. The mailbox and files remain attached to that member, so create a separate account for a new employee.
 
-Mail routes to the exact address of an active member with Inbox access. The workspace supplies an application inbox and calendar. R2 stores bytes. No Google account, IMAP server or Google Calendar sync is created. Turning off a member revokes sessions and pending invitations. Existing records remain stored.
+Install [Mail](docs/mail-setup.md) to open Inbox directly. Mail routes to active Inbox members, with optional aliases, group delivery, domain aliases and a catch-all in Settings → Mail. The workspace supplies an application inbox and calendar. R2 stores bytes. No Google account, IMAP server or Google Calendar sync is created. Turning off a member revokes sessions and pending invitations. Existing records remain stored.
 
 ## Connect a preferred AI assistant
 

@@ -217,6 +217,7 @@ try {
   assert.equal((await fetch(url + '/api/inbound', { method: 'POST', body: mail, headers })).status, 204)
   await member.goto(url + '/#Inbox')
   await member.reload()
+  await member.locator('.work-inbox-row').first().click()
   await member.getByText('Mark read', { exact: true }).click()
   await member.getByText('Mark unread', { exact: true }).waitFor()
   const first = (await (await member.request.get(url + '/api/mail')).json()).messages[0]

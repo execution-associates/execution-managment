@@ -1,3 +1,8 @@
+import { drafts } from './mail-drafts'
+import { recovery, recoveryAdmin } from './recovery'
+import { importEmail } from './files'
+import { routeSettings } from './mail-routes'
+import { deviceRoute } from './mail-push'
 import { prepareMonthlyDrafts } from './recurring'
 import { financeRoute } from './finance'
 import { memberMcpRoute } from './member-mcp'
@@ -157,7 +162,7 @@ async function workspaceRoute(request: Request, env: Env, auth: AuthContext) {
   return json(await fullSnapshot(env, next, member ?? auth.member))
 }
 
-async function api(request: Request, env: Env, pathname: string) {
+async function api(request: Request, env: Env, pathname: string, ctx?: ExecutionContext) {
   const voice = pathname.match(/^\/api\/voice\/(twilio|vonage)\/(answer|turn)$/)
   if (voice)
     return incomingVoice(request, env, voice[1] === 'twilio' ? 'twilio' : 'vonage', voice[2] === 'answer')
@@ -182,6 +187,7 @@ async function api(request: Request, env: Env, pathname: string) {
     await env.DB.prepare('SELECT id FROM workspace_state WHERE id = 1').first()
     return json({ ok: true })
   }
+  if (pathname === '/api/recovery') return recovery(request, env, ctx)
   if (pathname === '/api/login') {
     if (request.method !== 'POST') throw new HttpError(405, 'Use POST.')
     return login(request, env)
@@ -192,6 +198,8 @@ async function api(request: Request, env: Env, pathname: string) {
   }
 
   const auth = await authenticate(request, env)
+  if (pathname === '/api/mail/drafts') return drafts(request, env, auth)
+  if (pathname === '/api/mail/recovery') return recoveryAdmin(request, env, auth)
   if (pathname.startsWith('/api/finance/')) return financeRoute(request, env, auth)
   if (pathname === '/api/mcp-access') return memberMcpRoute(request, env, auth)
   if (pathname === '/api/password') return changePassword(request, env, auth)
@@ -212,6 +220,10 @@ async function api(request: Request, env: Env, pathname: string) {
     return (await handleWebsite(request, env, auth)) ?? json({ error: 'Endpoint not found.' }, 404)
   if (pathname === '/api/assistant' || pathname.startsWith('/api/assistant/'))
     return assistantRoute(request, env, auth)
+  if (pathname === '/api/mail/routes' || pathname === '/api/mail/identities')
+    return routeSettings(request, env, auth)
+  if (pathname === '/api/mail/import') return importEmail(request, env, auth)
+  if (pathname === '/api/mail/device') return deviceRoute(request, env, auth)
   if (pathname === '/api/mail' || pathname === '/api/mail/count') return mailboxRoute(request, env, auth)
   if (pathname === '/api/mail/send') {
     if (request.method !== 'POST') throw new HttpError(405, 'Use POST.')
@@ -314,7 +326,8 @@ export default {
         })
       }
       if (pathname === '/mcp') return await handleMcp(request, env)
-      if (pathname === '/api' || pathname.startsWith('/api/')) return await api(request, env, pathname)
+      if (pathname === '/api' || pathname.startsWith('/api/'))
+        return await api(request, env, pathname, _context)
       return env.ASSETS ? await env.ASSETS.fetch(request) : new Response('Not found', { status: 404 })
     } catch (error) {
       if (error instanceof HttpError) return json({ error: error.message }, error.status)

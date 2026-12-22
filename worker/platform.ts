@@ -7,6 +7,10 @@ import { loadState, recordWrites, totals } from './records'
 export { canAccess } from './access'
 
 export interface Env extends AutomationEnv {
+  RECOVERY_FROM?: string
+  VAPID_PUBLIC_KEY?: string
+  VAPID_PRIVATE_KEY?: string
+  VAPID_SUBJECT?: string
   RUNTIME_HOST?: 'Cloudflare' | 'VM'
   DB: D1Database
   FILES: R2Bucket
@@ -221,6 +225,11 @@ function memberChanges(
   const retainedHash = retained && retainedMember?.active ? retained.hash : ''
   const writes = [
     ...resetAI,
+    ...['recovery_grants', 'recovery_addresses', 'mail_devices'].map((table) =>
+      env.DB.prepare(
+        'DELETE FROM ' + table + ' WHERE member_id IN (SELECT value FROM json_each(?)) ' + guarded,
+      ).bind(revoked, writeId),
+    ),
     env.DB.prepare(
       `UPDATE member_sessions SET revoked_at = ? WHERE revoked_at IS NULL
       AND token_hash != ? AND member_id IN (SELECT value FROM json_each(?)) ${guarded}`,

@@ -1,3 +1,5 @@
+import { formatMail } from '../src/mail-format'
+import { sendAs, routing } from './mail-routes'
 import { driveEntry, fileObject } from './file-catalog'
 import { attachmentLimit, attachmentName, maxMailBytes, maxMailFiles } from '../src/mail-attachments'
 import { checkRecipients, mailAddress, maxMailRecipients, type MailMessage } from '../src/mail-compose'
@@ -200,11 +202,21 @@ export async function sendMail(request: Request, env: Env, auth: AuthContext): P
   const domain = env.INBOX_SEND_DOMAIN?.trim().toLowerCase()
   if (!gmail && (!domain || !domainPattern.test(domain)))
     throw new HttpError(503, 'An inbox sending domain is required.')
-  const from = mailAddress(auth.member.email)?.toLowerCase()
-  if (!from || (!gmail && from.split('@')[1] !== domain)) {
+  const owner = mailAddress(auth.member.email)?.toLowerCase()
+  if (!owner || (!gmail && owner.split('@')[1] !== domain)) {
     throw new HttpError(403, 'Your inbox email address must belong to the configured sending domain.')
   }
 
+  const from = typeof input.from === 'string' ? input.from.trim().toLowerCase() : owner
+  if (from !== owner) {
+    const config = await routing(env)
+    if (
+      gmail ||
+      config.domain !== domain ||
+      !sendAs(config, auth.member, auth.state.workspace.members).includes(from)
+    )
+      throw new HttpError(403, 'You cannot send from this address.')
+  }
   const requestId = requiredText(input.requestId, 'send request ID', 36).toLowerCase()
   if (!uuid.test(requestId)) throw new HttpError(400, 'A UUID is required for the send request ID.')
   const recipients = checkRecipients(
@@ -239,6 +251,8 @@ export async function sendMail(request: Request, env: Env, auth: AuthContext): P
     throw new HttpError(400, 'Enter an email message of up to 10,000 characters.')
   }
 
+  const formatted = input.formatted === true
+  if (gmail && formatted) throw new HttpError(400, 'Choose Cloudflare for formatted email.')
   const memberId = auth.member.id
   const fileIds = attachmentIds(input.fileIds)
   if (gmail && (fileIds.length || replyToId))
@@ -248,7 +262,16 @@ export async function sendMail(request: Request, env: Env, auth: AuthContext): P
   // Copies and the reply link join the hash only when used, so older retries keep their hash.
   const extra = cc.length || bcc.length || replyToId ? [{ cc, bcc, replyToId: replyToId ?? null }] : []
   const payloadHash = await digest(
-    JSON.stringify([from, to, subject, body, ...fileIds, ...extra, ...(gmail ? [{ provider }] : [])]),
+    JSON.stringify([
+      from,
+      to,
+      subject,
+      body,
+      ...fileIds,
+      ...extra,
+      ...(formatted ? [{ formatted }] : []),
+      ...(gmail ? [{ provider }] : []),
+    ]),
   )
   const providerEnv = { ...env, EMAIL_FROM: from }
   let delivery = await findDelivery(env, memberId, requestId)
@@ -284,8 +307,8 @@ export async function sendMail(request: Request, env: Env, auth: AuthContext): P
         payloadHash,
         now,
         fileIds.length ? JSON.stringify(fileIds) : null,
-        ...authorizationArgs(auth, from, now),
-        attachments || gmail ? auth.state.revision : null,
+        ...authorizationArgs(auth, owner, now),
+        attachments || gmail || from !== owner ? auth.state.revision : null,
         auth.state.revision,
         memberId,
         now - hourMs,
@@ -305,6 +328,7 @@ export async function sendMail(request: Request, env: Env, auth: AuthContext): P
         subject,
         body,
         attachments,
+        ...(formatted ? { html: formatMail(body) } : {}),
       }
       if (cc.length) outbound.cc = cc
       if (bcc.length) outbound.bcc = bcc
@@ -337,7 +361,7 @@ export async function sendMail(request: Request, env: Env, auth: AuthContext): P
       .bind(confirmedAt, accepted.providerId, memberId, requestId)
       .run()
   } else {
-    await requireCurrentSender(env, auth, from)
+    await requireCurrentSender(env, auth, owner)
     delivery ??= await findDelivery(env, memberId, requestId)
     if (!delivery) {
       if (fileIds.length && (await requireWorkspace(env)).revision !== auth.state.revision)
@@ -361,12 +385,13 @@ export async function sendMail(request: Request, env: Env, auth: AuthContext): P
       ...(replyToId ? { replyToId } : {}),
       subject,
       body,
+      ...(formatted ? { formatted } : {}),
       read: true,
       fileIds,
       direction: 'sent',
       createdAt: new Date(confirmedAt ?? delivery.createdAt).toISOString(),
     },
-    from,
+    owner,
   )
   return json({ ok: true })
 }

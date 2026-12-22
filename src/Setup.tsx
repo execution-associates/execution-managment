@@ -1,3 +1,4 @@
+import { Recovery } from './Recovery'
 import { interview, staging } from './cutover'
 import { useState, type ReactNode } from 'react'
 import { ArrowLeft, ArrowRight, Bot, Check, ListChecks, RefreshCw, SquareDashed, Upload } from 'lucide-react'
@@ -103,12 +104,33 @@ export function Login({ onLogin, tryDemo }: { onLogin: (s: Snapshot) => void; tr
   const [token, setToken] = useState(() =>
     location.hash.startsWith('#invite=') ? location.hash.slice(8) : '',
   )
-  const [mode, setMode] = useState(token ? 'invite' : location.hash === '#first' ? 'first' : 'email')
+  const [mode, setMode] = useState(
+    location.hash.startsWith('#access=')
+      ? 'recovery'
+      : token
+        ? 'invite'
+        : location.hash === '#first'
+          ? 'first'
+          : 'email',
+  )
   const first = mode === 'first'
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [email, setEmail] = useState('')
   const [passphrase, setPass] = useState('')
+  if (mode === 'recovery')
+    return (
+      <Frame>
+        <Recovery
+          link={location.hash}
+          onLogin={onLogin}
+          back={() => {
+            history.replaceState(null, '', location.pathname)
+            setMode('email')
+          }}
+        />
+      </Frame>
+    )
   return (
     <Frame>
       <span className="kicker">Workspace access</span>
@@ -194,6 +216,11 @@ export function Login({ onLogin, tryDemo }: { onLogin: (s: Snapshot) => void; tr
           <ArrowRight />
         </button>
       </form>
+      {mode === 'email' && (
+        <button className="btn" onClick={() => setMode('recovery')}>
+          Email sign-in · Forgot password · Starter password
+        </button>
+      )}
       <div className="entry-links">
         {[
           ['email', 'Member sign in'],

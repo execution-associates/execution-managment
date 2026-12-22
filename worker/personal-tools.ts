@@ -188,7 +188,7 @@ export async function runPersonalTool(
       return view.files.map(({ id, name, size, createdAt }) => ({ id, name, size, createdAt }))
     case 'list_mail': {
       const rows = await env.DB.prepare(
-        'SELECT message FROM mailbox WHERE member_id=? ORDER BY position DESC LIMIT 100 OFFSET ?',
+        "SELECT message FROM mailbox WHERE member_id=? AND folder<>'trash' ORDER BY position DESC LIMIT 100 OFFSET ?",
       )
         .bind(member.id, offset)
         .all<{ message: string }>()
@@ -198,7 +198,7 @@ export async function runPersonalTool(
       })
     }
     case 'read_mail': {
-      const row = await env.DB.prepare('SELECT message FROM mailbox WHERE member_id=? AND id=?')
+      const row = await env.DB.prepare("SELECT message FROM mailbox WHERE member_id=? AND folder<>'trash' AND id=?")
         .bind(member.id, id())
         .first<{ message: string }>()
       if (!row) throw missing()

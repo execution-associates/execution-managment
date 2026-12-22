@@ -50,7 +50,9 @@ Terminate TLS at a reverse proxy and forward to `http://127.0.0.1:8787`. Preserv
 
 ## Mail for employees
 
-**Receiving.** Configure [Cloudflare Email Routing](https://developers.cloudflare.com/email-routing/email-workers/) to send messages to the main Worker. A catch-all on a dedicated domain enables automatic routing when a member is created. Unknown or inactive addresses are rejected. Individual routing rules also work and require updating when addresses change. Receiving is independent of outbound provider choice.
+For the installable app, per-device alerts, aliases, groups, recovery, starter passwords and mail imports, follow [Mail setup](docs/mail-setup.md).
+
+**Receiving.** Configure [Cloudflare Email Routing](https://developers.cloudflare.com/email-routing/email-workers/) to send messages to the main Worker. A catch-all on a dedicated domain enables automatic routing when a member is created. Unknown addresses are rejected unless an administrator chooses a catch-all in Settings → Mail. Individual routing rules also work and require updating when addresses change. Receiving is independent of outbound provider choice.
 
 **Receiving on a VM.** Use the included relay Worker as the routing destination. Set `INBOUND_EMAIL_URL` in the relay's `vars` to `https://crm.example.org/api/inbound`. Generate a separate, random 32+ character `INBOUND_EMAIL_SECRET` and add it to the VM environment. Restart the VM, then publish the relay and provide the same secret.
 
@@ -61,7 +63,7 @@ npx wrangler secret put INBOUND_EMAIL_SECRET --config relay/wrangler.jsonc
 
 The VM verifies the signed timestamp, envelope and message digest. Keep the server clock synchronized. Original messages remain private and count toward the member quota. Messages up to 3 MiB get a text preview of up to 10,000 characters when parsing succeeds. [Inbox](docs/inbox.md) opens the original for formatted reading and individual attachment downloads. Sending attachments requires Files access.
 
-**Sending.** Connect Cloudflare Email in Settings and set `INBOX_SEND_DOMAIN` to the exact verified domain, such as `staff.example.org`. This enables one-recipient plain-text messages from each eligible member's own address. The local guard allows 20 attempts per member per rolling hour. The provider's account and sending rules also apply. There is no bulk sending from the inbox.
+**Sending.** Connect Cloudflare Email in Settings and set `INBOX_SEND_DOMAIN` to the exact verified domain, such as `staff.example.org`. This enables plain text and formatted messages from each eligible member’s own address and permitted send-as identities. The local guard allows 20 attempts per member per rolling hour. The provider's account and sending rules also apply. There is no bulk sending from the inbox.
 
 **First delivery check.** Give new routing rules time to propagate before triggering a workflow. Test between two dedicated inboxes, verify receipt and reply to the original sender. Check [Cloudflare Email Activity](https://developers.cloudflare.com/email-service/observability/logs/) for any bounce. A failed first delivery can cause the address to appear on the [suppression list](https://developers.cloudflare.com/email-service/reference/troubleshooting/). Investigate the exact address and reason before retrying. Respect opt-outs and complaints. Provider changes can take time to take effect.
 
