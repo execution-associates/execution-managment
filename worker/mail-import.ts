@@ -98,7 +98,10 @@ export async function archiveRoute(request: Request, env: Env, auth: AuthContext
     return !!row
   }
   if (await existing()) return json({ imported: false })
-  const id = await digest('archive\n' + member.id + '\n' + source + '\n' + hash)
+  // Concurrent imports must not replace the same blob before the receipt decides
+  // which attempt wins. The losing blob stays in file_cleanup for the sweeper.
+  const attempt = crypto.randomUUID()
+  const id = await digest('archive\n' + member.id + '\n' + source + '\n' + hash + '\n' + attempt)
   const headers = parseHeaderBlock(new TextDecoder().decode(raw.slice(0, 128 * 1024)))
   if (!headers.size) throw new HttpError(400, 'No message headers. Check the export.')
   const root = ['references', 'in-reply-to', 'message-id'].flatMap((k) => messageIds(headers.get(k)))[0]
@@ -126,7 +129,6 @@ export async function archiveRoute(request: Request, env: Env, auth: AuthContext
     ...(m.sent ? { direction: 'sent' } : {}),
   }
   const folder = ['archive', 'trash', 'drafts', 'junk'].includes(m.role) ? m.role : 'inbox'
-  const attempt = crypto.randomUUID()
   const quota = member.quotaGB * 1024 ** 3
   if ((await usedBytes(env, member.id)) + raw.byteLength > quota)
     throw new HttpError(413, 'Recipient mailbox is full.')

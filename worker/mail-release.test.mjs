@@ -163,7 +163,19 @@ it('checks available quota before staging and counts concurrent replays only onc
     .run()
   expect((await push()).status).toBe(413)
   await sqlite.prepare("DELETE FROM workspace_files WHERE id='fixture'").run()
+  // Force both requests past the receipt check before either commits.
+  const staged = []
+  const ready = Promise.withResolvers()
+  const put = env.FILES.put.bind(env.FILES)
+  env.FILES.put = async (key, value) => {
+    staged.push(key)
+    if (staged.length === 2) ready.resolve()
+    await ready.promise
+    await put(key, value)
+  }
   const results = await Promise.all([push(), push()])
+  expect(new Set(staged).size).toBe(2)
+  expect((await sqlite.prepare('SELECT id FROM file_cleanup').all()).results).toHaveLength(1)
   const replies = await Promise.all(results.map((r) => r.json()))
   expect(replies.map((r) => r.imported).sort()).toEqual([false, true])
   const check = await ok(path + '/check', { memberId: 'a', keys: [] })
