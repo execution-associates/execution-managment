@@ -1,5 +1,9 @@
 ﻿# Updating an existing CRM
 
+## v0.7.1 Historical mailbox import
+
+Back up first. Apply `0036_mail_import.sql` on D1 before publishing the Worker and UI. VM startup migrates automatically. Follow the [mailbox transfer guide](mail-import.md) for the per-member export, dry run, quota check, resumable apply and verification. No additional service credentials are needed.
+
 ## v0.7.0 Mail app, routing and recovery
 
 From v0.6.0 apply `0035_mail_tools.sql` before updating the Worker. VM startup applies it automatically. Existing accounts continue to work. Follow the [mail rollout guide](mail-setup.md) for activation, private recovery addresses, notifications and historical imports.

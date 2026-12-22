@@ -372,6 +372,13 @@ export async function sendMail(request: Request, env: Env, auth: AuthContext): P
     confirmedAt = delivery.confirmedAt
   }
 
+  const root = replyToId
+    ? await env.DB.prepare(
+        "SELECT json_extract(message,'$.threadRoot') AS root FROM mailbox WHERE id=? AND member_id=?",
+      )
+        .bind(replyToId, memberId)
+        .first<{ root: string | null }>()
+    : null
   await saveSentMessage(
     env,
     {
@@ -383,6 +390,7 @@ export async function sendMail(request: Request, env: Env, auth: AuthContext): P
       ...(cc.length ? { cc } : {}),
       ...(bcc.length ? { bcc } : {}),
       ...(replyToId ? { replyToId } : {}),
+      ...(root?.root ? { threadRoot: root.root } : {}),
       subject,
       body,
       ...(formatted ? { formatted } : {}),

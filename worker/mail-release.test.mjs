@@ -1,6 +1,7 @@
 import { beforeEach, afterEach, it, expect, vi } from 'vitest'
 import { generateKeyPairSync, randomBytes } from 'node:crypto'
-import { mkdtempSync, rmSync, readFileSync, readdirSync } from 'node:fs'
+import { run as importMail } from '../scripts/import-mail.mjs'
+import { mkdirSync, writeFileSync, mkdtempSync, rmSync, readFileSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Miniflare } from 'miniflare'
@@ -98,6 +99,113 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true })
   vi.unstubAllGlobals()
 })
+const metaRow = {
+  memberId: 'a',
+  sourceId: 'mail-1',
+  role: 'archive',
+  folder: 'Archiv/東京',
+  folders: ['Clients'],
+  date: '2009-06-01T00:30:00+03:00',
+  direction: 'received',
+  read: false,
+  flagged: true,
+}
+const historical =
+  'Message-ID: <root@fixture.test>\r\nContent-Type: multipart/mixed; boundary=fixture\r\n' +
+  eml +
+  '\r\n--fixture\r\nContent-Type: text/plain\r\nContent-Disposition: attachment; filename="test.txt"\r\nContent-Transfer-Encoding: base64\r\n\r\naGVsbG8=\r\n--fixture--\r\n'
+async function archiveTest() {
+  const headers = (m) => ({ 'X-Mail-Metadata': encodeURIComponent(JSON.stringify(m)) })
+  const path = 'mail/import/archive'
+  const push = (m = metaRow, raw = historical, session = owner) => call(path, raw, session, headers(m))
+  expect((await push(metaRow, historical, staff)).status).toBe(403)
+  expect((await push({ ...metaRow, flagged: 0 })).status).toBe(400)
+  expect(await (await push()).json()).toEqual({ imported: true })
+  expect(await (await push()).json()).toEqual({ imported: false })
+  expect((await push(metaRow, historical + '!')).status).toBe(409)
+  const list = async (s) => (await ok('mail?channel=email&folder=' + s, undefined, staff)).messages
+  expect((await ok('mail?folders')).folders).toEqual([])
+  expect((await ok('mail?folders', undefined, staff)).folders).toContain(metaRow.folder)
+  const [record] = await list('source&label=Clients')
+  expect(record).toMatchObject({
+    mailFolder: 'archive',
+    createdAt: '2009-05-31T21:30:00.000Z',
+    flagged: true,
+    read: false,
+  })
+  expect(await (await call('files/' + record.id, undefined, staff)).text()).toBe(historical)
+  expect((await list('flagged'))[0].id).toBe(record.id)
+  await ok('mail', { id: record.id, flagged: false }, staff)
+  expect(await list('flagged')).toEqual([])
+  await ok(
+    path,
+    'References: <root@fixture.test>\r\nSubject: Different\r\n\r\nBody',
+    owner,
+    headers({ ...metaRow, sourceId: 'mail-2', role: 'drafts', direction: 'sent' }),
+  )
+  expect((await list('drafts'))[0].sourceRole).toBe('drafts')
+  expect((await ok('mail?thread=' + record.id, undefined, staff)).messages).toHaveLength(2)
+  expect((await call('mail?thread=' + record.id)).status).toBe(404)
+  for (const move of ['trash', 'purge']) await ok('mail', { id: record.id, move }, staff)
+  expect((await (await push()).json()).imported).toBe(false)
+  expect((await call('files/' + record.id, undefined, staff)).status).toBe(404)
+}
+it('preserves archived labels, flags, headers and dates with private idempotent receipts', archiveTest)
+it('checks available quota before staging and counts concurrent replays only once', async () => {
+  const path = 'mail/import/archive'
+  const headers = { 'X-Mail-Metadata': encodeURIComponent(JSON.stringify(metaRow)) }
+  const push = () => call(path, historical, owner, headers)
+  await sqlite
+    .prepare(
+      "INSERT INTO workspace_files(id,owner_id,name,media_type,size,created_at,drive_shared) VALUES('fixture','a','report','text/plain',?, ?,0)",
+    )
+    .bind(1024 ** 3, new Date().toISOString())
+    .run()
+  expect((await push()).status).toBe(413)
+  await sqlite.prepare("DELETE FROM workspace_files WHERE id='fixture'").run()
+  const results = await Promise.all([push(), push()])
+  const replies = await Promise.all(results.map((r) => r.json()))
+  expect(replies.map((r) => r.imported).sort()).toEqual([false, true])
+  const check = await ok(path + '/check', { memberId: 'a', keys: [] })
+  expect(check.used).toBe(Buffer.byteLength(historical))
+  expect((await call(path + '/check', { memberId: 'a', keys: [] }, staff)).status).toBe(403)
+  expect((await ok('mail?folder=archive', undefined, staff)).messages).toHaveLength(1)
+  expect(env.EMAIL.send).not.toHaveBeenCalled()
+})
+it('rehearses a CLI dry run, interrupted transfer and replay against the VM', async () => {
+  mkdirSync(join(dir, 'messages'))
+  const rows = [1, 2, 3].map((n) => ({ ...metaRow, sourceId: 'uid-' + n, file: 'messages/' + n + '.eml' }))
+  for (const row of rows) writeFileSync(join(dir, row.file), historical)
+  const manifest = join(dir, 'manifest.jsonl')
+  const save = () => writeFileSync(manifest, rows.map((r) => JSON.stringify(r)).join('\n'))
+  save()
+  let stop = true,
+    transfers = 0
+  vi.stubGlobal('fetch', async (address, options) => {
+    if (address.endsWith('/archive') && ++transfers === 2 && stop) return new Response(null, { status: 503 })
+    return runtime.fetch(new Request(address, options), env, {})
+  })
+  const run = (apply = true) =>
+    importMail([origin, dir, ...(apply ? ['--apply'] : [])], { CRM_ADMIN_TOKEN: env.ADMIN_TOKEN })
+  expect(await run(false)).toMatchObject({
+    newMessages: 3,
+    added: 0,
+    newBytes: Buffer.byteLength(historical) * 3,
+  })
+  expect(transfers).toBe(0)
+  await expect(run()).rejects.toThrow('Line 2')
+  stop = false
+  expect(await run()).toMatchObject({ previous: 1, added: 2 })
+  expect(await run()).toMatchObject({ previous: 3, added: 0 })
+  expect(transfers).toBe(4)
+  expect(env.EMAIL.send).not.toHaveBeenCalled()
+  rows[0].read = true
+  save()
+  await expect(run()).rejects.toThrow('changed after import')
+  rows[0].file = 'messages/../outside.eml'
+  save()
+  await expect(run()).rejects.toThrow('Line 1')
+})
 async function groups() {
   expect((await call('mail/routes', config, staff)).status).toBe(403)
   await ok('mail/routes', config)
@@ -166,6 +274,7 @@ it('runs delivery, send grants and recovery against local D1', async () => {
     }
     await seed(db)
     await groups()
+    await archiveTest()
     await magic()
   } finally {
     await mf.dispose()

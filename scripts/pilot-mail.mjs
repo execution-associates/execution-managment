@@ -44,6 +44,24 @@ try {
     data: 'From: test@outside.test\r\nTo: info@example.org\r\nSubject: Booking\r\nDate: Mon, 2 Jan 2023 10:00:00 +0000\r\n\r\nHi',
   })
   assert.equal(result.status(), 200)
+  const metadata = {
+    memberId: id,
+    sourceId: 'fixture-77',
+    role: 'other',
+    folder: 'Clients/Clients très importants/件名',
+    flagged: true,
+    read: true,
+    date: '2008-04-05T12:30:00Z',
+    direction: 'sent',
+  }
+  const archived = await page.request.post(url + '/api/mail/import/archive', {
+    headers: {
+      'Content-Type': 'message/rfc822',
+      'X-Mail-Metadata': encodeURIComponent(JSON.stringify(metadata)),
+    },
+    data: 'From: sam@example.org\r\nTo: client@outside.test\r\nSubject: Original contract\r\nMessage-ID: <receipt@example.org>\r\n\r\nHello',
+  })
+  assert.equal(archived.status(), 200)
   const phone = await browser.newPage({ viewport: { width: 375, height: 812 } })
   phone.setDefaultTimeout(7000)
   phone.on('pageerror', (e) => errors.push(e.message))
@@ -88,6 +106,13 @@ try {
   await click(phone, 'Drafts')
   await phone.getByRole('button', { name: /Hello.*a@outside/ }).click()
   assert.equal(await phone.locator('[name=body]').inputValue(), '**Hi**')
+  await phone.reload()
+  await phone.getByRole('combobox', { name: 'Imported mail' }).selectOption('path:' + metadata.folder)
+  await phone.locator('.work-inbox-row').filter({ hasText: 'Original contract' }).click()
+  await phone.getByText('Imported · ' + metadata.folder, { exact: true }).waitFor()
+  await fits()
+  await click(phone, 'Remove flag')
+  await phone.getByRole('button', { name: 'Flag message', exact: true }).waitFor()
   assert.deepEqual(errors, [])
   console.log(
     'Mail pilot passed. Routing, recovery, starter password, Inbox launch, worker registration, archive, HTML and drafts.',

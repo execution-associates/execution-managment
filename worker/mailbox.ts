@@ -65,6 +65,21 @@ async function threadRoute(env: Env, memberId: string, id: string) {
     .first<{ is_read: number; message: string; folder: string }>()
   if (!anchor) throw new HttpError(404, 'Message unavailable.')
   const first = JSON.parse(anchor.message) as Message
+  if (first.threadRoot) {
+    const { results } = await env.DB.prepare(
+      `SELECT message,is_read,folder FROM mailbox WHERE member_id=? AND json_extract(message,'$.threadRoot')=?
+      AND (folder='trash')=(?='trash') ORDER BY json_extract(message,'$.createdAt') DESC LIMIT ?`,
+    )
+      .bind(memberId, first.threadRoot, anchor.folder, threadLimit + 1)
+      .all<{ message: string; is_read: number; folder: string }>()
+    return json({
+      messages: results
+        .slice(0, threadLimit)
+        .reverse()
+        .map((r) => ({ ...JSON.parse(r.message), read: !!r.is_read, mailFolder: r.folder })),
+      truncated: results.length > threadLimit,
+    })
+  }
   const key = threadKey(first)
   // Narrow with the longest word of the base subject, then compare exact keys.
   const word = baseSubject(first.subject)
@@ -121,6 +136,15 @@ export async function mailboxRoute(request: Request, env: Env, auth: AuthContext
     const input = await readJsonObject(request)
     if ('signature' in input) return signatureRoute(request, env, member.id, input)
     const id = requiredText(input.id, 'message', 100)
+    if (typeof input.flagged === 'boolean') {
+      const result = await env.DB.prepare(
+        "UPDATE mailbox SET message=json_set(message,'$.flagged',json(?)) WHERE id=? AND member_id=?",
+      )
+        .bind(JSON.stringify(input.flagged), id, member.id)
+        .run()
+      if (!result.meta.changes) throw new HttpError(404, 'Message unavailable.')
+      return json({ ok: true })
+    }
     if (input.move === 'purge') {
       const target = "EXISTS(SELECT 1 FROM mailbox WHERE id=? AND member_id=? AND folder='trash')"
       const original =
@@ -158,6 +182,14 @@ export async function mailboxRoute(request: Request, env: Env, auth: AuthContext
   if (request.method !== 'GET') throw new HttpError(405, 'Use GET.')
   if (url.pathname === '/api/mail' && url.searchParams.has('signature'))
     return signatureRoute(request, env, member.id)
+  if (url.pathname === '/api/mail' && url.searchParams.has('folders')) {
+    const { results } = await env.DB.prepare(
+      'SELECT DISTINCT label FROM mail_import_labels WHERE member_id=? ORDER BY label COLLATE NOCASE',
+    )
+      .bind(member.id)
+      .all<{ label: string }>()
+    return json({ folders: results.map((r) => r.label) })
+  }
   const thread = url.searchParams.get('thread')
   if (url.pathname === '/api/mail' && thread !== null) {
     if (!/^[\w:.-]{1,100}$/.test(thread)) throw new HttpError(400, 'Invalid message.')
@@ -171,10 +203,22 @@ export async function mailboxRoute(request: Request, env: Env, auth: AuthContext
   if (
     !['all', 'email', 'sms'].includes(channel) ||
     search.length > 200 ||
-    !['all', 'messages', 'read', 'unread', 'sent', 'archive', 'trash'].includes(folder)
+    ![
+      'all',
+      'messages',
+      'read',
+      'unread',
+      'sent',
+      'archive',
+      'trash',
+      'flagged',
+      'source',
+      'drafts',
+      'junk',
+    ].includes(folder)
   )
     throw new HttpError(400, 'Invalid mailbox filter.')
-  const stored = folder === 'archive' || folder === 'trash'
+  const stored = ['archive', 'trash', 'drafts', 'junk', 'source', 'flagged'].includes(folder)
   const filters = ['member_id=?', 'folder=?']
   const params: (number | string)[] = [member.id, 'inbox']
   if (channel !== 'all') {
@@ -188,7 +232,16 @@ export async function mailboxRoute(request: Request, env: Env, auth: AuthContext
     .first<{ total: number }>()
   const unread = count?.total ?? 0
   if (url.pathname === '/api/mail/count') return json({ unread })
-  if (stored) params[1] = folder
+  if (folder === 'source' || folder === 'flagged') {
+    filters.splice(1, 1)
+    params.splice(1, 1)
+    if (folder === 'source') {
+      const label = url.searchParams.get('label')
+      if (!label || label.length > 512) throw new HttpError(400, 'Choose a source folder.')
+      filters.push('id IN (SELECT message_id FROM mail_import_labels WHERE member_id=? AND label=?)')
+      params.push(member.id, label)
+    } else filters.push("folder!='trash' AND json_extract(message,'$.flagged')=1")
+  } else if (stored) params[1] = folder
   if (!stored && folder !== 'messages') {
     filters.push('sent=?')
     params.push(folder === 'sent' ? 1 : 0)
@@ -204,7 +257,7 @@ export async function mailboxRoute(request: Request, env: Env, auth: AuthContext
     filters.push(searchFilter(fields, search, params))
   }
   const key = unified ? `${receivedAt} || printf('m%020d',position)` : 'position'
-  let feed = `SELECT ${key} AS sort_key, is_read, message FROM mailbox WHERE ${filters.join(' AND ')}`
+  let feed = `SELECT ${key} AS sort_key, is_read, json_set(message,'$.mailFolder',folder) AS message FROM mailbox WHERE ${filters.join(' AND ')}`
 
   // Outbox entries belong to the company. Never include them in a team member's private mailbox.
   if (unified && member.role === 'admin' && (folder === 'messages' || folder === 'sent')) {

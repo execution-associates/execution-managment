@@ -46,7 +46,18 @@ const shortTime = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: 
 const maxSubjectLength = 200
 const maxBodyLength = 10_000
 
-type MailScope = 'messages' | 'all' | 'unread' | 'read' | 'sent' | 'archive' | 'trash'
+type MailScope =
+  | 'messages'
+  | 'all'
+  | 'unread'
+  | 'read'
+  | 'sent'
+  | 'archive'
+  | 'trash'
+  | 'source'
+  | 'flagged'
+  | 'drafts'
+  | 'junk'
 const channels = [
   ['all', 'All messages', InboxIcon],
   ['email', 'Email', Mail],
@@ -128,6 +139,20 @@ export default function Inbox({
   openId,
 }: PageProps & { openId?: string }) {
   const [selected, setSelected] = useState(openId ?? '')
+  const [sourceLabel, setSourceLabel] = useState('')
+  const [sourceLabels, setSourceLabels] = useState<string[]>([])
+  useEffect(() => {
+    if (demo) return
+    let active = true
+    api<{ folders: string[] }>('mail?folders')
+      .then((r) => {
+        if (active) setSourceLabels(r.folders ?? [])
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [demo, me.id])
   const [scope, setScope] = useState<MailScope>('messages')
   const [channel, setChannel] = useState<Channel>('all')
   const [connect, setConnect] = useState<Provider | 'choose'>()
@@ -182,6 +207,7 @@ export default function Inbox({
   useEffect(() => {
     if (demo) return
     const params = new URLSearchParams({ folder: scope, channel, search })
+    if (scope === 'source') params.set('label', sourceLabel)
     const position = before.at(-1)
     if (position) params.set('before', String(position))
     load(true)
@@ -208,7 +234,7 @@ export default function Inbox({
       active = false
       clearTimeout(timer)
     }
-  }, [data, scope, channel, search, before, demo])
+  }, [data, scope, channel, search, before, demo, sourceLabel])
   const mailbox = (demo ? data.messages : page.messages).filter(
     (message) =>
       message.memberId === me.id && (channel === 'all' || (message.channel ?? 'email') === channel),
@@ -217,16 +243,19 @@ export default function Inbox({
     ? page.unread
     : mailbox.filter((message) => message.direction !== 'sent' && !message.read).length
   const query = search.trim().toLowerCase()
-  const folder = mailbox.filter(
-    (message) =>
-      scope === 'archive' ||
-      scope === 'trash' ||
-      scope === 'messages' ||
-      (message.direction === 'sent') === (scope === 'sent'),
-  )
+  const folder = !demo
+    ? mailbox
+    : mailbox.filter(
+        (message) =>
+          scope === 'archive' ||
+          scope === 'trash' ||
+          scope === 'messages' ||
+          (message.direction === 'sent') === (scope === 'sent'),
+      )
   const matches = folder
     .filter(
       (message) =>
+        !demo ||
         scope === 'archive' ||
         scope === 'trash' ||
         scope === 'messages' ||
@@ -251,6 +280,7 @@ export default function Inbox({
     (held && held.id === selected ? held : undefined) ??
     threads[0]?.latest
   const conversation = useConversation(message, mailbox, demo, data)
+  const currentFolder = message?.mailFolder ?? scope
   const sent = message?.direction === 'sent'
   const sms = message?.channel === 'sms'
   const original = !demo && !sms && message?.fileIds.includes(message.id)
@@ -619,9 +649,46 @@ export default function Inbox({
                 Trash
               </button>
               <button onClick={() => void listDrafts()}>Drafts</button>
+              <button aria-pressed={scope === 'flagged'} onClick={() => filter('flagged')}>
+                Flagged
+              </button>
             </>
           )}
         </div>
+        {!demo && sourceLabels.length > 0 && (
+          <label className="work-inline">
+            Imported mail
+            <select
+              style={{ minWidth: 0, maxWidth: '100%' }}
+              aria-label="Imported mail"
+              value={
+                scope === 'source'
+                  ? 'path:' + sourceLabel
+                  : scope === 'drafts' || scope === 'junk'
+                    ? scope
+                    : ''
+              }
+              onChange={(event) => {
+                const v = event.target.value
+                if (v.startsWith('path:')) {
+                  setSourceLabel(v.slice(5))
+                  filter('source')
+                } else filter(v === 'junk' || v === 'drafts' ? v : 'messages')
+              }}
+            >
+              <option value="">Choose an original folder</option>
+              <option value="drafts">Historical drafts</option>
+              <option value="junk">Junk</option>
+              <optgroup label="Original folders">
+                {sourceLabels.map((label) => (
+                  <option key={label} value={'path:' + label}>
+                    {label}
+                  </option>
+                ))}
+              </optgroup>
+            </select>
+          </label>
+        )}
         <label className="work-search">
           <Search size={15} aria-hidden="true" />
           <input
@@ -699,7 +766,8 @@ export default function Inbox({
                   </span>
                   <span className="work-inbox-summary">
                     <strong className="work-truncate" title={address}>
-                      {recipient ? 'To ' : ''}
+                      {item.flagged && <span aria-label="Flagged">⚑ </span>}
+                      {item.sourceRole === 'drafts' ? 'Draft · ' : recipient ? 'To ' : ''}
                       {address}
                     </strong>
                     <span className="work-truncate">
@@ -826,7 +894,22 @@ export default function Inbox({
             </div>
             {!demo && !message.workflow && (
               <div className="actions">
-                {scope === 'archive' || scope === 'trash' ? (
+                <button
+                  className="btn small"
+                  aria-pressed={!!message.flagged}
+                  onClick={async () => {
+                    try {
+                      await api('mail', { id: message.id, flagged: !message.flagged })
+                      hold(undefined)
+                      await refresh()
+                    } catch (e) {
+                      notify((e as Error).message)
+                    }
+                  }}
+                >
+                  {message.flagged ? 'Remove flag' : 'Flag message'}
+                </button>
+                {currentFolder === 'archive' || currentFolder === 'trash' ? (
                   <button className="btn small" onClick={() => void move(message.id, 'inbox')}>
                     Restore
                   </button>
@@ -835,7 +918,7 @@ export default function Inbox({
                     Archive message
                   </button>
                 )}
-                {scope === 'trash' && (
+                {currentFolder === 'trash' && (
                   <button
                     className="btn small"
                     onClick={() => {
@@ -846,11 +929,17 @@ export default function Inbox({
                     Delete forever
                   </button>
                 )}
-                {scope !== 'trash' && (
+                {currentFolder !== 'trash' && (
                   <button className="btn small" onClick={() => void move(message.id, 'trash')}>
                     Delete message
                   </button>
                 )}
+              </div>
+            )}
+            {message.sourceFolders && (
+              <div className="work-small" style={{ overflowWrap: 'anywhere' }}>
+                {message.sourceRole === 'drafts' ? 'Historical draft · Never sent' : 'Imported'} ·{' '}
+                {message.sourceFolders.join(' · ')}
               </div>
             )}
             <h2>{sms ? 'Text message' : message.subject || '(No subject)'}</h2>
