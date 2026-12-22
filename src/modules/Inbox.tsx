@@ -434,6 +434,11 @@ export default function Inbox({
 
   function filter(next: typeof scope) {
     if (compose) minimize(true)
+    // Never offer actions on the previous folder while the new one loads.
+    if (!demo) {
+      setPage((prev) => ({ ...prev, messages: [], next: null }))
+      load(true)
+    }
     cursor([])
     hold(undefined)
     setScope(next)
