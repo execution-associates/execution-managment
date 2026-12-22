@@ -1,5 +1,9 @@
 ﻿# Updating an existing CRM
 
+## v0.7.0 Mail app, routing and recovery
+
+From v0.6.0 apply `0034_mail_tools.sql` before updating the Worker. VM startup applies it automatically. Existing accounts continue to work. Follow the [mail rollout guide](mail-setup.md) for activation, private recovery addresses, notifications and historical imports.
+
 ## v0.6.0 resumable Files and storage adoption
 
 Back up the database and storage together. Pause writes during rollout. Apply migration 0033 before starting the new Worker. VM startup applies the migration. It transfers Drive visibility from the workspace document to indexed file rows and leaves mail originals and finance receipts outside Drive. Rolling back to an older server also requires restoring a matching database backup. Check owner and team counts through the paginated Files API, download a private file and verify the scheduler. Existing installations need no adoption step.

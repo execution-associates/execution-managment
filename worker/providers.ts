@@ -2,6 +2,7 @@ import { sendGmail } from './gmail'
 import { equalDigest, readBody, toHex } from './http'
 
 interface OutboundEmail {
+  html?:string
   cc?: string[]
   bcc?: string[]
   from: string
@@ -64,6 +65,7 @@ export function supportsEmailCopies(provider: MessageProvider) {
   return provider === 'cloudflare'
 }
 interface OutboundMessage {
+  html?:string
   cc?: string[]
   bcc?: string[]
   headers?: Record<string, string>
@@ -274,6 +276,7 @@ export async function sendMessage(
       ...(message.bcc?.length ? { bcc: message.bcc } : {}),
       subject: message.subject,
       text: message.body,
+      ...(message.html?{html:message.html}:{}),
       ...(headers ? { headers } : {}),
       ...(message.attachments?.length ? { attachments: message.attachments } : {}),
     }

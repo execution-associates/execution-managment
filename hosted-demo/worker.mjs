@@ -152,7 +152,7 @@ export default {
       return res
     }
     if (
-      /^\/api\/(?:login|invites|members|inbound|checkout|twilio|stripe|unsubscribe|mail\/send|providers\/(?!status)|assistant\/connection|website\/read|support\/)/.test(
+      /^\/api\/(?:login|invites|members|inbound|checkout|twilio|stripe|unsubscribe|recovery|mail\/(?:send|recovery|device|import|routes)|providers\/(?!status)|assistant\/connection|website\/read|support\/)/.test(
         path,
       ) ||
       path === '/api/mcp-access' ||

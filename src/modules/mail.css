@@ -138,6 +138,65 @@
 .mail-thread-item[aria-current='true'] {
   border-left-color: var(--gold);
 }
+.mail-back {
+  display: none !important;
+}
+@media (max-width: 740px) {
+  .inbox-page .work-inbox-layout:not(.mail-reading) .work-inbox-message,
+  .inbox-page .mail-reading .work-inbox-list {
+    display: none;
+  }
+  .inbox-page .work-inbox-layout {
+    display: block;
+    min-width: 0;
+  }
+  .inbox-page .work-inbox-row {
+    min-height: 72px;
+  }
+  .inbox-page .work-inbox-list {
+    max-height: none;
+  }
+  .inbox-page .work-inbox-message {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .inbox-page .work-tabs {
+    overflow-x: auto;
+    max-width: 100%;
+    flex-wrap: nowrap;
+  }
+  .inbox-page .work-tabs button,
+  .inbox-page .btn {
+    min-height: 44px;
+    flex-shrink: 0;
+  }
+  .mail-back {
+    display: inline-flex !important;
+    margin: 8px;
+  }
+  .inbox-page .modal:has(.work-inbox-compose) {
+    width: 100%;
+    height: 100dvh;
+    max-width: none;
+    max-height: 100dvh;
+    border-radius: 0;
+    margin: 0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .work-inbox-compose :is(input, textarea, select),
+  .inbox-page input {
+    font-size: 16px;
+  }
+  .work-inbox-compose textarea {
+    min-height: 30dvh;
+  }
+  .work-inbox-compose .modal-actions {
+    flex-wrap: wrap;
+  }
+  .inbox-page:has(.mail-reading) > :is(.inbox-channels, .work-toolbar) {
+    display: none;
+  }
+}
 .mail-thread-meta {
   display: flex;
   justify-content: space-between;

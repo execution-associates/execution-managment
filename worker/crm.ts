@@ -31,7 +31,7 @@ async function timeline(env: Env, auth: AuthContext, contact: Contact) {
       email = contact.email.toLowerCase().trim()
     const other = "CASE WHEN sent=1 THEN json_extract(message,'$.to') ELSE json_extract(message,'$.from') END"
     const list = await env.DB.prepare(
-      "SELECT message,is_read FROM mailbox WHERE member_id=? AND ((?<>'' AND lower(" +
+      "SELECT message,is_read FROM mailbox WHERE member_id=? AND folder<>'trash' AND ((?<>'' AND lower(" +
         other +
         ")=?) OR (?<>'' AND replace(" +
         other +

@@ -1,5 +1,7 @@
 # Inbox, contacts and attachments
 
+See [Mail setup](mail-setup.md) for the installable app, device alerts, aliases and groups, personal recovery, drafts, HTML compose, Trash and historical imports.
+
 Set up the [Cloudflare sending domain and mail routing](../DEPLOYMENT.md) first. The Inbox uses the signed-in member’s address. Each email has one **To** address and can add people in **Cc** and **Bcc**, up to 20 recipients in total. Plain-text sends, replies and forwards all use the same limit of 20 attempts per member per rolling hour. Cloudflare’s account limits also apply.
 
 ## Gmail sending

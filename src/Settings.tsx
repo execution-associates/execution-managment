@@ -22,6 +22,7 @@ import { checkoutLinkUsable, type PageProps } from './model'
 import { searchDestination } from './workspace-search'
 import { api, CopyButton, Field, FormActions, Modal, PageHeader, money } from './ui'
 import { names, type Provider, type Status } from './providers'
+import MailSettings from './MailSettings'
 import Diagnostics from './Diagnostics'
 import { AIConnections, hostedDemo, type Connection } from './AIConnections'
 import { AgentInstructions } from './Setup'
@@ -56,6 +57,7 @@ export default function Settings({
   demo,
   setup,
   openStudio,
+  refresh,
   openId,
 }: PageProps & {
   setup: () => void
@@ -104,12 +106,19 @@ export default function Settings({
     <>
       <PageHeader title="Settings" description="Manage your workspace and connected services." />
       <div className="tabs">
-        {['General', 'Integrations', 'AI agents', 'Diagnostics'].map((t) => (
+        {['General', 'Integrations', 'Mail', 'AI agents', 'Diagnostics'].map((t) => (
           <button key={t} className={t === tab ? 'selected' : ''} onClick={() => change(t)}>
             {t}
           </button>
         ))}
       </div>
+      {tab === 'Mail' &&
+        me.role === 'admin' &&
+        (demo || hostedDemo ? (
+          <p>Mail routing and recovery are available in your own installation.</p>
+        ) : (
+          <MailSettings data={data} me={me} notify={notify} refresh={refresh} />
+        ))}
       {tab === 'Diagnostics' && me.role === 'admin' && <Diagnostics demo={demo} />}
       {tab === 'General' && (
         <div className="settings-stack">
