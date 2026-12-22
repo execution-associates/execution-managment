@@ -10,16 +10,20 @@ Admins can [connect Gmail](direct-connections.md#send-with-gmail) using send-onl
 
 ## Read and forward
 
-1. Choose **Inbox → Email**, then select a message. Search covers addresses, subjects and the stored text preview. The message list also includes sent messages. Choose **Incoming** to focus on received mail.
-2. Select **Read full email & attachments** for a received message with an original. The browser reads your private email file on demand. Use **Show plain text** or **Show HTML** to switch views when available. The formatted view keeps basic headings, emphasis, lists, tables and web links. It strips sender styles, forms and scripts, skips images and displays link destinations. Check a link’s host before opening it.
+1. **Inbox** shows received mail and texts. The number beside Inbox counts unread messages. Use the filter next to search to see only read or unread items, or switch to **Email** or **Texts**. Use **Sent** for outbound messages and **Inbox & sent** for both directions. Search covers addresses, subjects and the stored text preview. On smaller screens, open **Mail folders** for folders, imported labels, device alerts, signatures and connection settings.
+2. Select a conversation to read the latest matching message. Opening it marks that message read and loads its original automatically when available. The preview stays visible while the email loads. **Mark unread** returns you to the list. Use **Show plain text** or **Show HTML** to switch views when available. The formatted view keeps basic headings, emphasis, lists, tables and web links. It strips sender styles, forms and scripts, skips images and displays link destinations. Check a link’s host before opening it.
 3. Choose a file by name to download an attachment. **Original email** downloads the entire `.eml` file. Treat attachments as untrusted. The app does not scan their contents for malware.
 4. **Reply** uses the sender’s Reply-To address when present. **Forward** opens an editable quote with an empty recipient. Open the full email first to forward the full text and choose from its attachments. Otherwise the quote uses the preview. Review the quote and add the files you intend to share. Forwarding never includes files automatically. Long quotes are shortened to leave room for your note.
 5. **Reply all** appears on a sent message with Cc recipients, and on a received message after you open the full email. The original sender goes in To and the other visible recipients go in Cc. You are left out, and Bcc recipients are never copied.
 6. With Contacts access, type part of a name, company or address in To, Cc or Bcc to see suggestions. You can also use the contact button on a matching message to open that person’s record. A reply or forward never changes a contact’s marketing consent. Workflow opt-outs still apply only to automated messages.
 
+## Writing in the Inbox
+
+**Reply**, **Reply all** and **Forward** open under the message. Expand the recipient line to edit the addresses and subject. **Compose** opens the editor in the reading pane. **Pop out** opens the same editor over the inbox. Use **Return to Inbox pane** to put it back. **Minimize draft** lets you check another conversation and **Resume draft** brings your work back. One draft stays open at a time. Before leaving Inbox or reloading, use **Save draft** to keep the text. Attachments need to be added again when reopening a saved draft.
+
 ## Conversations
 
-The message list groups email by subject, ignoring `Re:` and `Fwd:` prefixes, and by the other person in the exchange. It groups texts by number. A row shows the newest message and how many messages the conversation has. Select a conversation, then choose any message under **Conversation** to read it. Older messages from other pages are included. Conversations only ever contain messages from your own mailbox.
+The message list groups email by subject, ignoring `Re:` and `Fwd:` prefixes, and by the other person in the exchange. It groups texts by number. A row shows the newest message and how many messages the conversation has. Expand **Conversation** below the current message to switch between messages. The reader starts at the top on each selection. Expand the recipient line to see addresses and the contact shortcut. Older messages from other pages are included. Conversations only ever contain messages from your own mailbox.
 
 Replies to received email carry the original’s `In-Reply-To` and `References` headers. Recipients’ mail apps then keep the thread together. The server reads these headers from the stored original. If the original is unavailable, the reply is sent without them.
 
@@ -29,9 +33,9 @@ Choose **Add Cc or Bcc** in the composer and separate addresses with commas. Eve
 
 ## Signature
 
-Choose **Signature** to save one plain-text signature of up to 1,000 characters. New messages, replies and forwards start with it below a standard `-- ` line, ready to edit. Leave it empty to stop adding one. Signatures are private to each member. In the sample workspace a signature is saved only in this browser. On a hosted workspace, saving a signature requires migration `0025_mail.sql`.
+Choose **Email signature** in the sidebar or the **Mail folders** menu. You can also choose **Add signature** or **Edit signature** beside Message while composing. Saving updates your current draft and future messages. An individually edited footer stays intact. Each member can save one plain-text signature of up to 1,000 characters. New messages, replies and forwards start with it below a standard `-- ` line. Clear it and save to stop adding it. In the sample workspace a signature is saved only in this browser. On a hosted workspace, saving a signature requires migration `0025_mail.sql`.
 
-Incoming mail can be up to 20 MiB and counts against the recipient’s storage quota. Very large or complex messages may have a limited preview. The browser limits formatted HTML and plain text to 512 Ki characters each and falls back to text for deeply nested or complex HTML. If parsing fails, download the original.
+Received mail can be up to 20 MiB and counts against the recipient’s storage quota. Very large or complex messages may have a limited preview. The browser limits formatted HTML and plain text to 512 Ki characters each and falls back to text for deeply nested or complex HTML. If parsing fails, download the original.
 
 ## Attach files to outgoing email
 

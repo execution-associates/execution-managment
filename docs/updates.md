@@ -1,5 +1,9 @@
 ﻿# Updating an existing CRM
 
+## v0.8.2 Inbox reader
+
+No new migrations or settings since v0.8.1. Publish the new client assets with the application. [Inbox](inbox.md) opens messages in a separate reader, marks the selected message read and loads the original automatically. Earlier messages and quoted replies remain available. On a phone, open **Mail folders** for additional folders and settings. Existing mail, signatures, drafts and routing are unchanged. Reply in the conversation, compose in the reader, and set a signature from either editor.
+
 ## v0.8.1 Optional Zoom meetings
 
 Back up first. Apply `0039_zoom.sql` on D1 before publishing the new Worker. VM startup applies it automatically. Calendar stays usable without a Zoom account. For the optional connection, follow the [Zoom setup guide](zoom.md) to configure a user-managed app, then have each host connect in Calendar. Existing events stay unchanged.

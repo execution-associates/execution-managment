@@ -118,6 +118,34 @@ function download(file: File) {
   setTimeout(() => URL.revokeObjectURL(url), 30_000)
 }
 
+export function MailText({ text }: { text: string }) {
+  // Keep interleaved replies and short excerpts visible. Collapse only a
+  // trailing reply attribution followed entirely by quoted lines.
+  const marker = text.search(/\r?\nOn [^\r\n]{1,500} wrote:\r?\n>/i)
+  const quoted =
+    marker > 0 &&
+    text.slice(0, marker).trim() &&
+    text
+      .slice(marker)
+      .trim()
+      .split(/\r?\n/)
+      .slice(1)
+      .every((line) => !line.trim() || line.startsWith('>'))
+  return (
+    <>
+      <p className="work-inbox-message-body work-prewrap">
+        {quoted ? text.slice(0, marker).trimEnd() : text}
+      </p>
+      {quoted && (
+        <details className="mail-quote">
+          <summary>Quoted text</summary>
+          <p>{text.slice(marker).trim()}</p>
+        </details>
+      )}
+    </>
+  )
+}
+
 export function MailReader({
   message,
   opened,
@@ -127,7 +155,7 @@ export function MailReader({
   opened?: OpenEmail
   onOpen: (mail: OpenEmail) => void
 }) {
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(!opened)
   const [failed, setFailed] = useState(false)
   const [plain, setPlain] = useState(false)
   const formatted = useMemo(() => opened?.html && formattedMail(opened.html), [opened])
@@ -149,43 +177,48 @@ export function MailReader({
   }, [loading, message.id, onOpen])
   return (
     <>
-      <div className="work-inline work-inline-wrap">
-        {!opened && (
-          <button
-            className="work-button"
-            disabled={loading}
-            onClick={() => {
-              setFailed(false)
-              setLoading(true)
-            }}
-          >
-            <MailOpen size={14} /> {loading ? 'Opening…' : 'Read full email & attachments'}
-          </button>
-        )}
-        {formatted && (
-          <button className="work-button" onClick={() => setPlain(!plain)}>
-            {plain ? 'Show HTML' : 'Show plain text'}
-          </button>
-        )}
-        {formatted && !plain && <span className="work-muted work-small">Remote images blocked</span>}
-        {opened?.html && !formatted && (
-          <span className="work-muted work-small">Complex HTML displayed as text.</span>
-        )}
-        {failed && (
-          <span role="alert" className="work-error">
-            Could not read email. Download the original to open it locally.
-          </span>
-        )}
-      </div>
       {formatted && !plain ? (
         <div className="work-inbox-message-body mail-formatted">{formatted}</div>
       ) : (
-        <p className="work-inbox-message-body work-prewrap">
-          {opened?.text?.slice(0, 512 * 1024) || message.body || 'No text body.'}
-        </p>
+        <MailText text={opened?.text?.slice(0, 512 * 1024) || message.body || 'No text body.'} />
       )}
       {(opened?.text?.length ?? 0) > 512 * 1024 && (!formatted || plain) && (
         <span className="work-small work-muted">Text shortened. Download the original for the rest.</span>
+      )}
+      {loading && (
+        <span role="status" className="work-small work-muted">
+          Loading email…
+        </span>
+      )}
+      {(failed || formatted || opened?.html) && (
+        <div className="work-inline work-inline-wrap">
+          {failed && (
+            <>
+              <span role="alert" className="work-error">
+                Showing the preview. The original could not be opened.
+              </span>
+              <button
+                className="work-button"
+                onClick={() => {
+                  setFailed(false)
+                  setLoading(true)
+                }}
+              >
+                <MailOpen size={14} />
+                Retry
+              </button>
+            </>
+          )}
+          {formatted && (
+            <button className="work-button" onClick={() => setPlain(!plain)}>
+              {plain ? 'Show HTML' : 'Show plain text'}
+            </button>
+          )}
+          {formatted && !plain && <span className="work-muted work-small">Remote images blocked</span>}
+          {opened?.html && !formatted && (
+            <span className="work-small work-muted">Complex HTML displayed as text.</span>
+          )}
+        </div>
       )}
       {!!opened?.files.length && (
         <div className="work-inline work-inline-wrap">

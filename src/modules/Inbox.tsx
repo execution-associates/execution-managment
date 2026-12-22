@@ -1,7 +1,17 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
-  CheckCircle2,
-  Clock3,
+  Archive,
+  ArchiveRestore,
+  ArrowLeft,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  FilePenLine,
+  ListFilter,
+  Mails,
+  Menu,
+  Star,
+  Trash2,
   Download,
   Forward,
   Inbox as InboxIcon,
@@ -19,14 +29,15 @@ import {
   Signature,
 } from 'lucide-react'
 import { newId, type Message, type PageProps } from '../model'
-import { api, Modal, PageHeader } from '../ui'
+import { api, Modal } from '../ui'
 import { names, type Provider } from '../providers'
 import { ProviderDialog } from '../ProviderDialog'
 import { downloadDemoFile } from './Files'
-import { MailReader, type OpenEmail } from './MailReader'
+import { MailReader, MailText, type OpenEmail } from './MailReader'
 import { MailAttachments, attachmentError, storeMailFiles, type MailFile } from './MailAttachments'
 import { RecipientInput, useContactMatch } from './MailRecipients'
 import { SignatureDialog, useSignature } from './MailSignature'
+import { MailEditor } from './MailEditor'
 import { MailThread, useConversation } from './MailThread'
 import {
   bareAddress,
@@ -35,10 +46,12 @@ import {
   maxMailRecipients,
   replyAllRecipients,
   signatureBlock,
+  signatureDelimiter,
   splitAddresses,
   type MailMessage,
 } from '../mail-compose'
 import './work.css'
+import './inbox.css'
 
 const fullDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 const shortDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' })
@@ -65,7 +78,7 @@ const channels = [
 ] as const
 type Channel = (typeof channels)[number][0]
 const connections = [
-  ['cloudflare', 'Send workspace email from a verified domain. Incoming mail needs Email Routing.'],
+  ['cloudflare', 'Send workspace email from a verified domain. Set up Email Routing to receive mail.'],
   ['google', 'Authorize Gmail API for admin emails and workflows. Send-only access, no mailbox import.'],
   ['gmail', 'Use an eligible Gmail app password for admin emails and workflows.'],
   ['resend', 'Send workflow emails from a verified domain.'],
@@ -153,15 +166,17 @@ export default function Inbox({
       active = false
     }
   }, [demo, me.id])
-  const [scope, setScope] = useState<MailScope>('messages')
+  const [scope, setScope] = useState<MailScope>(openId ? 'messages' : 'all')
   const [channel, setChannel] = useState<Channel>('all')
   const [connect, setConnect] = useState<Provider | 'choose'>()
   const [search, setSearch] = useState('')
-  const [saving, setSaving] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [drafts, showDrafts] = useState<ComposeDraft[]>()
   const [preview, showPreview] = useState('')
   const [compose, setCompose] = useState<ComposeDraft | null>(null)
+  const [minimized, minimize] = useState(false)
+  const [composerSource, setComposerSource] = useState('')
+  const [lastReply, setLastReply] = useState('')
   const [opened, setOpened] = useState<OpenEmail>()
   const [chosen, setChosen] = useState<MailFile[]>([])
   const uploaded = useRef(new WeakMap<File, string>())
@@ -174,6 +189,7 @@ export default function Inbox({
   const sendPending = useRef(false)
   const attempts = useRef(new Map<string, string>())
   const signature = useSignature(demo, me.id)
+  const composeBody = useRef<HTMLTextAreaElement>(null)
   const [identities, setIdentities] = useState<string[]>([])
   useEffect(() => {
     if (!demo)
@@ -182,6 +198,30 @@ export default function Inbox({
         .catch(() => {})
   }, [demo, me.id])
   const [editSignature, setEditSignature] = useState(false)
+
+  async function saveSignature(text: string) {
+    const saved = await signature.save(text)
+    const field = composeBody.current
+    if (!field) return
+    // Only replace a matching footer in our own note. Leave forwarded text
+    // and any signature the author edited by hand untouched.
+    const quote = field.value.indexOf('\n\n---------- Forwarded message ----------')
+    const end = quote < 0 ? field.value.length : quote
+    const note = field.value.slice(0, end)
+    const old = signatureBlock(signature.signature)
+    const next = signatureBlock(saved)
+    const start = old && note.endsWith(old) ? end - old.length : end
+    if (start === end && note.includes('\n' + signatureDelimiter + '\n')) {
+      notify('Signature saved. Your edited footer in this draft was kept.')
+      return
+    }
+    if (field.value.length - (end - start) + next.length > maxBodyLength) {
+      notify('Signature saved. This message is too long to include it.')
+      return
+    }
+    field.setRangeText(next, start, end, 'preserve')
+    showPreview('')
+  }
   // A message opened from its conversation that is on another page of the list.
   const [held, hold] = useState<Message>()
 
@@ -276,15 +316,13 @@ export default function Inbox({
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   const threads = conversations(matches)
   const message =
-    matches.find((item) => item.id === selected) ??
-    (held && held.id === selected ? held : undefined) ??
-    threads[0]?.latest
+    matches.find((item) => item.id === selected) ?? (held && held.id === selected ? held : undefined)
   const conversation = useConversation(message, mailbox, demo, data)
   const currentFolder = message?.mailFolder ?? scope
   const sent = message?.direction === 'sent'
   const sms = message?.channel === 'sms'
   const original = !demo && !sms && message?.fileIds.includes(message.id)
-  const full = original && opened?.id === message.id ? opened : undefined
+  const full = original && opened?.id === message?.id ? opened : undefined
   const address = sent ? message?.to : message?.from
   const contact = useContactMatch(!sms && address ? bareAddress(address) : undefined, demo, data.contacts)
   const copied = sent ? ((message as MailMessage | undefined)?.cc ?? []) : (full?.cc ?? [])
@@ -309,22 +347,77 @@ export default function Inbox({
           ? 'Ask an administrator to configure Cloudflare Email Sending and set INBOX_SEND_DOMAIN to the domain of your work email.'
           : ''
 
+  const [folderOpen, setFolderOpen] = useState(false)
+  const listRef = useRef<HTMLElement>(null)
+  const readerRef = useRef<HTMLElement>(null)
+  const lastRow = useRef<HTMLButtonElement | null>(null)
+  const openedId = useRef('')
+  const [savingId, setSavingId] = useState('')
+  const currentIndex = threads.findIndex((thread) => thread.messages.some((item) => item.id === message?.id))
+  const writing = !!compose && !minimized
+  const inline = !!message && composerSource === message.id
+  const viewing = !!message || writing
+  function resumeDraft() {
+    minimize(false)
+    requestAnimationFrame(() => composeBody.current?.focus())
+  }
+
+  function choose(item: Message) {
+    if (compose) minimize(true)
+    hold(item)
+    setSelected(item.id)
+  }
+  function backToList() {
+    if (compose) minimize(true)
+    hold(undefined)
+    setSelected('')
+    requestAnimationFrame(() => lastRow.current?.focus({ preventScroll: true }))
+  }
+  useEffect(() => {
+    if (!message) {
+      openedId.current = ''
+      return
+    }
+    if (openedId.current === message.id) return
+    openedId.current = message.id
+    setLastReply('')
+    if (readerRef.current) readerRef.current.scrollTop = 0
+    readerRef.current?.focus({ preventScroll: true })
+    if (!message.read && !sent && !message.workflow) void mark(message, true)
+  }, [message?.id])
+  useEffect(() => {
+    if (!viewing || writing) return
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('dialog[open]')) backToList()
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [viewing, writing])
+  useEffect(() => {
+    if (listRef.current) listRef.current.scrollTop = 0
+  }, [scope, channel, search, before, sourceLabel])
+
   async function mark(item: Message, read: boolean) {
-    if (saving) return
-    setSaving(true)
+    setSavingId(item.id)
     try {
       if (!demo) {
         await api('mail', { id: item.id, read })
+        setPage((prev) => ({
+          ...prev,
+          messages: prev.messages.map((entry) => (entry.id === item.id ? { ...entry, read } : entry)),
+        }))
         await refresh()
-        return
+      } else {
+        await save({
+          messages: data.messages.map((entry) => (entry.id === item.id ? { ...entry, read } : entry)),
+        })
       }
-      await save({
-        messages: data.messages.map((message) => (message.id === item.id ? { ...message, read } : message)),
-      })
+      hold((current) => (current?.id === item.id ? { ...current, read } : current))
+      if (!read && openedId.current === item.id) backToList()
     } catch (e) {
       notify((e as Error).message)
     } finally {
-      setSaving(false)
+      setSavingId((current) => (current === item.id ? '' : current))
     }
   }
 
@@ -340,12 +433,21 @@ export default function Inbox({
   }
 
   function filter(next: typeof scope) {
+    if (compose) minimize(true)
     cursor([])
+    hold(undefined)
     setScope(next)
     setSelected('')
   }
 
   function openComposer(source?: Message, mode: 'reply' | 'replyAll' | 'forward' = 'reply') {
+    if (compose) {
+      notify('Finish your open draft or save it before starting another message.')
+      resumeDraft()
+      return
+    }
+    setComposerSource(source?.id || '')
+    minimize(false)
     setSendError('')
     setChosen([])
     attempts.current.clear()
@@ -430,6 +532,11 @@ export default function Inbox({
     }
   }
   async function listDrafts() {
+    if (compose) {
+      notify('Finish your open draft or save it before opening another draft.')
+      resumeDraft()
+      return
+    }
     try {
       showDrafts((await api<{ drafts: ComposeDraft[] }>('mail/drafts')).drafts)
     } catch (e) {
@@ -464,6 +571,8 @@ export default function Inbox({
     attempts.current.clear()
     showPreview('')
     setCompose(null)
+    setComposerSource('')
+    minimize(false)
     setChosen([])
   }
 
@@ -565,9 +674,13 @@ export default function Inbox({
         notify('Sent. Remove the saved draft manually.'),
       )
     closeComposer()
-    setChannel('email')
-    setSearch('')
-    filter('sent')
+    if (compose?.reply && inline && openedId.current === composerSource) {
+      setLastReply(composerSource)
+    } else {
+      setChannel('email')
+      setSearch('')
+      filter('sent')
+    }
     notify(demo ? 'Sample message saved in Sent' : 'Cloudflare accepted your message for delivery')
     if (!demo) {
       try {
@@ -578,167 +691,236 @@ export default function Inbox({
     }
   }
 
-  return (
-    <div className="work-page inbox-page">
-      <PageHeader
-        title="Inbox"
-        description={
-          me.role === 'admin'
-            ? 'Your messages and sent workspace automations.'
-            : 'Your incoming and sent messages.'
-        }
-        actions={
-          <>
-            {me.role === 'admin' && (
-              <button className="btn" onClick={() => setConnect('choose')}>
-                <Plus size={15} /> Connect accounts
-              </button>
-            )}
-            {!demo && <MailDevice />}
-            <button className="btn" onClick={() => setEditSignature(true)}>
-              <Signature size={15} /> Signature
-            </button>
-            <button className="btn" disabled={refreshing} onClick={() => void reload()}>
-              <RefreshCw size={15} /> {refreshing ? 'Refreshing…' : 'Refresh'}
-            </button>
-            <button className="btn primary" onClick={() => openComposer()}>
-              <PencilLine size={15} /> {channel === 'sms' ? 'Compose email' : 'Compose'}
-            </button>
-          </>
-        }
-      />
-
-      <div className="inbox-channels" role="group" aria-label="Inboxes">
-        {channels.map(([value, label, Icon]) => (
-          <button
-            key={value}
-            aria-pressed={channel === value}
-            onClick={() => {
-              setChannel(value)
-              filter('messages')
-            }}
-          >
-            <Icon size={16} />
-            {label}
-          </button>
-        ))}
-      </div>
-      <div className="work-toolbar">
-        <div className="work-tabs" role="group" aria-label="Message status">
-          <button aria-pressed={scope === 'messages'} onClick={() => filter('messages')}>
-            All
-          </button>
-          <button aria-pressed={scope === 'all'} onClick={() => filter('all')}>
-            Incoming
-          </button>
-          <button aria-pressed={scope === 'unread'} onClick={() => filter('unread')}>
-            Unread{unread > 0 ? ' (' + unread + ')' : ''}
-          </button>
-          <button aria-pressed={scope === 'read'} onClick={() => filter('read')}>
-            Read
-          </button>
-          <button aria-pressed={scope === 'sent'} onClick={() => filter('sent')}>
-            Sent
-          </button>
-          {!demo && (
-            <>
-              <button aria-pressed={scope === 'archive'} onClick={() => filter('archive')}>
-                Archive
-              </button>
-              <button aria-pressed={scope === 'trash'} onClick={() => filter('trash')}>
-                Trash
-              </button>
-              <button onClick={() => void listDrafts()}>Drafts</button>
-              <button aria-pressed={scope === 'flagged'} onClick={() => filter('flagged')}>
-                Flagged
-              </button>
-            </>
-          )}
-        </div>
-        {!demo && sourceLabels.length > 0 && (
-          <label className="work-inline">
-            Imported mail
-            <select
-              style={{ minWidth: 0, maxWidth: '100%' }}
-              aria-label="Imported mail"
-              value={
-                scope === 'source'
-                  ? 'path:' + sourceLabel
-                  : scope === 'drafts' || scope === 'junk'
-                    ? scope
-                    : ''
-              }
-              onChange={(event) => {
-                const v = event.target.value
-                if (v.startsWith('path:')) {
-                  setSourceLabel(v.slice(5))
-                  filter('source')
-                } else filter(v === 'junk' || v === 'drafts' ? v : 'messages')
+  const folderName = {
+    all: 'Inbox',
+    messages: 'Inbox & sent',
+    unread: 'Inbox',
+    read: 'Inbox',
+    sent: 'Sent',
+    flagged: 'Starred',
+    archive: 'Archive',
+    trash: 'Trash',
+    source: sourceLabel,
+    drafts: 'Historical drafts',
+    junk: 'Junk',
+  }[scope]
+  const inInbox = ['all', 'unread', 'read'].includes(scope)
+  const folders = (
+    <div className="mail-folders">
+      <button
+        className="btn primary mail-compose-button"
+        onClick={() => {
+          setFolderOpen(false)
+          openComposer()
+        }}
+      >
+        <PencilLine size={16} />
+        Compose
+      </button>
+      <div className="mail-menu-group" aria-label="Mail folders" role="group">
+        {(
+          [
+            ['all', 'Inbox', InboxIcon],
+            ['flagged', 'Starred', Star],
+            ['sent', 'Sent', Send],
+            ['draft', 'Drafts', FilePenLine],
+            ['archive', 'Archive', Archive],
+            ['trash', 'Trash', Trash2],
+            ['messages', 'Inbox & sent', Mails],
+          ] as const
+        ).map(([id, label, Icon]) =>
+          demo && !['all', 'sent', 'messages'].includes(id) ? null : (
+            <button
+              key={id}
+              aria-label={id === 'all' ? 'Inbox folder' + (unread ? ', ' + unread + ' unread' : '') : label}
+              aria-pressed={id === 'all' ? inInbox : id === scope}
+              onClick={() => {
+                setFolderOpen(false)
+                if (id === 'draft') void listDrafts()
+                else filter(id)
               }}
             >
-              <option value="">Choose an original folder</option>
-              <option value="drafts">Historical drafts</option>
-              <option value="junk">Junk</option>
-              <optgroup label="Original folders">
-                {sourceLabels.map((label) => (
-                  <option key={label} value={'path:' + label}>
-                    {label}
-                  </option>
-                ))}
-              </optgroup>
-            </select>
-          </label>
+              <Icon size={16} />
+              {label}
+              {id === 'all' && unread > 0 && (
+                <span className="mail-unread" title={unread + ' unread'}>
+                  {unread}
+                </span>
+              )}
+            </button>
+          ),
         )}
-        <label className="work-search">
-          <Search size={15} aria-hidden="true" />
-          <input
-            maxLength={200}
-            placeholder="Search messages"
-            aria-label="Search messages"
-            value={search}
-            onChange={(event) => {
-              cursor([])
-              setSearch(event.target.value)
-              setSelected('')
-            }}
-            type="search"
-          />
-        </label>
       </div>
-
-      {loadError && <p role="alert">{loadError}</p>}
-      {!demo && (before.length > 0 || page.next !== null) && (
-        <div className="actions">
-          <button
-            className="btn small"
-            disabled={reading || !before.length}
-            onClick={() => {
-              cursor(before.slice(0, -1))
-              setSelected('')
+      {!demo && sourceLabels.length > 0 && (
+        <label className="mail-imported">
+          Imported mail
+          <select
+            style={{ minWidth: 0, maxWidth: '100%' }}
+            aria-label="Imported mail"
+            value={
+              scope === 'source' ? 'path:' + sourceLabel : scope === 'drafts' || scope === 'junk' ? scope : ''
+            }
+            onChange={(event) => {
+              setFolderOpen(false)
+              const v = event.target.value
+              if (v.startsWith('path:')) {
+                setSourceLabel(v.slice(5))
+                filter('source')
+              } else filter(v === 'junk' || v === 'drafts' ? v : 'all')
             }}
           >
-            Newer
-          </button>
-          <span>Page {before.length + 1}</span>
-          <button
-            className="btn small"
-            disabled={reading || !page.next}
-            onClick={() => {
-              cursor([...before, page.next!])
-              setSelected('')
-            }}
-          >
-            Older
-          </button>
-        </div>
+            <option value="">Choose an original folder</option>
+            <option value="drafts">Historical drafts</option>
+            <option value="junk">Junk</option>
+            <optgroup label="Original folders">
+              {sourceLabels.map((label) => (
+                <option key={label} value={'path:' + label}>
+                  {label}
+                </option>
+              ))}
+            </optgroup>
+          </select>
+        </label>
       )}
-      <div className={'work-inbox-layout' + (selected && message ? ' mail-reading' : '')} aria-busy={reading}>
-        <section
-          className="work-panel work-inbox-list"
-          aria-label={
-            scope === 'messages' ? 'Messages' : scope === 'sent' ? 'Sent messages' : 'Incoming messages'
-          }
+
+      <div className="mail-menu-group mail-settings">
+        {me.role === 'admin' && (
+          <button
+            onClick={() => {
+              setFolderOpen(false)
+              setConnect('choose')
+            }}
+          >
+            <Plus size={16} />
+            Connect accounts
+          </button>
+        )}
+        {!demo && <MailDevice />}
+        <button
+          disabled={!signature.loaded}
+          onClick={() => {
+            setFolderOpen(false)
+            setEditSignature(true)
+          }}
         >
+          <Signature size={16} />
+          Email signature
+        </button>
+      </div>
+    </div>
+  )
+
+  return (
+    <div className={'work-page inbox-page' + (viewing ? ' mail-reading' : '')}>
+      {compose && minimized && (
+        <button type="button" className="btn primary mail-resume" onClick={resumeDraft}>
+          <PencilLine size={15} />
+          Resume draft
+        </button>
+      )}
+      <aside className="mail-sidebar" aria-label="Mailbox">
+        {!folderOpen && folders}
+      </aside>
+      {folderOpen && (
+        <Modal title="Mail folders" onClose={() => setFolderOpen(false)}>
+          {folders}
+        </Modal>
+      )}
+      <div className="mail-index">
+        <div className="mail-list-head">
+          <div className="mail-topline">
+            <button
+              className="mail-tool mail-folders-button"
+              aria-label="Mail folders"
+              title="Mail folders"
+              onClick={() => setFolderOpen(true)}
+            >
+              <Menu size={19} />
+            </button>
+            <h1 className="work-truncate">{folderName}</h1>
+            {(scope === 'unread' || scope === 'read') && (
+              <button className="mail-filter-label" aria-label="Clear filter" onClick={() => filter('all')}>
+                {scope === 'read' ? 'Read' : 'Unread'} ×
+              </button>
+            )}
+            {inInbox && unread > 0 && (
+              <span className="mail-unread mail-narrow-count" aria-label={unread + ' unread'}>
+                {unread}
+              </span>
+            )}
+            <button
+              className="mail-tool"
+              aria-label="Refresh"
+              title="Refresh"
+              disabled={refreshing}
+              onClick={() => void reload()}
+            >
+              <RefreshCw size={16} />
+            </button>
+            <button
+              className="mail-tool mail-write"
+              aria-label="Compose"
+              title="Compose"
+              onClick={() => openComposer()}
+            >
+              <PencilLine size={18} />
+            </button>
+          </div>
+          <div className="mail-find">
+            <label className="work-search">
+              <Search size={15} aria-hidden="true" />
+              <input
+                maxLength={200}
+                placeholder="Search messages"
+                aria-label="Search messages"
+                value={search}
+                onChange={(event) => {
+                  cursor([])
+                  if (compose) minimize(true)
+                  setSearch(event.target.value)
+                  setSelected('')
+                }}
+                type="search"
+              />
+            </label>
+
+            {inInbox && (
+              <label className="mail-filter" title="Filter inbox" data-filtered={scope !== 'all'}>
+                <ListFilter size={17} />
+                <select
+                  aria-label="Filter inbox"
+                  value={scope}
+                  onChange={(e) => filter(e.target.value as MailScope)}
+                >
+                  <option value="all">All</option>
+                  <option value="unread">Unread</option>
+                  <option value="read">Read</option>
+                </select>
+              </label>
+            )}
+          </div>
+          <div className="inbox-channels" role="group" aria-label="Inboxes">
+            {channels.map(([value, label, Icon]) => (
+              <button
+                key={value}
+                aria-pressed={channel === value}
+                onClick={() => {
+                  setChannel(value)
+                  filter(scope)
+                }}
+              >
+                <Icon size={14} />
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+        {loadError && (
+          <p className="work-error" role="alert">
+            {loadError}
+          </p>
+        )}
+        <section ref={listRef} className="work-inbox-list" aria-label="Messages" aria-busy={reading}>
           {threads.length ? (
             threads.map((thread) => {
               const item = thread.latest
@@ -751,9 +933,10 @@ export default function Inbox({
                   className="work-inbox-row"
                   aria-pressed={thread.messages.some((entry) => entry.id === message?.id)}
                   aria-label={count > 1 ? `${address}, ${count} messages` : undefined}
-                  onClick={() => {
-                    setSelected(item.id)
-                    if (matchMedia('(max-width:740px)').matches) window.scrollTo(0, 0)
+                  data-unread={thread.unread > 0}
+                  onClick={(e) => {
+                    lastRow.current = e.currentTarget
+                    choose(item)
                   }}
                 >
                   <span
@@ -762,11 +945,13 @@ export default function Inbox({
                     role="img"
                     aria-label={item.channel === 'sms' ? 'Text' : 'Email'}
                   >
-                    {item.channel === 'sms' ? <MessageSquare size={15} /> : <Mail size={15} />}
+                    {item.channel === 'sms' ? <MessageSquare size={15} /> : initials(address)}
                   </span>
                   <span className="work-inbox-summary">
                     <strong className="work-truncate" title={address}>
-                      {item.flagged && <span aria-label="Flagged">⚑ </span>}
+                      {item.flagged && (
+                        <Star size={13} className="mail-row-star" aria-label="Starred" fill="currentColor" />
+                      )}
                       {item.sourceRole === 'drafts' ? 'Draft · ' : recipient ? 'To ' : ''}
                       {address}
                     </strong>
@@ -806,7 +991,7 @@ export default function Inbox({
                           : 'Inbox is empty'
                       : scope === 'sent'
                         ? 'No sent messages'
-                        : 'No ' + scope + ' messages'}
+                        : 'No ' + (scope === 'flagged' ? 'starred' : scope) + ' messages'}
                 </strong>
                 <p>
                   {query
@@ -814,16 +999,16 @@ export default function Inbox({
                     : scope === 'messages' || scope === 'all'
                       ? channel === 'sms'
                         ? receiving
-                          ? 'Incoming Twilio texts for this address will appear here.'
-                          : 'Incoming texts require a Twilio number routed to your inbox.'
+                          ? 'Texts sent to your Twilio number will appear here.'
+                          : 'Connect a Twilio number to receive texts here.'
                         : channel === 'email'
                           ? 'Email sent to ' + me.email + ' appears here once mail routing is set up.'
                           : 'Email and texts appear here when routed to your inbox.'
                       : scope === 'sent'
                         ? 'Messages you send from this workspace will appear here.'
-                        : 'Select All to see the rest of this inbox.'}
+                        : 'Select Inbox to see your messages.'}
                 </p>
-                {!query && scope === 'messages' && me.role === 'admin' && (
+                {!query && (scope === 'messages' || scope === 'all') && me.role === 'admin' && (
                   <button
                     className="btn small"
                     onClick={() =>
@@ -842,206 +1027,598 @@ export default function Inbox({
           )}
         </section>
 
-        {message ? (
-          <section className="work-panel work-inbox-message" aria-label="Message">
-            <button className="btn mail-back" onClick={() => setSelected('')}>
-              ← Back to messages
+        {!demo && (before.length > 0 || page.next !== null) && (
+          <div className="mail-pages">
+            <button
+              className="btn small"
+              disabled={reading || !before.length}
+              onClick={() => {
+                cursor(before.slice(0, -1))
+                setSelected('')
+              }}
+            >
+              Newer
             </button>
-            <div className="work-toolbar">
-              <div className="work-inline work-inline-wrap">
-                <span className="work-badge" data-tone={sms ? 'blue' : undefined}>
-                  {sms ? <MessageSquare size={13} /> : <Mail size={13} />}
-                  {sms ? 'Text' : 'Email'}
-                  {provider ? ' · ' + provider : ''}
-                </span>
-                <span className="work-badge" data-tone={sent ? 'green' : message.read ? undefined : 'brass'}>
-                  {sent ? <Send size={13} /> : message.read ? <MailOpen size={13} /> : <Mail size={13} />}
-                  {sent ? 'Sent' : message.read ? 'Read' : 'Unread'}
-                </span>
-              </div>
-              {(!sent || !sms) && (
-                <div className="work-inline work-inline-wrap">
-                  {!sms && !sent && (
-                    <button className="work-button" onClick={() => openComposer(message)}>
-                      <Reply size={14} /> Reply
-                    </button>
-                  )}
-                  {canReplyAll && (
-                    <button className="work-button" onClick={() => openComposer(message, 'replyAll')}>
-                      <ReplyAll size={14} /> Reply all
-                    </button>
-                  )}
-                  {!sms && (
-                    <button className="work-button" onClick={() => openComposer(message, 'forward')}>
-                      <Forward size={14} /> Forward
-                    </button>
-                  )}
-                  {!sent && (
+            <span>Page {before.length + 1}</span>
+            <button
+              className="btn small"
+              disabled={reading || !page.next}
+              onClick={() => {
+                cursor([...before, page.next!])
+                setSelected('')
+              }}
+            >
+              Older
+            </button>
+          </div>
+        )}
+      </div>
+      <section
+        ref={readerRef}
+        className="work-inbox-message"
+        hidden={!viewing}
+        aria-label="Message"
+        tabIndex={-1}
+      >
+        {message && (!writing || inline) && (
+          <div key={message.id} className="mail-letter">
+            <div className="mail-actionbar">
+              <button
+                className="mail-tool mail-back"
+                aria-label="Back to messages"
+                title="Back to messages"
+                onClick={backToList}
+              >
+                <ArrowLeft />
+              </button>
+              {!demo && !message.workflow && (
+                <>
+                  {currentFolder === 'archive' || currentFolder === 'trash' ? (
                     <button
-                      className="work-button"
-                      disabled={saving}
+                      className="mail-tool"
+                      title="Restore"
+                      aria-label="Restore"
+                      onClick={() => void move(message.id, 'inbox')}
+                    >
+                      <ArchiveRestore />
+                    </button>
+                  ) : (
+                    <button
+                      className="mail-tool"
+                      title="Archive message"
+                      aria-label="Archive message"
+                      onClick={() => void move(message.id, 'archive')}
+                    >
+                      <Archive />
+                    </button>
+                  )}
+                  {currentFolder === 'trash' ? (
+                    <button
+                      className="mail-tool"
+                      title="Delete forever"
+                      aria-label="Delete forever"
                       onClick={() => {
-                        setSelected(message.id)
-                        void mark(message, !message.read)
+                        if (confirm('Permanently delete this message and its original from your mailbox?'))
+                          void move(message.id, 'purge')
                       }}
                     >
-                      {message.read ? <Mail size={14} /> : <MailOpen size={14} />}
-                      {message.read ? 'Mark unread' : 'Mark read'}
+                      <Trash2 />
+                    </button>
+                  ) : (
+                    <button
+                      className="mail-tool"
+                      title="Delete message"
+                      aria-label="Delete message"
+                      onClick={() => void move(message.id, 'trash')}
+                    >
+                      <Trash2 />
                     </button>
                   )}
+                </>
+              )}
+              {!sent && !message.workflow && (
+                <button
+                  className="mail-tool"
+                  disabled={savingId === message.id}
+                  title={message.read ? 'Mark unread' : 'Mark read'}
+                  aria-label={message.read ? 'Mark unread' : 'Mark read'}
+                  onClick={() => void mark(message, !message.read)}
+                >
+                  {message.read ? <Mail /> : <MailOpen />}
+                </button>
+              )}
+              <span className="mail-spacer" />
+              {!sms && !sent && (
+                <button
+                  className="mail-tool"
+                  title="Reply"
+                  aria-label="Reply"
+                  onClick={() => openComposer(message)}
+                >
+                  <Reply />
+                  <span>Reply</span>
+                </button>
+              )}
+              {canReplyAll && (
+                <button
+                  className="mail-tool"
+                  title="Reply all"
+                  aria-label="Reply all"
+                  onClick={() => openComposer(message, 'replyAll')}
+                >
+                  <ReplyAll />
+                  <span>Reply all</span>
+                </button>
+              )}
+              {!sms && (
+                <button
+                  className="mail-tool"
+                  title="Forward"
+                  aria-label="Forward"
+                  onClick={() => openComposer(message, 'forward')}
+                >
+                  <Forward />
+                  <span>Forward</span>
+                </button>
+              )}
+              {currentIndex >= 0 && threads.length > 1 && (
+                <div className="mail-steppers">
+                  <button
+                    className="mail-tool"
+                    title="Previous conversation"
+                    aria-label="Previous conversation"
+                    disabled={!currentIndex}
+                    onClick={() => choose(threads[currentIndex - 1].latest)}
+                  >
+                    <ChevronLeft />
+                  </button>
+                  <button
+                    className="mail-tool"
+                    title="Next conversation"
+                    aria-label="Next conversation"
+                    disabled={currentIndex === threads.length - 1}
+                    onClick={() => choose(threads[currentIndex + 1].latest)}
+                  >
+                    <ChevronRight />
+                  </button>
                 </div>
               )}
             </div>
-            {!demo && !message.workflow && (
-              <div className="actions">
-                <button
-                  className="btn small"
-                  aria-pressed={!!message.flagged}
-                  onClick={async () => {
-                    try {
-                      await api('mail', { id: message.id, flagged: !message.flagged })
-                      hold(undefined)
-                      await refresh()
-                    } catch (e) {
-                      notify((e as Error).message)
-                    }
-                  }}
-                >
-                  {message.flagged ? 'Remove flag' : 'Flag message'}
-                </button>
-                {currentFolder === 'archive' || currentFolder === 'trash' ? (
-                  <button className="btn small" onClick={() => void move(message.id, 'inbox')}>
-                    Restore
-                  </button>
-                ) : (
-                  <button className="btn small" onClick={() => void move(message.id, 'archive')}>
-                    Archive message
-                  </button>
-                )}
-                {currentFolder === 'trash' && (
+            <div className="mail-content">
+              <div className="mail-subject">
+                <h2 title={sms ? undefined : message.subject}>
+                  {sms ? 'Text message' : message.subject || '(No subject)'}
+                </h2>
+                {!demo && !message.workflow && (
                   <button
-                    className="btn small"
-                    onClick={() => {
-                      if (confirm('Permanently delete this message and its original from your mailbox?'))
-                        void move(message.id, 'purge')
+                    className="mail-tool mail-star"
+                    aria-pressed={!!message.flagged}
+                    aria-label={message.flagged ? 'Remove star' : 'Star message'}
+                    title={message.flagged ? 'Remove star' : 'Star message'}
+                    onClick={async () => {
+                      try {
+                        await api('mail', { id: message.id, flagged: !message.flagged })
+                        hold((current) =>
+                          current?.id === message.id ? { ...current, flagged: !message.flagged } : current,
+                        )
+                        await refresh()
+                      } catch (e) {
+                        notify((e as Error).message)
+                      }
                     }}
                   >
-                    Delete forever
-                  </button>
-                )}
-                {currentFolder !== 'trash' && (
-                  <button className="btn small" onClick={() => void move(message.id, 'trash')}>
-                    Delete message
+                    <Star fill={message.flagged ? 'currentColor' : 'none'} />
                   </button>
                 )}
               </div>
-            )}
-            {message.sourceFolders && (
-              <div className="work-small" style={{ overflowWrap: 'anywhere' }}>
-                {message.sourceRole === 'drafts' ? 'Historical draft · Never sent' : 'Imported'} ·{' '}
-                {message.sourceFolders.join(' · ')}
-              </div>
-            )}
-            <h2>{sms ? 'Text message' : message.subject || '(No subject)'}</h2>
-            <div className="work-inline">
-              <span className="work-inbox-avatar" aria-hidden="true">
-                {sms ? <MessageSquare size={15} /> : initials(message.from)}
-              </span>
-              <div className="work-small work-prewrap">
-                <strong>{message.workflow ? 'Workflow · ' + message.workflow : message.from}</strong>
-                {message.replyTo && <p className="work-muted">Reply to {message.replyTo}</p>}
-                <p className="work-muted">To {message.to}</p>
-                {copied.length > 0 && <p className="work-muted">Cc {copied.join(', ')}</p>}
-                {hidden.length > 0 && (
-                  <p className="work-muted">Bcc {hidden.join(', ')} · Only you can see Bcc recipients.</p>
-                )}
-                {contact && (
-                  <button className="work-text-button" onClick={() => go('Contacts', contact.id)}>
-                    View {contact.name} in Contacts
-                  </button>
-                )}
-              </div>
-            </div>
-            <MailThread
-              messages={conversation}
-              current={message.id}
-              onSelect={(id) => {
-                hold(conversation.find((item) => item.id === id))
-                setSelected(id)
-              }}
-            />
-            {(message as MailMessage).formatted ? (
-              <div
-                className="mail-formatted"
-                dangerouslySetInnerHTML={{ __html: formatMail(message.body) }}
-              />
-            ) : original ? (
-              <MailReader key={message.id} message={message} opened={full} onOpen={setOpened} />
-            ) : (
-              <p className="work-inbox-message-body work-prewrap">
-                {message.body || 'This message has no plain-text preview.'}
-              </p>
-            )}
-            {message.fileIds.length > 0 && (
-              <div className="work-inline work-inline-wrap">
-                <Paperclip size={15} aria-label="Attachments" />
-                {message.fileIds.map((id, index) => {
-                  const file = data.files.find((item) => item.id === id)
-                  if (sent && !file && !original)
-                    return (
-                      <span className="work-small work-muted" key={id}>
-                        Attachment unavailable in Files
-                      </span>
-                    )
-                  const label =
-                    file?.name ||
-                    (message.fileIds.length === 1 ? 'Original email' : 'Attachment ' + (index + 1))
-                  return demo ? (
-                    <button
-                      key={id}
-                      className="work-button"
-                      onClick={() => {
-                        if (!downloadDemoFile(id)) notify('This attachment is unavailable in the demo.')
-                      }}
-                    >
-                      <Download size={14} /> {label}
-                    </button>
-                  ) : (
-                    <a
-                      key={id}
-                      className="work-button"
-                      href={'/api/files/' + encodeURIComponent(id) + '?download=1'}
-                      download={file?.name || ''}
-                    >
-                      <Download size={14} /> {label}
-                    </a>
-                  )
-                })}
-              </div>
-            )}
-            <div className="work-inbox-timeline" aria-label="Message activity">
-              <div className="work-inbox-event">
-                <Clock3 size={14} aria-hidden="true" />
-                <span>{sent ? 'Sent' : 'Received'}</span>
-                <time className="work-muted" dateTime={message.createdAt}>
+              <div className="mail-sender">
+                <span className="work-inbox-avatar" aria-hidden="true">
+                  {sms ? <MessageSquare size={15} /> : initials(message.from)}
+                </span>
+                <strong className="work-truncate" title={message.from}>
+                  {message.workflow ? 'Workflow · ' + message.workflow : message.from}
+                </strong>
+                <time dateTime={message.createdAt} title={dateLabel(message.createdAt, true)}>
                   {dateLabel(message.createdAt, true)}
                 </time>
+                <details className="mail-addresses">
+                  <summary>
+                    <span className="work-truncate">To {message.to}</span>
+                    <ChevronDown size={14} />
+                  </summary>
+                  <div>
+                    {!sms && message.subject && <p>Subject {message.subject}</p>}
+                    <p>From {message.from}</p>
+                    {message.replyTo && <p>Reply to {message.replyTo}</p>}
+                    <p>To {full?.to.length ? full.to.join(', ') : message.to}</p>
+                    {copied.length > 0 && <p>Cc {copied.join(', ')}</p>}
+                    {hidden.length > 0 && <p>Bcc {hidden.join(', ')} · Only you can see Bcc recipients.</p>}
+                    <p>
+                      {sent ? 'Sent' : 'Received'} {dateLabel(message.createdAt, true)}
+                      {provider ? ' · ' + provider : ''}
+                    </p>
+                    {contact && (
+                      <button className="work-text-button" onClick={() => go('Contacts', contact.id)}>
+                        View {contact.name} in Contacts
+                      </button>
+                    )}
+                  </div>
+                </details>
               </div>
-              {!sent && (
-                <div className="work-inbox-event">
-                  {message.read ? (
-                    <CheckCircle2 size={14} aria-hidden="true" />
-                  ) : (
-                    <Mail size={14} aria-hidden="true" />
+              {message.sourceRole === 'drafts' && (
+                <p className="work-small work-muted">Historical draft · Never sent</p>
+              )}
+              {(message as MailMessage).formatted ? (
+                <div
+                  className="mail-formatted"
+                  dangerouslySetInnerHTML={{ __html: formatMail(message.body) }}
+                />
+              ) : original ? (
+                <MailReader key={message.id} message={message} opened={full} onOpen={setOpened} />
+              ) : (
+                <MailText text={message.body || 'This message has no plain-text preview.'} />
+              )}
+              {message.fileIds.length > 0 && (
+                <div className="work-inline work-inline-wrap">
+                  {message.fileIds.some((id) => id !== message.id) && (
+                    <Paperclip size={15} aria-label="Attachments" />
                   )}
-                  <span>Current status</span>
-                  <span className="work-muted">{message.read ? 'Read' : 'Unread'}</span>
+                  {message.fileIds.map((id, index) => {
+                    const file = data.files.find((item) => item.id === id)
+                    if (sent && !file && !original)
+                      return (
+                        <span className="work-small work-muted" key={id}>
+                          Attachment unavailable in Files
+                        </span>
+                      )
+                    const label =
+                      file?.name ||
+                      (message.fileIds.length === 1 ? 'Original email' : 'Attachment ' + (index + 1))
+                    return demo ? (
+                      <button
+                        key={id}
+                        className="work-button"
+                        onClick={() => {
+                          if (!downloadDemoFile(id)) notify('This attachment is unavailable in the demo.')
+                        }}
+                      >
+                        <Download size={14} /> {label}
+                      </button>
+                    ) : (
+                      <a
+                        key={id}
+                        className={id === message.id ? 'mail-original' : 'work-button'}
+                        href={'/api/files/' + encodeURIComponent(id) + '?download=1'}
+                        download={file?.name || ''}
+                      >
+                        <Download size={14} /> {label}
+                      </a>
+                    )
+                  })}
                 </div>
               )}
+
+              {message.sourceFolders && (
+                <p className="work-small work-muted">Imported · {message.sourceFolders.join(' · ')}</p>
+              )}
+              <MailThread
+                key={lastReply}
+                expanded={lastReply === message.id}
+                messages={conversation}
+                current={message.id}
+                onSelect={(id) => {
+                  const item = conversation.find((item) => item.id === id)
+                  if (item) choose(item)
+                }}
+              />
             </div>
-          </section>
-        ) : null}
-      </div>
+          </div>
+        )}
+        {compose && (
+          <MailEditor
+            minimized={minimized}
+            onMinimize={() => minimize(true)}
+            inline={inline}
+            title={compose.forward ? 'Forward email' : compose.reply ? 'Reply to message' : 'Compose email'}
+          >
+            <form className="work-inbox-compose" onSubmit={(event) => void send(event)} aria-busy={sending}>
+              {gmailAvailable && (
+                <label className="field">
+                  Send with
+                  <select
+                    aria-label="Send with"
+                    disabled={sending}
+                    value={gmail ? 'gmail' : 'cloudflare'}
+                    onChange={(e) => setCompose({ ...compose, gmail: e.target.value === 'gmail' })}
+                  >
+                    <option value="cloudflare">Cloudflare · my work address</option>
+                    <option value="gmail">Gmail · connected workspace account</option>
+                  </select>
+                </label>
+              )}
+              {gmail && (
+                <p className="work-small">
+                  Sending as the workspace Gmail account. One recipient, plain text only. Replies go to Gmail.
+                </p>
+              )}
+              {!gmail && identities.length > 1 && (
+                <label className="field">
+                  From
+                  <select
+                    disabled={sending}
+                    value={compose.from || me.email}
+                    onChange={(e) => setCompose({ ...compose, from: e.target.value })}
+                  >
+                    {identities.map((a) => (
+                      <option key={a}>{a}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {me.email && !gmail && identities.length <= 1 && (
+                <p className="work-small">
+                  <span className="work-muted">From</span> {me.email}
+                </p>
+              )}
+              {!gmail && sendingNotice && (
+                <p className="work-small work-muted" role="status">
+                  {sendingNotice}
+                </p>
+              )}
+              <details
+                className={
+                  compose.reply ? 'mail-editor-addresses mail-reply-addresses' : 'mail-editor-addresses'
+                }
+                open={!compose.reply || compose.copies}
+                onToggle={(e) => {
+                  if (e.currentTarget.open || !compose.reply) return
+                  const form = e.currentTarget.closest('form')
+                  if (!form) return
+                  const fields = new FormData(form)
+                  setCompose(
+                    (current) =>
+                      current && {
+                        ...current,
+                        to: String(fields.get('to') || ''),
+                        cc: String(fields.get('cc') || ''),
+                        bcc: String(fields.get('bcc') || ''),
+                      },
+                  )
+                }}
+                onInvalidCapture={(e) => {
+                  e.currentTarget.open = true
+                }}
+              >
+                <summary>
+                  <span>
+                    To {compose.to}
+                    {compose.cc && ' · Cc ' + compose.cc}
+                    {compose.bcc && ' · Bcc ' + compose.bcc}
+                  </span>
+                  <ChevronDown size={15} />
+                </summary>
+                <div className="mail-address-fields">
+                  <RecipientInput
+                    label="To"
+                    name="to"
+                    defaultValue={compose.to}
+                    required
+                    autoFocus={!compose.reply}
+                    disabled={sending}
+                    demo={demo}
+                    contacts={data.contacts}
+                  />
+                  {compose.copies ? (
+                    <>
+                      <RecipientInput
+                        label="Cc"
+                        name="cc"
+                        defaultValue={compose.cc}
+                        multiple
+                        disabled={sending}
+                        demo={demo}
+                        contacts={data.contacts}
+                        hint="Separate addresses with commas. Everyone on the email can see Cc."
+                      />
+                      <RecipientInput
+                        label="Bcc"
+                        name="bcc"
+                        defaultValue={compose.bcc}
+                        multiple
+                        disabled={sending}
+                        demo={demo}
+                        contacts={data.contacts}
+                        hint={`Bcc recipients are hidden from everyone else. Only your Sent copy lists them. Up to ${maxMailRecipients} people per email in total.`}
+                      />
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="work-text-button mail-copies-toggle"
+                      disabled={sending}
+                      onClick={() => setCompose({ ...compose, copies: true })}
+                    >
+                      Add Cc or Bcc
+                    </button>
+                  )}
+                  <label className="field">
+                    <span>Subject</span>
+                    <input
+                      name="subject"
+                      defaultValue={compose.subject}
+                      maxLength={maxSubjectLength}
+                      required
+                      readOnly={sending}
+                    />
+                  </label>
+                </div>
+              </details>
+              {!gmail && !demo && (
+                <>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={!!compose.formatted}
+                      onChange={(e) => {
+                        showPreview('')
+                        setCompose({ ...compose, formatted: e.target.checked })
+                      }}
+                    />{' '}
+                    Format as HTML
+                  </label>
+                  {compose.formatted && (
+                    <>
+                      <small>
+                        Use **bold**, __italic__, # heading or - bullet. A text version is included.
+                      </small>
+                      <div className="actions">
+                        {[
+                          ['Bold', '**'],
+                          ['Italic', '__'],
+                          ['Heading', '# '],
+                          ['Bullet', '- '],
+                        ].map(([label, mark]) => (
+                          <button
+                            type="button"
+                            key={label}
+                            className="btn small"
+                            onClick={(e) => {
+                              const area = e.currentTarget.form!.elements.namedItem(
+                                'body',
+                              ) as HTMLTextAreaElement
+                              const selection = area.value.slice(area.selectionStart, area.selectionEnd)
+                              area.setRangeText(
+                                mark + (selection || label) + (mark.endsWith(' ') ? '' : mark),
+                                area.selectionStart,
+                                area.selectionEnd,
+                                'select',
+                              )
+                              area.focus()
+                              showPreview('')
+                            }}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                        <button
+                          className="btn small"
+                          type="button"
+                          onClick={(e) =>
+                            showPreview(
+                              formatMail(String(new FormData(e.currentTarget.form!).get('body') || '')),
+                            )
+                          }
+                        >
+                          Preview HTML
+                        </button>
+                      </div>
+                      {!!preview && (
+                        <div
+                          className="card inset mail-formatted"
+                          dangerouslySetInnerHTML={{ __html: preview }}
+                        />
+                      )}
+                    </>
+                  )}
+                </>
+              )}
+              {compose.forward && (
+                <p className="work-small work-muted">
+                  {compose.forward.unopened
+                    ? 'Forwarding the text preview. Open the full email first to include attachments.'
+                    : 'Review the quoted text. Add any attachments you want to share.'}
+                  {compose.forward.shortened &&
+                    ' The quoted message was shortened to leave room for your note.'}
+                </p>
+              )}
+              <div className="field">
+                <div className="mail-body-label">
+                  <label htmlFor="mail-compose-body">Message</label>
+                  <button
+                    type="button"
+                    className="mail-tool"
+                    disabled={sending || !signature.loaded}
+                    onClick={() => setEditSignature(true)}
+                  >
+                    <Signature size={15} />
+                    {signature.signature ? 'Edit signature' : 'Add signature'}
+                  </button>
+                </div>
+                <textarea
+                  id="mail-compose-body"
+                  ref={composeBody}
+                  name="body"
+                  onInput={() => showPreview('')}
+                  defaultValue={compose.body}
+                  rows={7}
+                  maxLength={maxBodyLength}
+                  required
+                  autoFocus={compose.reply}
+                  readOnly={sending}
+                  // Start typing above the signature and any quoted message.
+                  onFocus={(event) => {
+                    const field = event.currentTarget
+                    if (field.dataset.placed || !compose.body.startsWith('\n')) return
+                    field.dataset.placed = '1'
+                    field.setSelectionRange(0, 0)
+                    field.scrollTop = 0
+                  }}
+                />
+              </div>
+              {canAttach ? (
+                <MailAttachments
+                  files={data.files}
+                  originals={compose.forward?.files ?? []}
+                  chosen={chosen}
+                  disabled={sending}
+                  demo={demo}
+                  onChange={(next) => {
+                    const error = attachmentError(next)
+                    setSendError(error)
+                    setChosen(next)
+                  }}
+                />
+              ) : (
+                <p className="work-small work-muted">Ask an admin for Files access to send attachments.</p>
+              )}
+              {sendError && (
+                <p className="work-error" role="alert">
+                  {sendError}
+                </p>
+              )}
+              <div className="modal-actions">
+                {!demo && (
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={sending}
+                    onClick={(e) => void saveDraft(e.currentTarget.form!)}
+                  >
+                    Save draft
+                  </button>
+                )}
+                <button className="btn" type="button" disabled={sending} onClick={closeComposer}>
+                  Cancel
+                </button>
+                <button
+                  className="btn primary"
+                  type="submit"
+                  disabled={sending || !canSend || !!attachmentError(chosen)}
+                >
+                  <Send size={15} /> {sending ? 'Sending…' : demo ? 'Save sample message' : 'Send email'}
+                </button>
+              </div>
+            </form>
+          </MailEditor>
+        )}
+      </section>
+      {!viewing && (
+        <section className="mail-idle">
+          <MailOpen size={31} strokeWidth={1.35} />
+          <h2>Select a conversation</h2>
+          <p>{me.email}</p>
+        </section>
+      )}
       {connect === 'choose' && (
         <Modal title="Connect accounts" onClose={() => setConnect(undefined)}>
           <div className="inbox-providers">
@@ -1108,256 +1685,9 @@ export default function Inbox({
           signature={signature.signature}
           available={signature.available}
           demo={demo}
-          onSave={signature.save}
+          onSave={saveSignature}
           onClose={() => setEditSignature(false)}
         />
-      )}
-      {compose && (
-        <Modal
-          title={compose.forward ? 'Forward email' : compose.reply ? 'Reply to message' : 'Compose email'}
-          onClose={closeComposer}
-        >
-          <form className="work-inbox-compose" onSubmit={(event) => void send(event)} aria-busy={sending}>
-            {gmailAvailable && (
-              <label className="field">
-                Send with
-                <select
-                  aria-label="Send with"
-                  disabled={sending}
-                  value={gmail ? 'gmail' : 'cloudflare'}
-                  onChange={(e) => setCompose({ ...compose, gmail: e.target.value === 'gmail' })}
-                >
-                  <option value="cloudflare">Cloudflare · my work address</option>
-                  <option value="gmail">Gmail · connected workspace account</option>
-                </select>
-              </label>
-            )}
-            {gmail && (
-              <p className="work-small">
-                Sending as the workspace Gmail account. One recipient, plain text only. Replies go to Gmail.
-              </p>
-            )}
-            {!gmail && identities.length > 1 && (
-              <label className="field">
-                From
-                <select
-                  disabled={sending}
-                  value={compose.from || me.email}
-                  onChange={(e) => setCompose({ ...compose, from: e.target.value })}
-                >
-                  {identities.map((a) => (
-                    <option key={a}>{a}</option>
-                  ))}
-                </select>
-              </label>
-            )}
-            {me.email && !gmail && identities.length <= 1 && (
-              <p className="work-small">
-                <span className="work-muted">From</span> {me.email}
-              </p>
-            )}
-            {!gmail && sendingNotice && (
-              <p className="work-small work-muted" role="status">
-                {sendingNotice}
-              </p>
-            )}
-            <RecipientInput
-              label="To"
-              name="to"
-              defaultValue={compose.to}
-              required
-              autoFocus={!compose.reply}
-              disabled={sending}
-              demo={demo}
-              contacts={data.contacts}
-            />
-            {compose.copies ? (
-              <>
-                <RecipientInput
-                  label="Cc"
-                  name="cc"
-                  defaultValue={compose.cc}
-                  multiple
-                  disabled={sending}
-                  demo={demo}
-                  contacts={data.contacts}
-                  hint="Separate addresses with commas. Everyone on the email can see Cc."
-                />
-                <RecipientInput
-                  label="Bcc"
-                  name="bcc"
-                  defaultValue={compose.bcc}
-                  multiple
-                  disabled={sending}
-                  demo={demo}
-                  contacts={data.contacts}
-                  hint={`Bcc recipients are hidden from everyone else. Only your Sent copy lists them. Up to ${maxMailRecipients} people per email in total.`}
-                />
-              </>
-            ) : (
-              <button
-                type="button"
-                className="work-text-button mail-copies-toggle"
-                disabled={sending}
-                onClick={() => setCompose({ ...compose, copies: true })}
-              >
-                Add Cc or Bcc
-              </button>
-            )}
-            <label className="field">
-              <span>Subject</span>
-              <input
-                name="subject"
-                defaultValue={compose.subject}
-                maxLength={maxSubjectLength}
-                required
-                readOnly={sending}
-              />
-            </label>
-            {!gmail && !demo && (
-              <>
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={!!compose.formatted}
-                    onChange={(e) => {
-                      showPreview('')
-                      setCompose({ ...compose, formatted: e.target.checked })
-                    }}
-                  />{' '}
-                  Format as HTML
-                </label>
-                {compose.formatted && (
-                  <>
-                    <small>
-                      Use **bold**, __italic__, # heading or - bullet. A text version is included.
-                    </small>
-                    <div className="actions">
-                      {[
-                        ['Bold', '**'],
-                        ['Italic', '__'],
-                        ['Heading', '# '],
-                        ['Bullet', '- '],
-                      ].map(([label, mark]) => (
-                        <button
-                          type="button"
-                          key={label}
-                          className="btn small"
-                          onClick={(e) => {
-                            const area = e.currentTarget.form!.elements.namedItem(
-                              'body',
-                            ) as HTMLTextAreaElement
-                            const selection = area.value.slice(area.selectionStart, area.selectionEnd)
-                            area.setRangeText(
-                              mark + (selection || label) + (mark.endsWith(' ') ? '' : mark),
-                              area.selectionStart,
-                              area.selectionEnd,
-                              'select',
-                            )
-                            area.focus()
-                            showPreview('')
-                          }}
-                        >
-                          {label}
-                        </button>
-                      ))}
-                      <button
-                        className="btn small"
-                        type="button"
-                        onClick={(e) =>
-                          showPreview(
-                            formatMail(String(new FormData(e.currentTarget.form!).get('body') || '')),
-                          )
-                        }
-                      >
-                        Preview HTML
-                      </button>
-                    </div>
-                    {!!preview && (
-                      <div
-                        className="card inset mail-formatted"
-                        dangerouslySetInnerHTML={{ __html: preview }}
-                      />
-                    )}
-                  </>
-                )}
-              </>
-            )}
-            {compose.forward && (
-              <p className="work-small work-muted">
-                {compose.forward.unopened
-                  ? 'Forwarding the text preview. Open the full email first to include attachments.'
-                  : 'Review the quoted text. Add any attachments you want to share.'}
-                {compose.forward.shortened &&
-                  ' The quoted message was shortened to leave room for your note.'}
-              </p>
-            )}
-            <label className="field">
-              <span>Message</span>
-              <textarea
-                name="body"
-                onInput={() => showPreview('')}
-                defaultValue={compose.body}
-                rows={7}
-                maxLength={maxBodyLength}
-                required
-                autoFocus={compose.reply}
-                readOnly={sending}
-                // Start typing above the signature and any quoted message.
-                onFocus={(event) => {
-                  const field = event.currentTarget
-                  if (field.dataset.placed || !compose.body.startsWith('\n')) return
-                  field.dataset.placed = '1'
-                  field.setSelectionRange(0, 0)
-                  field.scrollTop = 0
-                }}
-              />
-            </label>
-            {canAttach ? (
-              <MailAttachments
-                files={data.files}
-                originals={compose.forward?.files ?? []}
-                chosen={chosen}
-                disabled={sending}
-                demo={demo}
-                onChange={(next) => {
-                  const error = attachmentError(next)
-                  setSendError(error)
-                  setChosen(next)
-                }}
-              />
-            ) : (
-              <p className="work-small work-muted">Ask an admin for Files access to send attachments.</p>
-            )}
-            {sendError && (
-              <p className="work-error" role="alert">
-                {sendError}
-              </p>
-            )}
-            <div className="modal-actions">
-              {!demo && (
-                <button
-                  type="button"
-                  className="btn"
-                  disabled={sending}
-                  onClick={(e) => void saveDraft(e.currentTarget.form!)}
-                >
-                  Save draft
-                </button>
-              )}
-              <button className="btn" type="button" disabled={sending} onClick={closeComposer}>
-                Cancel
-              </button>
-              <button
-                className="btn primary"
-                type="submit"
-                disabled={sending || !canSend || !!attachmentError(chosen)}
-              >
-                <Send size={15} /> {sending ? 'Sending…' : demo ? 'Save sample message' : 'Send email'}
-              </button>
-            </div>
-          </form>
-        </Modal>
       )}
     </div>
   )

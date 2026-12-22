@@ -661,13 +661,6 @@
   padding: 7px 0;
   font-size: 13px;
 }
-.inbox-page .work-tabs {
-  flex-wrap: wrap;
-}
-.inbox-page .work-inbox-list:only-child {
-  grid-column: 1 / -1;
-  max-height: none;
-}
 .inbox-page .work-inbox-avatar[data-channel='sms'] {
   color: var(--info);
   background: var(--info-bg);
@@ -688,40 +681,6 @@
 .inbox-providers small {
   display: block;
   margin-top: 4px;
-}
-@media (max-width: 540px) {
-  .inbox-page .work-tabs {
-    width: 100%;
-    justify-content: space-between;
-  }
-  .inbox-page .work-tabs button {
-    font-size: 12px;
-    padding: 5px 4px;
-  }
-  .inbox-page .work-search {
-    width: 100%;
-  }
-  .inbox-page .page-heading .actions {
-    gap: 6px;
-  }
-  .inbox-page .page-heading .btn {
-    font-size: 12px;
-    padding: 8px;
-  }
-  .inbox-channels button {
-    font-size: 12px;
-  }
-}
-.work-inbox-layout {
-  display: grid;
-  grid-template-columns: minmax(220px, 1fr) minmax(0, 1.75fr);
-  align-items: start;
-  gap: 14px;
-}
-.work-inbox-list {
-  display: grid;
-  gap: 2px;
-  padding: 5px;
 }
 .work-inbox-row {
   width: 100%;
@@ -797,23 +756,6 @@
   border-top: 1px solid var(--line);
   font-size: 0.86rem;
   line-height: 1.65;
-}
-.work-inbox-timeline {
-  display: grid;
-  gap: 9px;
-  margin-top: 2px;
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
-}
-.work-inbox-event {
-  display: flex;
-  gap: 7px;
-  align-items: baseline;
-  font-size: 0.76rem;
-}
-.work-inbox-event svg {
-  align-self: center;
-  flex: none;
 }
 .work-inbox-compose {
   display: grid;
@@ -929,12 +871,10 @@
   .work-page {
     gap: 14px;
   }
-  .work-project-layout,
-  .work-inbox-layout {
+  .work-project-layout {
     grid-template-columns: 1fr;
   }
-  .work-project-list,
-  .work-inbox-list {
+  .work-project-list {
     max-height: 230px;
     overflow: auto;
   }

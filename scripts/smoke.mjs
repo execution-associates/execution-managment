@@ -86,6 +86,7 @@ try {
     .click()
   await shot('inbox')
   await click('Texts')
+  await page.locator('.work-inbox-row').first().click()
   await page.getByRole('heading', { name: 'Text message' }).waitFor()
   assert.equal(await page.getByRole('button', { name: 'Reply', exact: true }).count(), 0)
   await click('Email')
@@ -218,8 +219,7 @@ try {
   await member.goto(url + '/#Inbox')
   await member.reload()
   await member.locator('.work-inbox-row').first().click()
-  await member.getByText('Mark read', { exact: true }).click()
-  await member.getByText('Mark unread', { exact: true }).waitFor()
+  await member.getByRole('button', { name: 'Mark unread', exact: true }).waitFor()
   const first = (await (await member.request.get(url + '/api/mail')).json()).messages[0]
   assert.equal(first.read, true)
   assert.equal((await page.request.get(url + '/api/files/' + first.fileIds[0])).status(), 404)
