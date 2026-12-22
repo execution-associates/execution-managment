@@ -5,7 +5,7 @@ This release uses the same application and session system on Workers and VM inst
 ## Upgrade
 
 1. Back up the database, file storage, credential key and current deployment configuration together. Retain the old mail system during the handoff.
-2. Fetch the v0.7.0 release and run `npm ci`. Preserve local bindings and secrets. For Workers, apply D1 migration `0034_mail_tools.sql` before publishing the new Worker and web assets together. The normal deployment commands are in [Deployment](../DEPLOYMENT.md). For a VM, rebuild the image or application and restart it using the original persistent data directory. Startup applies the migration automatically.
+2. Fetch the v0.7.0 release and run `npm ci`. Preserve local bindings and secrets. For Workers, apply D1 migration `0035_mail_tools.sql` before publishing the new Worker and web assets together. The normal deployment commands are in [Deployment](../DEPLOYMENT.md). For a VM, rebuild the image or application and restart it using the original persistent data directory. Startup applies the migration automatically.
 3. Check health, sign-in, an existing message and its original attachment. Rehearse new routes with synthetic messages. If rolling back, preserve new messages and their originals first. An old server will ignore new routing, folders and recovery settings.
 
 ## Domain and addresses

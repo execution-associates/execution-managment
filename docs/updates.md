@@ -2,7 +2,7 @@
 
 ## v0.7.0 Mail app, routing and recovery
 
-From v0.6.0 apply `0034_mail_tools.sql` before updating the Worker. VM startup applies it automatically. Existing accounts continue to work. Follow the [mail rollout guide](mail-setup.md) for activation, private recovery addresses, notifications and historical imports.
+From v0.6.0 apply `0035_mail_tools.sql` before updating the Worker. VM startup applies it automatically. Existing accounts continue to work. Follow the [mail rollout guide](mail-setup.md) for activation, private recovery addresses, notifications and historical imports.
 
 ## v0.6.0 resumable Files and storage adoption
 
