@@ -6,6 +6,7 @@ import {
   buildGuidePrompt,
   buildRow,
   checkMapping,
+  clearCheckpoint,
   CsvParser,
   defaultMapping,
   detectDelimiter,
@@ -344,6 +345,13 @@ describe('privacy and identity', () => {
       updatedAt: '',
     }
     saveCheckpoint(c, store)
+    saveCheckpoint(
+      { ...c, method: 'csv', source: 'contact-csv', csvOptions: { list: 'Members', tags: 'new' } },
+      store,
+    )
+    expect(loadCheckpoint(store, true)?.csvOptions?.list).toBe('Members')
+    clearCheckpoint(store, true)
+    expect(loadCheckpoint(store, true)).toBeUndefined()
     expect(loadCheckpoint(store)?.progress.contacts?.cursor).toBe('abc')
     expect([...mem.values()][0]).not.toMatch(/key/i)
   })

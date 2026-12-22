@@ -137,6 +137,7 @@ export async function memberMcpRoute(request: Request, env: Env, auth: AuthConte
     )
       throw denied()
     const selected = personalTools.filter((k) => keys.includes(k))
+    const disconnect = !selected.length || selected.some((k) => !grants.includes(k))
     const result = await env.DB.prepare(
       `INSERT INTO member_mcp(member_id,version,grants)
        SELECT ?,?,? WHERE ${currentSession} AND (?='' OR EXISTS(SELECT 1 FROM member_mcp WHERE member_id=? AND version=?))
@@ -153,8 +154,8 @@ export async function memberMcpRoute(request: Request, env: Env, auth: AuthConte
         version,
         memberId,
         version,
-        +!selected.length,
-        +!selected.length,
+        +disconnect,
+        +disconnect,
         version,
       )
       .run()

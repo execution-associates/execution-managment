@@ -1,5 +1,11 @@
 ﻿# Updating an existing CRM
 
+## v0.11.0 Contact uploads and guided transfers
+
+Deploy the web assets and server together. No new migrations or secrets are required after v0.10.0. Resume existing transfers through **Contacts → Import from CRM**. Use **Upload CSV** for a separate spreadsheet import. [See the guide](import.md) for label placement, sample checks and MCP field mapping.
+
+Adding tools to an active personal MCP key, including by restoring broader role defaults, now disconnects the old key. Create a replacement from Profile → Personal MCP. Removing some tools takes effect immediately.
+
 ## v0.10.0 Roles and automatic personal MCP access
 
 Back up the workspace before upgrading. Update the server and web assets together. No additional migrations, settings or credentials are needed after v0.9.0. Custom roles are stored in the workspace. Use the pre-upgrade backup if rolling back after roles are saved.

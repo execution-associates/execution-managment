@@ -72,7 +72,7 @@ Open **Settings → General → [Module marketplace](docs/marketplace.md)** for 
 
 **[Customer support](docs/support.md)** brings website chat, Facebook Messenger, Twilio SMS and Cloudflare Email into one admin desk. Set goals, add approved answers and practice with your API model or CLI before granting access per channel. Email always requires review. Other channels support optional automatic replies and human takeover.
 
-Open **Contacts → Import contacts** to [move records from any CSV export](docs/import.md), use a [custom read-only API](docs/custom-import.md) with a local agent, or connect HubSpot or HighLevel. Preview fields and stages, resume interrupted batches and draft paused workflows with AI. See [Overview](docs/dashboard.md) for setup, notifications and integration checks.
+Open **Contacts → Upload CSV** for a spreadsheet with optional tags, list placement and a duplicate check. Choose **Import from CRM** to [plan a transfer with AI](docs/import.md), use a [custom read-only API](docs/custom-import.md) with a local agent, or connect HubSpot or HighLevel. Preview fields and stages, resume interrupted batches and draft paused workflows with AI. See [Overview](docs/dashboard.md) for setup, notifications and integration checks.
 
 For optional dashboards, enable [Reporting studio](docs/reports.md) in **Create → Module marketplace**. Build charts from full CRM totals, describe a metric, or adapt exported Tableau, Power BI and Looker charts. Export Excel workbooks, open editable private spreadsheets or connect another reporting tool through [read-only CSV and JSON feeds](docs/reports.md#refresh-an-external-report).
 

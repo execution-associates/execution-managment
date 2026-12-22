@@ -4,6 +4,7 @@ type Shortcut =
   | 'operations'
   | 'reports'
   | 'import'
+  | 'csv'
   | 'contact'
   | 'deal'
   | 'support'
@@ -56,8 +57,12 @@ export function workspaceSearch(
         'update upgrade release check compare backup',
       )
     shortcut(
-      { overlay: 'import', label: 'Import from another CRM', detail: 'Contacts and deals' },
-      'csv migrate api import',
+      { overlay: 'csv', label: 'Upload CSV', detail: 'Import a contact spreadsheet' },
+      'upload csv tsv',
+    )
+    shortcut(
+      { overlay: 'import', label: 'Import from CRM', detail: 'Plan a transfer with AI' },
+      'migrate api import',
     )
     shortcut(
       { overlay: 'voice', label: 'Voice setup', detail: 'Phone and speech' },

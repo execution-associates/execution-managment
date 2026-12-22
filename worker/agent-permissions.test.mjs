@@ -280,6 +280,21 @@ async function run(token, name, args) {
   if (!data.result || data.result.isError) throw Error(JSON.stringify(data))
   return JSON.parse(data.result.content[0].text)
 }
+it('offers migration planning over personal MCP and never expands an existing key', async () => {
+  await allow('', ['integration_setup'])
+  const key = await issue(owner)
+  const plan = await run(key, 'integration_setup', { provider: 'import', columns: ['Email', 'Territory'] })
+  expect(plan.suggestions).toEqual([
+    { column: 1, target: 'email', review: false },
+    { column: 2, target: 'custom', review: true },
+  ])
+  expect(JSON.stringify(plan)).not.toContain('Territory')
+  await expect(run(key, 'integration_setup', { provider: 'import', rows: [{}] })).rejects.toThrow()
+  expect(plan.instructions.join(' ')).toContain('Upload CSV')
+  expect(plan.instructions.join(' ')).toContain('Import from CRM')
+  expect((await change(owner, 'inherit')).status).toBe(200)
+  expect((await rpc(key)).status).toBe(401)
+})
 it('drops delegations outside a new role without adding tools to an override', async () => {
   const user = await create('Mira', [], 'manager')
   await edit((w) => w.members[1].access.push('Contacts'))
@@ -398,9 +413,9 @@ it('rechecks every personal grant without relying on tool discovery', async () =
     expect((await (await rpc(key, name)).json()).error.code).toBe(-32602)
   expect((await run(key, 'list_team')).find((m) => m.id === 'Mira')).toEqual({ id: 'Mira', name: 'Mira' })
   await allow('Mira', ['read_website'])
-  expect((await (await rpc(key, 'list_team')).json()).error.code).toBe(-32602)
-  expect((await run(key, 'read_website')).copy).toBeNull()
+  expect((await rpc(key)).status).toBe(401)
   const rotated = await issue(user)
+  expect((await run(rotated, 'read_website')).copy).toBeNull()
   expect((await rpc(key)).status).toBe(401)
   expect((await rpc(env.MCP_TOKEN)).status).toBe(200)
   expect((await change(user, 'shared', { enabled: false })).status).toBe(403)
@@ -436,7 +451,7 @@ it('keeps personal website changes in drafts, rejects routing changes and detect
 it('binds invitations and suspensions to the signed-in person, pending request and live permission', async () => {
   const user = await create('Mira')
   await allow('Mira', ['request_onboarding'])
-  const key = await issue(user)
+  let key = await issue(user)
   const hire = { name: 'Paula', email: 'paula@example.org' }
   const request = () => run(key, 'request_onboarding', hire)
   expect((await request()).status).toBe('pending_review')
@@ -445,6 +460,8 @@ it('binds invitations and suspensions to the signed-in person, pending request a
   expect((await access(owner, 'Mira')).pending).toBeUndefined()
   expect((await change(owner, 'approve', { id: pending.id }, 'Mira')).status).toBe(403)
   await allow('Mira', ['request_onboarding', 'request_offboarding'])
+  expect((await rpc(key)).status).toBe(401)
+  key = await issue(user)
   expect((await change(user, 'approve', { id: pending.id })).status).toBe(403)
   await request()
   const approve = async () => change(user, 'approve', { id: (await access(user)).pending.id })
@@ -466,7 +483,7 @@ it('keeps write responses minimal, mail personal, automation paused and removes 
   const user = await create('Mira')
   await edit((w) => w.members[1].access.push('Inbox', 'Contacts', 'Workflows'))
   await allow('Mira', ['create_contact', 'draft_workflows', 'list_mail', 'list_contacts'])
-  const key = await issue(user)
+  let key = await issue(user)
   const contact = await run(key, 'create_contact', {
     name: 'Gina',
     notes: 'hidden',
@@ -486,6 +503,8 @@ it('keeps write responses minimal, mail personal, automation paused and removes 
   expect(await run(key, 'list_mail')).toEqual([{ id: 'Mira', subject: 'Mira' }])
   await expect(run(key, 'read_mail', { id: 'Mira' })).rejects.toThrow()
   await allow('Mira', ['read_mail', 'draft_workflows'])
+  expect((await rpc(key)).status).toBe(401)
+  key = await issue(user)
   await expect(run(key, 'read_mail', { id: 'other' })).rejects.toThrow()
   expect(await run(key, 'read_mail', { id: 'Mira' })).toEqual({ body: 'body' })
   await run(key, 'draft_workflows', { rules: email.rules })

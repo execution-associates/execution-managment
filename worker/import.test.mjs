@@ -42,6 +42,31 @@ afterEach(() => {
   env.DB.close()
   tmp.remove()
 })
+it('checks CSV duplicates without saving records, import receipts or links', async () => {
+  const rows = [{ externalId: '1', email: 'one@example.org' }, { email: 'one@example.org' }, {}]
+  const preview = () => batch(rows, { action: 'preview' })
+  await expect(
+    importRoute(preview(), env, { ...auth, member: { ...auth.member, role: 'member' } }),
+  ).rejects.toMatchObject({ status: 403 })
+  expect(await (await importRoute(preview(), env, auth)).json()).toMatchObject({
+    preview: true,
+    imported: 1,
+    skipped: 1,
+    invalid: 1,
+  })
+  for (const table of ['crm_contacts', 'crm_import_batches', 'crm_import_links'])
+    expect(await env.DB.prepare('SELECT * FROM ' + table).first()).toBeNull()
+  expect((await requireWorkspace(env)).revision).toEqual(auth.state.revision)
+  expect(await (await importRoute(batch(rows), env, auth)).json()).toMatchObject({
+    replayed: false,
+    imported: 1,
+  })
+  expect(await (await importRoute(preview(), env, auth)).json()).toMatchObject({
+    preview: true,
+    imported: 0,
+    skipped: 2,
+  })
+})
 it('limits imports to admins and checks session validity at commit', async () => {
   const rows = [{ externalId: 'c1', email: 'one@example.org' }]
   await expect(

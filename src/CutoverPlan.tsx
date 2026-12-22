@@ -176,7 +176,7 @@ export function TransitionNotice({
       </p>
       {!finalPass && completed && (
         <p>
-          Return to Import contacts on this browser for the final import. Save any issues and your plan before
+          Return to Import from CRM on this browser for the final import. Save any issues and your plan before
           closing.
         </p>
       )}

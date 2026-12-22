@@ -81,6 +81,7 @@ type Overlay =
   | 'profile'
   | 'mcp'
   | 'import'
+  | 'csv'
   | 'assistant'
   | 'website'
   | 'editor'
@@ -596,7 +597,14 @@ function App() {
         setup={() => setSetup(true)}
       />
     ),
-    Contacts: <Contacts {...props} openId={openId} openImport={() => setOverlay('import')} />,
+    Contacts: (
+      <Contacts
+        {...props}
+        openId={openId}
+        openImport={() => setOverlay('import')}
+        openCsv={() => setOverlay('csv')}
+      />
+    ),
     Pipeline: <Pipeline {...props} openId={openId} />,
     Projects: <Projects {...props} openId={openId} />,
     Files: (
@@ -704,8 +712,15 @@ function App() {
           </div>
         }
       >
-        {me.role === 'admin' && overlay === 'import' && (
-          <ImportModule onClose={close} refresh={refresh} ask={setVoicePrompt} demo={demo || hostedDemo} />
+        {me.role === 'admin' && (overlay === 'import' || overlay === 'csv') && (
+          <ImportModule
+            key={overlay}
+            csvOnly={overlay === 'csv'}
+            onClose={close}
+            refresh={refresh}
+            ask={setVoicePrompt}
+            demo={demo || hostedDemo}
+          />
         )}
         {me.role === 'admin' && (overlay === 'support' || overlay === 'voice') && (
           <SupportDesk onClose={close} demo={demo} initialVoice={overlay === 'voice'} ask={setVoicePrompt} />
@@ -758,7 +773,7 @@ function App() {
         )}
       </Suspense>
       {me.role === 'admin' &&
-        (overlay === 'voice' || overlay === 'support' || overlay === 'import') &&
+        (overlay === 'voice' || overlay === 'support' || overlay === 'import' || overlay === 'csv') &&
         voicePrompt && (
           <Assistant
             {...props}

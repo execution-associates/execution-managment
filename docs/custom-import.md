@@ -1,6 +1,6 @@
 # Bring data from a custom system
 
-Start in **Contacts → Import contacts**. Select **Another CRM**. The label is optional. For different source databases use different stable labels so that their record IDs stay separate. A product name is never required.
+Start in **Contacts → Import from CRM**. Select **Another CRM**. The label is optional. For different source databases use different stable labels so that their record IDs stay separate. A product name is never required.
 
 If your system can export CSV, download one file per entity. Include a unique source record ID in both files and the matching contact ID on each deal. Select the files in the [import wizard](import.md), check the sample, then approve the field mapping and stages. Existing contacts keep their data and consent settings. A new contact starts with both marketing permissions off.
 

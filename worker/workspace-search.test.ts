@@ -39,7 +39,7 @@ describe('workspace search', () => {
     }
     expect(search('deal').filter((item) => 'section' in item)).toEqual([])
     expect(search('new deal')).toMatchObject([{ overlay: 'deal' }])
-    expect(search('csv')).toMatchObject([{ overlay: 'import' }])
+    expect(search('csv')).toMatchObject([{ overlay: 'csv' }])
     expect(search('csv', (s) => s !== 'Settings')).toEqual([])
     expect(search('Brand workshop')).toMatchObject([{ section: 'Pipeline', id: 'd0' }])
   })

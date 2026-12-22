@@ -96,7 +96,7 @@ try {
   assert.equal(await page.locator('.metrics strong').first().textContent(), '$93,015')
   assert.match(await page.locator('.metric').first().textContent(), /1020 open deals/)
   assert.equal(await page.locator('.metric').count(), 4)
-  await page.getByRole('button', { name: /Import contacts/ }).click()
+  await page.getByRole('button', { name: /Import from CRM/ }).click()
   assert.equal(await page.evaluate(() => window.imported), true)
   await button('Dismiss checklist').click()
   await page.reload()

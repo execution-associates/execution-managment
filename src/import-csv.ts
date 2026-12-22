@@ -875,6 +875,7 @@ export type EntityProgress = {
 }
 /** Non-secret resume state. Never holds keys or record values. */
 export type Checkpoint = {
+  csvOptions?: { list: string; tags: string }
   preferences?: Preferences
   finalPass?: boolean
   pendingFinal?: boolean
@@ -891,29 +892,46 @@ export type Checkpoint = {
 }
 export const CHECKPOINT_KEY = 'execution-import-checkpoint'
 
+const checkpointKey = (csvOnly: boolean) => (csvOnly ? 'execution-contact-csv-checkpoint' : CHECKPOINT_KEY)
 export function saveCheckpoint(c: Checkpoint, store: Pick<Storage, 'setItem'> | undefined = safeStorage()) {
   try {
-    store?.setItem(CHECKPOINT_KEY, JSON.stringify({ ...c, updatedAt: new Date().toISOString() }))
+    store?.setItem(
+      checkpointKey(!!c.csvOptions),
+      JSON.stringify({ ...c, updatedAt: new Date().toISOString() }),
+    )
   } catch {
     /* storage unavailable: resume is best-effort */
   }
 }
 export function loadCheckpoint(
   store: Pick<Storage, 'getItem'> | undefined = safeStorage(),
+  csvOnly = false,
 ): Checkpoint | undefined {
   try {
-    const raw = store?.getItem(CHECKPOINT_KEY)
+    const raw = store?.getItem(checkpointKey(csvOnly))
     if (!raw) return
     const c = JSON.parse(raw) as Checkpoint
     if (c?.v !== 1 || !c.progress || !Array.isArray(c.entities)) return
+    if (
+      csvOnly &&
+      (!c.csvOptions ||
+        typeof c.csvOptions.tags !== 'string' ||
+        typeof c.csvOptions.list !== 'string' ||
+        c.method !== 'csv' ||
+        c.entities.join() !== 'contacts')
+    )
+      return
     return c
   } catch {
     return
   }
 }
-export function clearCheckpoint(store: Pick<Storage, 'removeItem'> | undefined = safeStorage()) {
+export function clearCheckpoint(
+  store: Pick<Storage, 'removeItem'> | undefined = safeStorage(),
+  csvOnly = false,
+) {
   try {
-    store?.removeItem(CHECKPOINT_KEY)
+    store?.removeItem(checkpointKey(csvOnly))
   } catch {
     /* ignore */
   }

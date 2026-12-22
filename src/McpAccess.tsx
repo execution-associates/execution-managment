@@ -162,7 +162,7 @@ function Controls({
                         {},
                         'Replace this override with ' +
                           info.roleName +
-                          ' permissions? Future role updates will apply automatically.',
+                          ' permissions? Adding tools disconnects the current key. Future role updates will apply automatically.',
                       )
                     }
                   >
@@ -181,6 +181,11 @@ function Controls({
                 </button>
               </div>
               {!selected.length && info.connected && <p>Saving revokes this key and prevents new keys.</p>}
+              {info.connected && selected.some((k) => !info.grants.includes(k)) && (
+                <p>
+                  Adding tools disconnects the current key. The member can create a replacement in Profile.
+                </p>
+              )}
               <ToolGrid
                 selected={selected}
                 pick={pick}
