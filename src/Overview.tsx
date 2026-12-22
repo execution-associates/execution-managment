@@ -1,3 +1,4 @@
+import { useCalendarLinks, type VisibleEvent } from './CalendarLinks'
 import { useEffect, useState, lazy, Suspense } from 'react'
 import { ArrowUpRight, Check, ChevronLeft, ChevronRight, Mail, MessageSquare, Plus } from 'lucide-react'
 import type { Message, PageProps, Section } from './model'
@@ -90,8 +91,15 @@ export default function Overview({
   const tasks = data.tasks
     .filter((t) => t.assigneeId === me.id && !t.done)
     .sort((a, b) => (a.due || 'z').localeCompare(b.due || 'z'))
+  const links = useCalendarLinks(
+    me.id,
+    !demo && has(me, 'Calendar') && (layout.panels.includes('agenda') || layout.metrics.includes('meetings')),
+    new Date(+date - 86400000),
+    new Date(+nextDate + 86400000),
+  )
+  const combined: VisibleEvent[] = [...data.events, ...links.events]
   const eventsOn = (start: Date, end: Date) =>
-    data.events.filter(
+    combined.filter(
       (e) =>
         (e.shared || e.memberId === me.id) &&
         Date.parse(e.start) < end.getTime() &&
@@ -170,12 +178,18 @@ export default function Overview({
   )
   const agenda = events.map((event, index) => (
     <button key={event.id} onClick={() => go('Calendar', event.id)} className="agenda-line">
-      <span>{time(event.start)}</span>
+      <span>{event.allDay ? 'All day' : time(event.start)}</span>
       <i style={{ background: ['#ca8751', '#8d9f94', '#948597'][index % 3] }} />
       <div className="overview-copy">
         <b>{event.title}</b>
         <small>
-          {event.shared ? 'Team' : 'Personal'} · {time(event.start)} – {time(event.end)}
+          {event.source || (event.shared ? 'Team' : 'Personal')}
+          {!event.allDay && (
+            <>
+              {' '}
+              · {time(event.start)} – {time(event.end)}
+            </>
+          )}
         </small>
       </div>
     </button>
@@ -270,7 +284,11 @@ export default function Overview({
     messages === null ? 'Unable to load messages.' : messages ? 'No messages yet.' : 'Loading messages…'
   const agendaEmpty = (
     <div className="empty">
-      Your calendar is clear.
+      {links.warning
+        ? 'Calendar incomplete.'
+        : links.pending
+          ? 'Checking calendars...'
+          : 'Your calendar is clear.'}
       <button className="btn small" onClick={() => go('Calendar')}>
         Open calendar
       </button>
@@ -360,6 +378,7 @@ export default function Overview({
         </div>
       </div>
       <div className="overview-body">
+        {links.warning && visible('Calendar') && <p role="alert">{links.warning}</p>}
         {checklist}
         {dark && available.length > 0 && (
           <section className="overview-block overview-queue">
@@ -390,7 +409,7 @@ export default function Overview({
                 {visible('Projects') && taskRows.slice(0, 2)}
                 {visible('Calendar') && agenda}
                 {previews?.slice(0, 3)}
-                {!hasQueueItems && (
+                {!hasQueueItems && !links.warning && !links.pending && (
                   <div className="empty">
                     {visible('Inbox') && !messages ? emptyMessages : 'You’re caught up.'}
                   </div>

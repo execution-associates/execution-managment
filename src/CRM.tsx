@@ -1,3 +1,5 @@
+import ContactFilters from './ContactFilters'
+import { contactPasses, emptyFilters, usable, type Criteria } from './contact-filters'
 import { loadCheckpoint } from './import-csv'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -16,7 +18,6 @@ import { api, Avatar, Field, FormActions, Modal, PageHeader, Toggle, money } fro
 import ContactActivity from './ContactActivity'
 import ContactSelect from './ContactSelect'
 import {
-  contactMatches,
   contactsUrl,
   dealMatches,
   dealsUrl,
@@ -274,17 +275,30 @@ interface RemoteContacts {
 export function Contacts(props: CrmProps & { openId?: string; openImport?: () => void }) {
   const { data, me, demo, contactCount, openImport, openId } = props
   const pending = me.role === 'admin' && !demo && openImport ? loadCheckpoint() : undefined
-  const [filter, search] = useState('')
+  const [filters, setFilters] = useState<Criteria>(emptyFilters)
+  const [selected, select] = useState<string[]>([])
+  const [version, bump] = useState(0)
+  const change = (next: Criteria) => {
+    select([])
+    setFilters(next)
+  }
   const [edit, set] = useState<CrmContact | null | undefined>(() =>
     data.contacts.find((c) => c.id === openId),
   )
   const [remote, setRemote] = useState<RemoteContacts | null>(null)
-  const term = filter.trim()
+  const query = { ...filters, q: filters.q.trim(), rules: filters.rules.filter(usable) }
+  const incomplete = query.rules.length !== filters.rules.length
+  const advanced = !!(query.list || query.rules.length)
+  const term = advanced ? JSON.stringify(query) : query.q
   const debounced = useDebounced(term)
   const current = useRef(term)
   current.current = term
   // The snapshot is complete unless the server says it holds more contacts than the snapshot carries.
-  const partial = !demo && contactCount !== undefined && contactCount > data.contacts.length
+  const partial = !demo && (advanced || (contactCount !== undefined && contactCount > data.contacts.length))
+  const requestPage = (offset: number, signal?: AbortSignal) =>
+    advanced
+      ? api<ContactPage>('contact-lists', { action: 'query', filters: query, offset }, 'POST', signal)
+      : api<ContactPage>(contactsUrl(query.q, offset), undefined, 'GET', signal)
 
   // A contact outside the snapshot (opened from Inbox or search) is fetched on demand.
   useEffect(() => {
@@ -304,16 +318,18 @@ export function Contacts(props: CrmProps & { openId?: string; openImport?: () =>
     return () => controller.abort()
   }, [openId]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Remote search runs only for a typed term in a partial workspace.
+  // The request key includes every rule and the selected list, so late pages cannot replace newer results.
   useEffect(() => {
+    if (term !== debounced || incomplete) return
     if (!partial || !debounced) {
       setRemote((r) => (r && r.q === '' ? r : null))
       return
     }
     const controller = new AbortController()
     setRemote({ q: debounced, rows: [], next: 0, total: 0, loading: true, error: '' })
-    api<ContactPage>(contactsUrl(debounced, 0), undefined, 'GET', controller.signal).then(
+    requestPage(0, controller.signal).then(
       (page) =>
+        !controller.signal.aborted &&
         setRemote({
           q: debounced,
           rows: page.contacts,
@@ -335,7 +351,7 @@ export function Contacts(props: CrmProps & { openId?: string; openImport?: () =>
       },
     )
     return () => controller.abort()
-  }, [debounced, partial])
+  }, [debounced, partial, term, version, incomplete])
 
   async function loadMore() {
     const base: RemoteContacts =
@@ -351,7 +367,7 @@ export function Contacts(props: CrmProps & { openId?: string; openImport?: () =>
     let { rows, next, total } = base
     try {
       for (let attempt = 0; attempt < SKIP_PAGES; attempt++) {
-        const page = await api<ContactPage>(contactsUrl(term, next))
+        const page = await requestPage(next)
         const fresh = page.contacts.filter((c) => !seen.has(c.id))
         fresh.forEach((c) => seen.add(c.id))
         rows = [...rows, ...fresh]
@@ -366,19 +382,33 @@ export function Contacts(props: CrmProps & { openId?: string; openImport?: () =>
     }
   }
 
-  const matches = data.contacts.filter((c) => contactMatches(c, term))
+  const matches = data.contacts.filter((c) => contactPasses(c, query))
   const live = remote && remote.q === term ? remote : null
-  const contacts: CrmContact[] = !partial
-    ? matches
-    : !term
-      ? mergeById<CrmContact>(data.contacts, live?.rows ?? [])
-      : live
-        ? mergeById<CrmContact>(live.rows, matches)
-        : matches
-  const total = !partial ? contacts.length : term ? live?.total : (live?.total ?? contactCount)
+  const contacts: CrmContact[] = incomplete
+    ? []
+    : advanced && !demo
+      ? (live?.rows ?? [])
+      : !partial
+        ? matches
+        : !term
+          ? mergeById<CrmContact>(data.contacts, live?.rows ?? [])
+          : live
+            ? mergeById<CrmContact>(live.rows, matches)
+            : matches
+  const total = incomplete
+    ? undefined
+    : !partial
+      ? contacts.length
+      : term
+        ? live?.error || (live?.loading && !live.rows.length)
+          ? undefined
+          : live?.total
+        : (live?.total ?? contactCount)
   const more =
-    partial && (live ? live.next < live.total : !term && (contactCount ?? 0) > data.contacts.length)
-  const searching = partial && Boolean(term) && (!live || live.loading)
+    !incomplete &&
+    partial &&
+    (live ? live.next < live.total : !term && (contactCount ?? 0) > data.contacts.length)
+  const searching = !incomplete && partial && Boolean(term) && (!live || live.loading)
   const dealCount = (c: Contact) => {
     const n = data.deals.filter((d) => d.contactId === c.id).length
     const partialDeals =
@@ -386,8 +416,14 @@ export function Contacts(props: CrmProps & { openId?: string; openImport?: () =>
       Object.values(props.dealTotals).reduce((total, s) => total + s.count, 0) > data.deals.length
     return partialDeals ? (n ? String(n) + '+' : '—') : String(n)
   }
-  const replace = (next: CrmContact) =>
+  const refreshFilters = () => {
+    select([])
+    bump((n) => n + 1)
+  }
+  const replace = (next: CrmContact) => {
     setRemote((r) => r && { ...r, rows: r.rows.map((c) => (c.id === next.id ? next : c)) })
+    refreshFilters()
+  }
   return (
     <>
       <PageHeader
@@ -424,20 +460,34 @@ export function Contacts(props: CrmProps & { openId?: string; openImport?: () =>
         </div>
       )}
       <div className="card table-card">
-        <label className="filter">
-          <Search size={17} />
-          <input
-            type="search"
-            placeholder="Find a person, company, tag or phone"
-            aria-label="Search contacts"
-            value={filter}
-            onChange={(e) => search(e.target.value)}
-          />
-        </label>
+        <ContactFilters
+          criteria={filters}
+          change={change}
+          rows={data.contacts}
+          demo={!!demo}
+          selected={selected}
+          clearSelected={() => select([])}
+          total={total}
+          loading={searching || incomplete}
+          version={version}
+          refresh={refreshFilters}
+          notify={props.notify}
+        />
         <div className="table-wrap">
           <table>
             <thead>
               <tr>
+                {!demo && (
+                  <th className="cf-check">
+                    <input
+                      type="checkbox"
+                      aria-label="Select loaded contacts"
+                      disabled={!contacts.length || contacts.length > 1000}
+                      checked={!!contacts.length && selected.length === contacts.length}
+                      onChange={(e) => select(e.target.checked ? contacts.map((c) => c.id) : [])}
+                    />
+                  </th>
+                )}
                 <th>Name</th>
                 <th>Company</th>
                 <th>Email</th>
@@ -451,6 +501,21 @@ export function Contacts(props: CrmProps & { openId?: string; openImport?: () =>
                 const tags = tagList(c.tags)
                 return (
                   <tr key={c.id} onClick={() => set(c)}>
+                    {!demo && (
+                      <td className="cf-check" onClick={(e) => e.stopPropagation()}>
+                        <input
+                          aria-label={'Select ' + c.name}
+                          type="checkbox"
+                          disabled={selected.length >= 1000 && !selected.includes(c.id)}
+                          checked={selected.includes(c.id)}
+                          onChange={(e) =>
+                            select(
+                              e.target.checked ? [...selected, c.id] : selected.filter((id) => id !== c.id),
+                            )
+                          }
+                        />
+                      </td>
+                    )}
                     <td>
                       <button className="person">
                         <Avatar name={c.name} />
@@ -480,12 +545,12 @@ export function Contacts(props: CrmProps & { openId?: string; openImport?: () =>
             </tbody>
           </table>
         </div>
-        {!contacts.length && !searching && (
+        {!contacts.length && !searching && !incomplete && !live?.error && (
           <div className="empty">
-            {filter ? 'No contacts match your search.' : 'Add your first contact to start a conversation.'}
+            {term ? 'No contacts match your search.' : 'Add your first contact to start a conversation.'}
           </div>
         )}
-        {partial && (
+        {partial && !incomplete && (
           <div className="crm-more" role="status" aria-live="polite">
             <small>
               {searching

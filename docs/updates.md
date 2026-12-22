@@ -1,5 +1,11 @@
 ﻿# Updating an existing CRM
 
+## v0.9.0 Personal AI connections, Contacts lists and calendar sync
+
+Back up your workspace. Apply all pending D1 migrations through `0040_contact_lists.sql` before publishing on Cloudflare. The VM applies pending migrations automatically at startup. Install the locked dependencies and deploy the server and web assets together. The migration adds the shared contact list tables and membership index if missing. It does not replace existing lists.
+
+Members can check their [Personal MCP](personal-mcp.md) key and copy connection instructions from Profile. [AI studio chat](studio.md#live-chat-after-sign-in) uses a separate code. Grants do not change on upgrade. [Contact filters and lists](contact-lists.md) are available to Contacts users. [Calendar sync](calendar-sync.md) is included for Calendar users. Keep the existing `CREDENTIALS_KEY` and `PUBLIC_URL`. Only set `CALENDAR_FEED_ORIGINS` for additional trusted public calendar origins. No subscriptions or feed links are created automatically.
+
 ## v0.8.2 Inbox reader
 
 No new migrations or settings since v0.8.1. Publish the new client assets with the application. [Inbox](inbox.md) opens messages in a separate reader, marks the selected message read and loads the original automatically. Earlier messages and quoted replies remain available. On a phone, open **Mail folders** for additional folders and settings. Existing mail, signatures, drafts and routing are unchanged. Reply in the conversation, compose in the reader, and set a signature from either editor.

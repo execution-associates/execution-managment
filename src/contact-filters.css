@@ -1,0 +1,183 @@
+.contact-filters {
+  display: grid;
+  gap: 12px;
+  padding: 17px 20px 12px;
+  min-width: 0;
+}
+.cf-bar,
+.cf-line,
+.cf-rule,
+.cf-search,
+.cf-delete {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.cf-bar .btn,
+.cf-selected .btn {
+  min-height: 38px;
+  white-space: nowrap;
+}
+.contact-filters .cf-search {
+  display: flex;
+  flex-wrap: nowrap;
+  flex: 1 1 230px;
+  border: 1px solid var(--control-line);
+  border-radius: var(--button-radius);
+  padding: 0 12px;
+  color: var(--muted);
+}
+.cf-search:focus-within {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+.cf-search svg {
+  flex: none;
+}
+.contact-filters .cf-search input[type='search'] {
+  background: none;
+  border: 0;
+  box-shadow: none;
+  outline: 0;
+  min-width: 0;
+  height: 36px;
+  padding: 0;
+  color: var(--ink);
+}
+.contact-filters select,
+.contact-filters .cf-rule input {
+  min-height: 38px;
+  max-width: 100%;
+  min-width: 0;
+  width: auto;
+  font-size: 13px;
+}
+.cf-bar > select {
+  flex: 0 1 156px;
+}
+.cf-rules {
+  display: grid;
+  gap: 9px;
+  background: var(--wash);
+  border-radius: 10px;
+  padding: 12px;
+}
+.cf-rules .cf-line select {
+  font-weight: 560;
+  color: var(--primary);
+  border: 0;
+  background-color: var(--paper);
+}
+.contact-filters .cf-rule > select:first-child {
+  width: 149px;
+}
+.contact-filters .cf-rule > select:nth-child(2) {
+  width: 174px;
+}
+.contact-filters .cf-rule > :nth-child(3):not(button) {
+  flex: 1 1 140px;
+  max-width: 360px;
+}
+.cf-rule button {
+  margin-left: auto;
+  flex: none;
+}
+.cf-status {
+  color: var(--muted);
+  font-size: 13px;
+  gap: 15px;
+}
+.cf-status strong {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.cf-status .cf-delete {
+  margin-left: auto;
+  font-size: 12px;
+  gap: 5px;
+}
+.cf-delete:hover {
+  color: var(--danger);
+}
+.cf-selected {
+  padding: 9px 12px;
+  background: var(--accent-bg);
+  border-radius: 9px;
+}
+.cf-selected strong {
+  font-size: 13px;
+  margin-right: 6px;
+}
+.contact-filters .sub-link {
+  color: var(--primary);
+  font-size: 13px;
+  font-weight: 550;
+}
+.contact-filters .sub-link:hover {
+  text-decoration: underline;
+}
+.contact-filters [role='alert'] {
+  color: var(--danger);
+}
+.cf-check {
+  width: 42px;
+  padding: 10px 0 10px 18px;
+}
+.cf-check input {
+  cursor: pointer;
+  vertical-align: middle;
+}
+.cf-check + td,
+.cf-check + th {
+  padding-left: 12px;
+}
+@media (max-width: 780px) {
+  .contact-filters {
+    padding: 12px;
+    gap: 10px;
+  }
+  .cf-bar {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .cf-bar .cf-search {
+    grid-column: 1/-1;
+  }
+  .cf-bar .btn {
+    justify-content: center;
+    min-width: 0;
+    padding-inline: 6px;
+  }
+  .cf-status {
+    gap: 10px;
+  }
+  .cf-rule {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) 30px;
+    gap: 6px;
+  }
+  .contact-filters .cf-rule > select:nth-child(n),
+  .contact-filters .cf-rule > input {
+    width: 100%;
+    padding-inline: 6px;
+  }
+  .contact-filters .cf-rule > :nth-child(3):not(button) {
+    grid-column: 1/3;
+    max-width: none;
+  }
+  .cf-rule button {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .cf-rules {
+    padding: 9px;
+  }
+  .cf-rules .cf-line small {
+    display: none;
+  }
+  .cf-check {
+    padding-left: 10px;
+  }
+}

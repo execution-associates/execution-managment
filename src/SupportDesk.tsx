@@ -323,10 +323,10 @@ export default function SupportDesk({
                           {desk.ready.cli
                             ? 'Host token configured. '
                             : 'Set a random SUPPORT_TOKEN of at least 32 characters on the host. '}
-                          On your computer or VM, set <code>CRM_URL</code> to <code>{location.origin}</code>{' '}
-                          and match <code>SUPPORT_TOKEN</code> to the host secret. Run{' '}
-                          <code>npm run support:cli -- codex</code> or replace <code>codex</code> with{' '}
-                          <code>claude</code>.
+                          Ask your administrator or desktop agent to connect the support runner to{' '}
+                          <code>{location.origin}</code> using the protected support credential.
+                          Choose Team only while you wait. Personal MCP keys and AI studio pairing codes
+                          cannot run customer support.
                         </div>
                       )}
                       {settings.engine !== 'manual' && (

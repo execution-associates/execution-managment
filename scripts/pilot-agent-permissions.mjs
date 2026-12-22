@@ -1,4 +1,4 @@
-import assert from 'node:assert/strict'
+﻿import assert from 'node:assert/strict'
 import { navigateTo, startPilot } from './pilot-lib.mjs'
 
 const { url, browser, page, admin, stop } = await startPilot({ MCP_TOKEN: '' })
@@ -118,8 +118,42 @@ try {
   await dialog.getByText(/Permissions saved/).waitFor()
   await tab.getByRole('button', { name: /Profile and appearance/ }).click()
   await button(tab, 'Personal MCP').click()
+  await tab.evaluate(() =>
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: async (value) => {
+          window.connectionPrompt = value
+        },
+      },
+      configurable: true,
+    }),
+  )
   await button(tab, 'Create personal key').click()
   const bearer = await tab.getByLabel('Personal bearer token').inputValue()
+  await tab.getByRole('combobox', { name: 'Assistant' }).selectOption('codex')
+  await button(tab, 'Copy connection instructions').click()
+  const instructions = await tab.evaluate(() => window.connectionPrompt)
+  assert(
+    instructions.includes(url + '/mcp') &&
+      instructions.includes('request_secret') &&
+      !instructions.includes(bearer),
+  )
+  await button(tab, 'Check key').click()
+  await tab.getByText(/Key verified · 1 tool/).waitFor()
+  await button(tab, 'Close').click()
+  await tab.getByRole('button', { name: /Profile and appearance/ }).click()
+  await button(tab, 'Personal MCP').click()
+  const existing = tab.getByLabel('Check an existing personal key')
+  assert.equal(await existing.getAttribute('type'), 'password')
+  await existing.fill(bearer)
+  await button(tab, 'Check key').click()
+  await tab.getByText(/Key verified · 1 tool/).waitFor()
+  assert.equal(await existing.inputValue(), '')
+  const wrongProfile = await tab.request.post(url + '/mcp', {
+    headers: { Authorization: 'Bearer ' + bearer, 'X-CRM-Profile-Version': 'another-profile' },
+    data: { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+  })
+  assert.equal(wrongProfile.status(), 401)
   const tools = () =>
     tab.request.post(url + '/mcp', {
       headers: { Authorization: 'Bearer ' + bearer },
@@ -138,6 +172,10 @@ try {
   await button(dialog, 'Save permissions').click()
   await dialog.getByText(/Permissions saved/).waitFor()
   assert.equal((await tools()).status(), 401)
+  await existing.fill(bearer)
+  await button(tab, 'Check key').click()
+  await tab.getByText(/does not match your current profile/).waitFor()
+  assert.equal(await existing.inputValue(), '')
   assert.deepEqual(errors, [])
   console.log(
     'Passed member grant, restricted mobile CLI, new invite, paused email, explicit activation, pause and immediate CLI revocation.',

@@ -167,7 +167,7 @@ export function setupAlerts(data: Workspace, health: HealthSnapshot): Signal[] {
   if (client?.client && !client.online)
     alerts.push({
       title: 'Your CLI is offline',
-      detail: 'Reopen your paired terminal or reconnect in AI agents.',
+      detail: 'Open AI studio → Connect AI to pair your desktop agent again.',
       section: 'Settings',
       id: 'ai',
     })

@@ -73,6 +73,7 @@ try {
       if (failed && pathname === '/api/voice')
         return route.fulfill({ status: 503, json: { error: 'unavailable' } })
       const responses = {
+        '/api/calendar-links': { published: false, sources: [], events: [] },
         '/api/mail': { messages: [] },
         '/api/assistant/client': { client: 'codex', online: false },
         '/api/assistant': { connections: { sample: { configured: true } } },
@@ -105,6 +106,7 @@ try {
   await dialog.getByLabel('Contacts', { exact: true }).check()
   await button('Move Contacts up').click()
   await dialog.getByLabel('Inbox', { exact: true }).uncheck()
+  await dialog.getByLabel('Agenda', { exact: true }).uncheck()
   await button('Save layout').click()
   calls.length = 0
   await load()

@@ -1,3 +1,5 @@
+import { CalendarLinks, useCalendarLinks, type VisibleEvent } from '../CalendarLinks'
+import { hostedDemo } from '../AIConnections'
 import { useEffect, useState, type FormEvent } from 'react'
 import {
   CalendarDays,
@@ -45,7 +47,7 @@ const postStatuses: Record<SocialPost['status'], { label: string; tone: string }
   review: { label: 'Needs review', tone: 'brass' },
 }
 
-type Entry = { type: 'event'; value: CalendarEvent } | { type: 'post'; value: SocialPost }
+type Entry = { type: 'event'; value: VisibleEvent } | { type: 'post'; value: SocialPost }
 type CalendarProps = PageProps & { openId?: string; askPublisher?: (prompt: string) => void }
 
 function localInput(value: string) {
@@ -77,6 +79,7 @@ function entryTitle(entry: Entry) {
 }
 
 function entryTime(entry: Entry) {
+  if (entry.type === 'event' && entry.value.allDay) return 'All day'
   const start = new Date(entryDate(entry))
   if (Number.isNaN(start.getTime())) return 'Unscheduled'
   if (entry.type === 'post' || !entry.value.end) return timeLabel.format(start)
@@ -123,7 +126,10 @@ function CalendarScreen({
     ? data.posts.find((p) => p.id === openId && ['failed', 'review'].includes(p.status))
     : undefined
   const [selected, setSelected] = useState(() => {
-    const start = initialEvent?.start ?? initialPost?.scheduledAt
+    const start =
+      initialEvent?.start ??
+      initialPost?.scheduledAt ??
+      (openId?.startsWith('linked:') ? openId.slice(7, 17) + 'T12:00:00' : undefined)
     return start && Number.isFinite(Date.parse(start)) ? new Date(start) : today
   })
   const [month, setMonth] = useState(() => new Date(selected.getFullYear(), selected.getMonth(), 1))
@@ -178,14 +184,31 @@ function CalendarScreen({
   const [verifiedOutcome, verifyOutcome] = useState(false)
   const [error, setError] = useState('')
 
+  const [showLinks, setShowLinks] = useState(false)
+  const days = monthDays(month)
+  const links = useCalendarLinks(
+    me.id,
+    !social && !demo,
+    new Date(+days[0] - 86400000),
+    new Date(+days[days.length - 1] + 2 * 86400000),
+  )
+  const [opening, setOpening] = useState(openId?.startsWith('linked:') ? openId : '')
+  useEffect(() => {
+    if (!opening) return
+    const item = links.events.find((e) => e.id === opening)
+    if (item) {
+      setOpening('')
+      setSelected(new Date(item.start))
+      setEditor({ type: 'event', value: item })
+    }
+  }, [opening, links.events])
   const entries: Entry[] = social
     ? data.posts.map((value) => ({ type: 'post', value }))
-    : data.events
+    : [...data.events, ...links.events]
         .filter((item) => scope === 'all' || (scope === 'personal' ? item.memberId === me.id : item.shared))
         .map((value) => ({ type: 'event', value }))
   const entriesByDay = new Map<string, Entry[]>()
   const unscheduled: Entry[] = []
-  const days = monthDays(month)
   for (const entry of entries.sort((a, b) => entryDate(a).localeCompare(entryDate(b)))) {
     const start = new Date(entryDate(entry))
     if (Number.isNaN(start.getTime())) {
@@ -213,7 +236,7 @@ function CalendarScreen({
   const editable =
     !!editor &&
     (editor.type === 'event'
-      ? editor.value.memberId === me.id
+      ? !editor.value.source && editor.value.memberId === me.id
       : !['published', 'publishing', 'review'].includes(viewedPost!.status))
   const connected =
     post?.provider && post.provider !== 'composio'
@@ -438,6 +461,7 @@ function CalendarScreen({
             </span>
           </span>
         )}
+        {event?.source && <span className="work-small work-muted">{event.source}</span>}
         {event?.shared && (
           <span className="work-inline work-micro work-muted">
             <Users size={12} />{' '}
@@ -452,10 +476,10 @@ function CalendarScreen({
     editor &&
     (editor.type === 'post'
       ? data.posts.some((item) => item.id === editor.value.id)
-      : data.events.some((item) => item.id === editor.value.id))
+      : !!editor.value.source || data.events.some((item) => item.id === editor.value.id))
   const zoom = useZoom(
     !social && !demo,
-    existing && editor?.type === 'event' ? editor.value.id : undefined,
+    existing && editor?.type === 'event' && !editor.value.source ? editor.value.id : undefined,
     notify,
   )
 
@@ -470,6 +494,11 @@ function CalendarScreen({
         }
         actions={
           <>
+            {!social && !demo && !hostedDemo && (
+              <button className="btn" onClick={() => setShowLinks(true)}>
+                <Network size={16} /> Calendar sync
+              </button>
+            )}
             {!social && !demo && <ZoomConnection zoom={zoom} notify={notify} admin={me.role === 'admin'} />}
             {social && me.role === 'admin' && (
               <button className="btn" onClick={() => setConnecting('choose')}>
@@ -483,6 +512,8 @@ function CalendarScreen({
           </>
         }
       />
+      {showLinks && <CalendarLinks links={links} close={() => setShowLinks(false)} />}
+      {links.warning && <p role="alert">{links.warning}</p>}
       <div className="work-toolbar">
         {!social ? (
           <div className="work-tabs" aria-label="Calendar visibility">
@@ -814,7 +845,7 @@ function CalendarScreen({
               <div className="work-project-detail">
                 <div className="work-inline work-inline-wrap">
                   <span className="work-badge">
-                    {editor.type === 'post' ? editor.value.platform : 'Team event'}
+                    {editor.type === 'post' ? editor.value.platform : editor.value.source || 'Team event'}
                   </span>
                   {viewedPost && (
                     <span className="work-badge" data-tone={postStatuses[viewedPost.status].tone}>
@@ -826,6 +857,12 @@ function CalendarScreen({
                 <p className="work-prewrap">
                   {editor.type === 'post' ? viewedPost?.text : editor.value.title}
                 </p>
+                {editor.type === 'event' && editor.value.source && (
+                  <p className="work-small work-muted">
+                    {dayLabel.format(new Date(editor.value.start))} · {editor.value.busy ? 'Busy' : 'Free'} ·
+                    Read only
+                  </p>
+                )}
                 {editor.type === 'event' && editor.value.notes && (
                   <p className="work-small work-muted work-prewrap">{editor.value.notes}</p>
                 )}

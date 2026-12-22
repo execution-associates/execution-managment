@@ -31,11 +31,10 @@ Open the sparkle button in the CRM header or **Settings → General → AI studi
 
 Choose **Overview → Connect AI** or **Settings → AI agents** as an administrator. Pick OpenRouter or CheaperInference for a key and model ID. Saving opens the chat. Send a test question to check billing and model access. For subscription-based chat, pick Codex CLI or Claude Code instead.
 
-1. Install the native CLI and Node.js 24.15+ on your computer. Sign in locally with `codex login` or `claude auth login`.
-2. Download and review `crm-chat.mjs` from the CRM. Run the displayed command in the download directory, for example `node crm-chat.mjs claude https://crm.example.com`.
-3. Verify the hostname in your terminal. Click **Get pairing code** and paste the one-time code into the hidden terminal prompt within five minutes. Never paste it into an AI chat.
-4. Leave the terminal running and ask questions in the CRM. The connector retrieves requests, runs a restricted CLI process and submits proposals. This option needs no MCP token. Each question uses your CLI plan. For example, ask “How many projects are in this workspace?” or “Add a pipeline with Inquiry, Quoted and Booked.” Review and apply changes here. Code edits still require a reviewed development workflow.
-5. A connection lasts up to eight hours and is tied to the signed-in CRM session. Use **Disconnect CLI** or sign out to revoke it. Closing chat clears conversation history. Stopping the terminal stops processing. Reconnect if the runner exits. A new pairing replaces the previous one for that session.
+1. Choose **Copy chat setup instructions** and paste them into your trusted desktop agent. It checks whether your chosen app is installed and signed in. Complete any sign-in in the app. If this is unavailable, use an API connection if allowed, or ask the administrator for help.
+2. When the desktop agent is ready, choose **Get pairing code**. Check the workspace address and enter the code only in the agent’s secure input. If it expires after five minutes, use **Replace code**. Never send the code in a chat or use a personal MCP key here.
+3. Your agent starts the reviewed chat connector in the background on your computer. AI studio shows the connection. The agent needs the native client, Node 24.15+ and a protected input channel. If the computer disconnects, return here and pair again. The session lasts up to eight hours. Choose **Disconnect CLI** or sign out to revoke it.
+4. For CRM tools inside an external client, use [Personal MCP](personal-mcp.md) instead. The two connections have separate permissions.
 
 Administrator API and CLI requests include the screen name, recent conversation, workspace record counts and pipeline stage labels. CLI chat excludes screenshots. These tools do not read individual email, file or contact contents. Your chosen provider processes the submitted context.
 
@@ -45,36 +44,14 @@ Administrator API and CLI requests include the screen name, recent conversation,
 - **Claude or ChatGPT** prepares a prompt you can inspect and copy to your existing chat. Paste the JSON response back and review it. This also works for a client without MCP support. Check the included stage labels before sharing.
 - **Paired agent (MCP)** lets your signed-in agent read a pending question and send its proposal back for review. Use the official client under your own plan and limits. Keep subscription credentials in the official client. See [Codex authentication](https://developers.openai.com/codex/auth/) and [Claude Code authentication and usage terms](https://code.claude.com/docs/en/legal-and-compliance).
 
-## Pair your personal agent
+## Shared service pairing for administrators
 
 1. On the CRM host, set a separate `MCP_TOKEN` with at least 32 random characters. Enable `studio:chat` in the comma-separated `MCP_SCOPES`. Keep other optional scopes off unless needed. Anyone holding the token shares the [default and enabled workspace tools](../README.md#connect-a-preferred-ai-assistant). Rotate it when access changes.
 2. On your computer, make that same token available to your trusted client as `EXECUTION_CRM_TOKEN` via its protected environment. Never include it in prompts, a repository, command arguments or screenshots. Verify the CRM hostname. Use one of the configurations below or the [connection guide](ai-setup.md#4-optional-direct-connection).
 3. In **AI studio → Paired agent (MCP)**, send a request, then **Copy pairing instruction** into your trusted agent. The agent uses `studio_read` with the chat code and `studio_reply` with the matching turn ID. Ask the agent to check again for each new request. It must be awake and connected. This mode does not run a background listener or send screenshots.
 4. Review the answer in the CRM. Only one pending request is available per browser session. The agent sees the current question, screen name, record counts, schema and pipeline labels, so keep follow-ups in the same agent conversation. The code alone gives no access. A reply is accepted once while the admin session is valid. Requests expire after 15 minutes. The browser asks the host to delete the turn when answered or canceled. The scheduled job removes expired rows. Start a new chat to rotate the code.
 
-### Codex CLI
-
-Use `codex login` and choose ChatGPT sign-in if your plan supports it. Add the server once using the [Codex MCP configuration](https://developers.openai.com/codex/mcp/).
-
-```sh
-codex mcp add execution-crm --url https://crm.example.com/mcp --bearer-token-env-var EXECUTION_CRM_TOKEN
-```
-
-### Claude Code
-
-Sign in with the official Claude Code client. In a trusted project, merge an [HTTP server entry](https://code.claude.com/docs/en/mcp) into `.mcp.json`. Keep the literal variable reference in this file. Check the connection with `/mcp`.
-
-```json
-{
-  "mcpServers": {
-    "execution-crm": {
-      "type": "http",
-      "url": "https://crm.example.com/mcp",
-      "headers": { "Authorization": "Bearer ${EXECUTION_CRM_TOKEN}" }
-    }
-  }
-}
-```
+Use a client with a protected bearer credential field. If it is unavailable, choose one of the options in **Connect AI**. Members who need tools in their own assistant should follow the personal connection instructions.
 
 ## Direct in-app chat
 

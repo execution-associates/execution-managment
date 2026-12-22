@@ -257,7 +257,7 @@ export function AgentInstructions() {
   const prompt =
     'Use the Execution Managment MCP server at ' +
     endpoint +
-    '. Read workspace_context and workspace_schema. ' +
+    '. This admin setup requires a dedicated shared service credential. Keep the supplied endpoint, confirm a conflicting domain once and never reuse credentials across workspaces. Request the credential through a secure field, detect the client yourself, and check tools/list first. Never give me shell tasks. If blocked, direct me to guided setup. Read workspace_context and workspace_schema. ' +
     interview +
     ' If we are migrating, call integration_setup with provider import. Ask whether we will keep using the old CRM. ' +
     staging +

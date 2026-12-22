@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, readFile, lstat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -118,9 +118,15 @@ export async function generate(client, messages, run = spawn, studio = false) {
   }
 }
 
-function readKey() {
+export async function readKey(file) {
+  if (file) {
+    const info = await lstat(file)
+    if (!info.isFile() || info.size > 256 || (process.platform !== 'win32' && info.mode & 0o077))
+      throw Error('Ask your desktop agent for a fresh private input field.')
+    return (await readFile(file, 'utf8')).trim()
+  }
   const input = process.stdin
-  if (!input.isTTY) throw Error('Run this command in an interactive terminal.')
+  if (!input.isTTY) throw Error('Use the secure pairing field from your desktop agent.')
   process.stdout.write('Paste your one-time CRM code (hidden), then press Enter: ')
   input.setRawMode(true)
   input.setEncoding('utf8')
@@ -171,7 +177,7 @@ export async function runChat(
   }
   const { grant } = await post(key, 'connect')
   if (!/^[\w-]{43}$/.test(grant)) throw Error('Pairing failed.')
-  console.log('Connected. Leave this terminal running to chat in the CRM. Ctrl+C stops the runner.')
+  console.log('Connected to AI studio. Choose Disconnect CLI in the CRM to stop.')
   do {
     const turn = await post(grant, 'next')
     if (turn.turnId) {
@@ -180,7 +186,8 @@ export async function runChat(
         answer = (await respond(client, turn, spawn, true)).replace(/^\s*```(?:json)?\s*|\s*```\s*$/gi, '')
       } catch {
         answer = JSON.stringify({
-          reply: 'CLI unavailable. Check the terminal, sign-in and usage limits, then retry.',
+          reply:
+            'Check your desktop app sign-in and usage limits. Retry pairing from AI studio → Connect AI.',
         })
       }
       const result = await post(grant, 'reply', { turnId: turn.turnId, answer })
@@ -195,7 +202,7 @@ export async function runChat(
 }
 if (import.meta.main) {
   try {
-    const [, , client, origin] = process.argv
+    const [, , client, origin, file] = process.argv
     options(client)
     const url = workerUrl(origin, '/api/studio-runner')
     const status = spawnSync(client, client === 'codex' ? ['login', 'status'] : ['auth', 'status'], {
@@ -206,13 +213,16 @@ if (import.meta.main) {
     })
     if (status.status !== 0)
       throw Error(
-        'Install the native CLI and sign in first with ' +
-          (client === 'codex' ? 'codex login' : 'claude auth login'),
+        'Open ' +
+          (client === 'codex' ? 'Codex' : 'Claude Code') +
+          ' on your computer and sign in. Retry in AI studio → Connect AI or choose an API key if permitted.',
       )
     console.log('Verify your CRM address before pairing: ' + new URL(url).origin)
-    await runChat(client, origin, await readKey())
+    await runChat(client, origin, await readKey(file))
   } catch (error) {
-    console.error(error.message)
+    console.error(
+      error.code ? 'Secure input unavailable. Request another private pairing field.' : error.message,
+    )
     process.exitCode = 1
   }
 }

@@ -1,3 +1,4 @@
+import { calendarRoute, serveCalendar } from './calendar-links'
 import { zoomCallback, zoomRoute } from './zoom'
 import { drafts } from './mail-drafts'
 import { recovery, recoveryAdmin } from './recovery'
@@ -8,6 +9,7 @@ import { deviceRoute } from './mail-push'
 import { prepareMonthlyDrafts } from './recurring'
 import { financeRoute } from './finance'
 import { memberMcpRoute } from './member-mcp'
+import { contactLists } from './contact-lists'
 import { crmRoute } from './crm'
 import { updateRoute } from './update-check'
 import { importRoute } from './import'
@@ -198,6 +200,8 @@ async function api(request: Request, env: Env, pathname: string, ctx?: Execution
       json({ error: 'Endpoint not found.' }, 404)
     )
   }
+  const agenda = pathname.match(/^\/api\/calendar-feed\/([a-f0-9]{64})\/([\w-]{43})\.ics$/)
+  if (agenda) return serveCalendar(request, env, agenda[1], agenda[2])
   requireSameOrigin(request)
   if (pathname === '/api/website/releases' || pathname.startsWith('/api/website/releases/'))
     return releaseApi(request, env)
@@ -221,6 +225,7 @@ async function api(request: Request, env: Env, pathname: string, ctx?: Execution
   }
 
   const auth = await authenticate(request, env)
+  if (pathname === '/api/calendar-links') return calendarRoute(request, env, auth)
   if (pathname === '/api/zoom') return zoomRoute(request, env, auth)
   if (pathname === '/api/mail/drafts') return drafts(request, env, auth)
   if (pathname === '/api/mail/recovery') return recoveryAdmin(request, env, auth)
@@ -234,6 +239,7 @@ async function api(request: Request, env: Env, pathname: string, ctx?: Execution
   if (pathname === '/api/reports') return reportsRoute(request, env, auth)
   if (pathname === '/api/import') return importRoute(request, env, auth)
   if (pathname === '/api/import/source') return importSourceRoute(request, env, auth)
+  if (pathname === '/api/contact-lists') return contactLists(request, env, auth)
   const record = pathname.match(/^\/api\/(contacts|deals)(?:\/([\w.-]{1,100}))?$/)
   if (record) return crmRoute(request, env, auth, record[1] === 'contacts' ? 'contacts' : 'deals', record[2])
   if (pathname === '/api/voice') return voiceAdmin(request, env, auth)

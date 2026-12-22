@@ -615,6 +615,10 @@ export async function handleMcp(request: Request, env: Env) {
   }
   const token = request.headers.get('Authorization')?.match(/^Bearer ([^\s]+)$/i)?.[1] ?? ''
   const personal = token.startsWith('exa_mcp_') ? await identifyMember(env, token) : null
+  // Profile checks must not succeed with a different member's otherwise valid key.
+  const expected = request.headers.get('X-CRM-Profile-Version')
+  if (expected !== null && (!personal || expected !== personal.version))
+    return json({ error: 'This key does not match the current profile and permissions.' }, 401)
   if (
     !personal &&
     !token.startsWith('exa_mcp_') &&

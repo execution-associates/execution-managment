@@ -398,7 +398,22 @@ try {
   assert.equal(unread.unread, 31)
   await button(riley, 'Back to messages').click()
   await riley.getByLabel('Search messages').fill('')
-  await riley.getByLabel('Filter inbox').selectOption('read')
+  // Hold the new folder response so the previous folder cannot pass as a fresh result.
+  const gate = Promise.withResolvers()
+  const reading = (u) => u.pathname === '/api/mail' && u.searchParams.get('folder') === 'read'
+  await riley.route(reading, async (route) => {
+    await gate.promise
+    await route.continue()
+  }, { times: 1 })
+  try {
+    await Promise.all([
+      riley.waitForRequest((request) => reading(new URL(request.url()))),
+      riley.getByLabel('Filter inbox').selectOption('read'),
+    ])
+    assert.equal(await riley.locator('.work-inbox-row').count(), 0)
+  } finally {
+    gate.resolve()
+  }
   await mailRow('Pilot message 01').click()
   await heading(riley, 'Pilot message 01').waitFor()
   const read = await (await status(riley, 'mail?folder=read', 200)).json()

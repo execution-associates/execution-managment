@@ -97,33 +97,9 @@ Use this route **instead of step 3** if you want an assistant to send a proposal
 2. Paste the CRM endpoint, choose **API key** and select **Authorization: Bearer** under **Send as**. Enter only the raw `MCP_TOKEN` in the credential field. Claude adds the prefix.
 3. Add the connector and enable it for your conversation. If the option is unavailable, use the guided route in step 3. See [Anthropic's connector instructions](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp).
 
-### ChatGPT account with Codex CLI
+### Desktop assistants
 
-[ChatGPT's web connector](https://developers.openai.com/plugins/build/auth) cannot send this fixed API key. For a direct connection, use [Codex CLI](https://learn.chatgpt.com/docs/codex/cli) with **Sign in with ChatGPT**. Its [MCP configuration](https://learn.chatgpt.com/docs/extend/mcp?surface=cli) supports a token stored in an environment variable.
-
-1. Open a terminal on your computer. Replace the example address with the endpoint you copied. Run the registration command once.
-
-   ```sh
-   codex mcp add execution-crm --url https://crm.example.org/mcp --bearer-token-env-var EXECUTION_CRM_TOKEN
-   ```
-
-2. In that terminal, run the matching command below. Enter the raw token at the hidden prompt. Run this step again for a new terminal session. Use a trusted project folder and close the terminal when finished.
-
-   **macOS or Linux** — start Bash by typing `bash` first.
-
-   ```bash
-   read -r -s -p "CRM token: " EXECUTION_CRM_TOKEN
-   echo
-   export EXECUTION_CRM_TOKEN
-   codex
-   ```
-
-   **Windows PowerShell**
-
-   ```powershell
-   $env:EXECUTION_CRM_TOKEN = [System.Net.NetworkCredential]::new('', (Read-Host 'CRM token' -AsSecureString)).Password
-   codex
-   ```
+For ordinary member access, choose [Profile → Personal MCP](personal-mcp.md). For the admin proposal flow only, choose **Copy instructions** in shared setup and paste into your desktop agent. Use its protected credential field. Have it check the advertised tools before reading any records. If your agent cannot accept a protected credential, choose guided setup. A personal key cannot run the shared onboarding tools.
 
 ### Submit and review one proposal
 

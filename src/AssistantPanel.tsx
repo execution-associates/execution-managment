@@ -289,7 +289,7 @@ export default function Assistant({
     if (mode === 'code') {
       downloadRequest(section, request, image)
       report(
-        'Request exported. Run the command below from your CRM checkout and review the change in your terminal.',
+        'Request exported. Give this file to your coding agent and review the proposed changes.',
       )
       return
     }
@@ -388,7 +388,7 @@ export default function Assistant({
     reader.onerror = () => fail('Unable to read the screenshot.')
     reader.readAsDataURL(file)
   }
-  const cli = 'npm run customize -- ' + codeTarget + ' "/path/to/crm-change.json"'
+  const cli = 'Review my exported crm-change.json with ' + codeTarget + ' using the trusted CRM checkout. Run the built-in customize helper yourself. Do not ask me to run commands. Show the proposed changes and tests for review before applying or deploying anything.'
   return (
     <Modal title="AI studio" onClose={onClose} wide>
       <div className="studio">
@@ -574,8 +574,7 @@ export default function Assistant({
                   </select>
                 </label>
                 <small>
-                  Run <code>{codeTarget === 'codex' ? 'codex login' : 'claude auth login'}</code> in a trusted
-                  local checkout.{' '}
+                  Use a signed-in development agent with a trusted copy of your CRM.{' '}
                   <a href={link + 'studio.md'} target="_blank" rel="noreferrer">
                     Setup instructions
                   </a>
@@ -661,7 +660,7 @@ export default function Assistant({
                     <p>
                       {status?.pair
                         ? 'Send a request, then give the pairing instruction to your trusted agent. It can read the pending message and your pipeline labels. You may need to ask it to check each new turn.'
-                        : 'Connect your CLI to the CRM over MCP and enable studio:chat in MCP_SCOPES on the host. Pairing is unavailable in sample mode.'}{' '}
+                        : 'This advanced connection requires an administrator’s shared Studio integration. For personal chat choose Codex or Claude Code under Connect AI. Personal MCP keys cannot pair chat.'}{' '}
                       <a href={link + 'studio.md'} target="_blank" rel="noreferrer">
                         Pairing guide
                       </a>
@@ -949,9 +948,8 @@ export default function Assistant({
             )}
             {mode === 'code' && (
               <div className="studio-box">
-                <small>After exporting, replace the example path with your downloaded file.</small>
-                <code>{cli}</code>
-                <CopyButton value={cli} label="Copy command" />
+                <small>Share the exported request and these instructions with your coding agent.</small>
+                <CopyButton value={cli} label="Copy development instructions" />
               </div>
             )}
           </>

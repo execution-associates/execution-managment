@@ -1,5 +1,6 @@
 import { KeyRound, Terminal } from 'lucide-react'
 import { CopyButton } from './ui'
+import { chatPrompt } from './personal-connection'
 import { gateways, type Gateway } from './assistant'
 
 export type Connection = Gateway | 'codex' | 'claude'
@@ -37,11 +38,11 @@ export function AIConnections({ choose, demo }: { choose: (provider: Connection)
       </section>
       <section>
         <h3>
-          <Terminal size={18} /> Sign in with a CLI
+          <Terminal size={18} /> Pair for chat inside the CRM
         </h3>
         <p>
-          Use your ChatGPT or Claude account on your computer. Pair once and keep the terminal open for live
-          chat.
+          Your desktop agent can pair your signed-in Codex or Claude Code with AI studio. For CRM tools inside
+          your own assistant, use Profile → Personal MCP instead.
         </p>
         <div className="actions">
           <button className="btn small" onClick={() => choose('codex')}>
@@ -101,40 +102,28 @@ export function CliSetup({
 }) {
   if (demo || hostedDemo) return <p>Live CLI connections are available on your own installation.</p>
   const codex = client === 'codex'
-  const login = codex ? 'codex login' : 'claude auth login'
-  const command = 'node crm-chat.mjs ' + client + ' ' + location.origin
   return (
     <div className="studio-box cli-setup">
-      <h3>Connect {codex ? 'Codex CLI' : 'Claude Code'}</h3>
+      <h3>Chat here with {codex ? 'Codex CLI' : 'Claude Code'}</h3>
       <p>
-        1. In a terminal on your computer, sign in with {codex ? 'ChatGPT' : 'Claude'}.{' '}
+        Copy these instructions into your desktop agent. It checks your sign-in and runs the connector on your
+        computer. If it cannot access the app, sign in there and retry, or choose an API key in Connect AI if
+        permitted.{' '}
         <a
           href={codex ? 'https://developers.openai.com/codex/cli/' : 'https://code.claude.com/docs/en/setup'}
           target="_blank"
           rel="noreferrer"
         >
-          Install the native CLI ↗
+          Get {codex ? 'Codex' : 'Claude Code'} ↗
         </a>
       </p>
-      <div className="copy-line">
-        <code>{login}</code>
-        <CopyButton label="Copy login command" value={login} />
+      <div>
+        <CopyButton label="Copy chat setup instructions" value={chatPrompt(location.origin, client)} />
       </div>
       <p>
-        2.{' '}
-        <a href="/crm-chat.mjs" download="crm-chat.mjs">
-          Download the chat connector
-        </a>{' '}
-        and review it. In that folder, run this with Node.js 24.15 or newer. Keep the terminal open.
-      </p>
-      <div className="copy-line">
-        <code>{command}</code>
-        <CopyButton label="Copy connector command" value={command} />
-      </div>
-      <p>
-        3. Paste a one-time code into the hidden terminal prompt. Chat opens here automatically. Only this
-        session’s requests, recent chat and CRM context go to your CLI. Connecting replaces any previous CLI
-        for this session.
+        When the agent is ready, get a pairing code and enter it in the private field for {location.host}.
+        Never use your Personal MCP key here. Chat opens here automatically. Only this session’s requests,
+        recent chat and CRM context go to your CLI. Connecting replaces any previous CLI for this session.
       </p>
       <div className="actions">
         <button className="btn primary" disabled={pending} onClick={begin}>
