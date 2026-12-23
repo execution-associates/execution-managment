@@ -1,5 +1,11 @@
 ﻿# Updating an existing CRM
 
+## v0.14.0 Project health and blockers
+
+Update the server and web app together. No new migration or credentials are needed after v0.13.1. Existing tasks and milestones keep their dates and completion state. [Projects](projects.md) calculates schedule health immediately. Personal MCP clients can request health with project and task read access.
+
+Back up before upgrading. New prerequisites and blockers are optional task fields in the workspace document. Older servers can reject these fields. If rolling back after using them, export the current state and remove the new fields with the newer version before switching back, or restore a verified compatible backup and reconcile subsequent changes.
+
 ## v0.13.1 Private GitHub setup
 
 No migration or new credentials required. Administrators can search **GitHub** or open **Settings → General → Software updates → Keep your CRM code on GitHub**. Copy the prompt for your desktop agent to [adopt an existing installation](github.md#already-installed). Your running site and data stay in place. Use check-only updates and review releases in a branch when using your company’s repository.

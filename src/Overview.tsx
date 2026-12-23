@@ -5,6 +5,7 @@ import type { Message, PageProps, Section } from './model'
 import { api, dayKey, initials, money } from './ui'
 import { has, metrics, panels, type MetricKey } from './dashboard'
 import { useDashboard } from './DashboardTools'
+import { waiting } from './project-health'
 import './overview.css'
 
 const DailyBrief = lazy(() => import('./DailyBrief'))
@@ -194,11 +195,14 @@ export default function Overview({
       </div>
     </button>
   ))
+  const taskById = new Map(data.tasks.map((t) => [t.id, t]))
   const taskRows = tasks.slice(0, 5).map((task) => (
     <div key={task.id} className="task-line">
       <button
         className="check-task"
         aria-label={'Complete ' + task.title}
+        disabled={waiting(task, taskById)}
+        title={waiting(task, taskById) ? 'Open Projects to review what is blocking this work' : undefined}
         onClick={() =>
           save(
             { tasks: data.tasks.map((t) => (t.id === task.id ? { ...t, done: true } : t)) },
@@ -214,7 +218,11 @@ export default function Overview({
         onClick={() => go('Projects', 'task:' + task.id)}
       >
         <b>{task.title}</b>
-        <small>{data.projects.find((p) => p.id === task.projectId)?.name}</small>
+        <small>
+          {waiting(task, taskById) ? 'Waiting · ' : ''}
+          {task.milestone ? 'Milestone · ' : ''}
+          {data.projects.find((p) => p.id === task.projectId)?.name}
+        </small>
       </button>
       {dark && <span className="queue-kind">Task</span>}
       <time className={task.due && task.due < day ? 'task-overdue' : undefined}>

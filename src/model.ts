@@ -72,6 +72,11 @@ export interface Task {
   due: string
   done: boolean
   milestone: boolean
+  dependsOn?: string[]
+  blocker?: { reason: string; ownerId: string }
+  // Read-only indicators for links to work outside the member's view.
+  waitingOnTeam?: true
+  blockingTeam?: true
 }
 export interface CalendarEvent {
   id: string

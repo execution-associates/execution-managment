@@ -118,6 +118,10 @@ export function sample(): Snapshot {
       due: due([0, 0, 1, 2, 0, 4, 5, 8][i]),
       done: i === 4 || i === 7,
       milestone: i === 3,
+      ...(i === 3 ? { dependsOn: ['t0'] } : {}),
+      ...(i === 6
+        ? { blocker: { ownerId: 'm1', reason: 'Confirm the final product names with the client' } }
+        : {}),
     })),
     events: [
       'Team standup',

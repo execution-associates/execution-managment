@@ -33,7 +33,7 @@ export const permissions = {
   list_deals: define('Sales', 'Read', 'Deal names, stages and amounts', 'Pipeline'),
   move_deal: define('Sales', 'Write', 'Move deals between stages. Can trigger workflows.', 'Pipeline'),
   list_projects: define('Projects', 'Read', 'Project names and IDs', 'Projects'),
-  list_tasks: define('Projects', 'Read', 'Task list and due dates', 'Projects'),
+  list_tasks: define('Projects', 'Read', 'Tasks, milestones, due dates and blockers', 'Projects'),
   create_task: define('Projects', 'Write', 'Create tasks assigned to yourself', 'Projects'),
   set_task_done: define('Projects', 'Write', 'Complete or reopen your tasks', 'Projects'),
   list_events: define('Calendar', 'Read', 'Your events and shared events', 'Calendar'),
