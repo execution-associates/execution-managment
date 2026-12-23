@@ -5,6 +5,7 @@ import { type AutomationEnv, type AutomationEvent, prepareAutomationStatements }
 import { HttpError } from './http'
 
 import { loadState, recordWrites, totals } from './records'
+import { visibleFile } from './file-catalog'
 export { canAccess } from './access'
 
 export interface Env extends AutomationEnv {
@@ -107,10 +108,8 @@ export async function fullSnapshot(env: Env, state: WorkspaceState, member: Memb
   const base = snapshot(state, member)
   if (canAccess(member, 'Files'))
     base.fileCount =
-      (await env.DB.prepare(
-        'SELECT count(*) AS n FROM workspace_files WHERE drive_shared=1 OR (drive_shared=0 AND owner_id=?)',
-      )
-        .bind(member.id)
+      (await env.DB.prepare('SELECT count(*) AS n FROM workspace_files WHERE ' + visibleFile)
+        .bind(member.id, member.id)
         .first<number>('n')) ?? 0
   if (!state.embedded && canAccess(member, 'Pipeline')) base.dealTotals = await totals(env, member)
   return base
@@ -204,10 +203,13 @@ function memberChanges(
   }
   const ceilings = new Map<string, string[]>()
   const resetZoom: string[] = []
+  const resetFiles: string[] = []
   for (const before of previous.members) {
     const after = members.get(before.id)
     const changed = !after || after.email.trim().toLowerCase() !== before.email.trim().toLowerCase()
     if (changed) identityChanged.push(before.id)
+    if (changed || (canAccess(before, 'Files') && after && !canAccess(after, 'Files')))
+      resetFiles.push(before.id)
     if (changed || (canAccess(before, 'Calendar') && after && !canAccess(after, 'Calendar')))
       resetZoom.push(before.id)
     const reassigned = before.role !== after?.role || before.customRoleId !== after?.customRoleId
@@ -234,7 +236,7 @@ function memberChanges(
       disconnect.push(before.id)
     if (changed || (before.active && !after?.active)) revoke.push(before.id)
   }
-  if (!revoke.length && !disconnect.length && !resetKeys.length) return []
+  if (!revoke.length && !disconnect.length && !resetKeys.length && !resetFiles.length) return []
   const guarded = 'AND EXISTS (SELECT 1 FROM workspace_state WHERE id = 1 AND last_write = ?)'
   const resetAI = disconnect.length
     ? ['studio_turns', 'studio_clients'].map((table) =>
@@ -268,6 +270,13 @@ function memberChanges(
       env.DB.prepare(
         'DELETE FROM zoom_accounts WHERE member_id IN (SELECT value FROM json_each(?)) ' + guarded,
       ).bind(JSON.stringify(resetZoom), writeId),
+    )
+  if (resetFiles.length)
+    resetAI.push(
+      env.DB.prepare(
+        `DELETE FROM file_shares WHERE (member_id IN (SELECT value FROM json_each(?))
+        OR file_id IN (SELECT id FROM workspace_files WHERE owner_id IN (SELECT value FROM json_each(?)))) ${guarded}`,
+      ).bind(JSON.stringify(resetFiles), JSON.stringify(resetFiles), writeId),
     )
   if (!revoke.length) return resetAI
   const revoked = JSON.stringify(revoke)
@@ -379,6 +388,9 @@ export async function writeWorkspace(
         env.DB.prepare(
           `UPDATE workspace_files SET drive_shared=? WHERE id=? AND owner_id=? AND drive_shared IS NOT NULL AND EXISTS(SELECT 1 FROM workspace_state WHERE id=1 AND last_write=?)`,
         ).bind(+file.shared, file.id, file.ownerId, writeId),
+        env.DB.prepare(
+          'DELETE FROM file_shares WHERE file_id=? AND EXISTS(SELECT 1 FROM workspace_state WHERE id=1 AND last_write=?)',
+        ).bind(file.id, writeId),
       ]
     }),
     ...automation,

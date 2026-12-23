@@ -1,5 +1,6 @@
 import { canAccess } from './access'
 import { recoverFiles } from './file-recovery'
+import { visibleFile } from './file-catalog'
 import { folderDepthLimit, folderNameLimit, folderLimit, folderPath, descendantIds } from '../src/drive'
 import { HttpError, json, readJsonObject, requiredText } from './http'
 import type { AuthContext, Env } from './platform'
@@ -117,10 +118,8 @@ export async function driveRoute(request: Request, env: Env, auth: AuthContext) 
   const visible = new Set(
     state.workspace.files.filter((f) => (!team && f.ownerId === member.id) || f.shared).map((f) => f.id),
   )
-  const indexed = await env.DB.prepare(
-    'SELECT id,owner_id FROM workspace_files WHERE drive_shared=1 OR (drive_shared=0 AND owner_id=?)',
-  )
-    .bind(team ? '' : member.id)
+  const indexed = await env.DB.prepare('SELECT id,owner_id FROM workspace_files WHERE ' + visibleFile)
+    .bind(team ? '' : member.id, team ? '' : member.id)
     .all<{ id: string; owner_id: string }>()
   for (const item of indexed.results) visible.add(item.id)
   const layout: Layout = saved.layout ? JSON.parse(saved.layout) : { folders: [], items: [] }

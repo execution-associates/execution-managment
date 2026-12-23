@@ -6,16 +6,21 @@ import { usedBytes } from './storage-quota'
 
 const fields =
   'id, owner_id AS ownerId, name, media_type AS type, size, created_at AS createdAt, drive_shared AS shared'
-const entry = (row: FileEntry) => ({ ...row, shared: !!row.shared })
+const shareFlag = 'EXISTS(SELECT 1 FROM file_shares WHERE file_id=workspace_files.id) AS limited'
+export const visibleFile =
+  'drive_shared IS NOT NULL AND (owner_id=? OR drive_shared=1 OR id IN (SELECT file_id FROM file_shares WHERE member_id=?))'
+const entry = ({ limited, ...row }: FileEntry): FileEntry => ({
+  ...row,
+  shared: !!row.shared,
+  ...(limited ? { limited: true } : {}),
+})
 
 export async function driveEntry(env: Env, auth: AuthContext, id: string) {
   if (!canAccess(auth.member, 'Files')) return
   const preview = auth.state.workspace.files.find((f) => f.id === id)
-  if (preview) return preview.shared || preview.ownerId === auth.member.id ? preview : undefined
-  const row = await env.DB.prepare(
-    `SELECT ${fields} FROM workspace_files WHERE id=? AND drive_shared IS NOT NULL AND (owner_id=? OR drive_shared=1)`,
-  )
-    .bind(id, auth.member.id)
+  if (preview && (preview.shared || preview.ownerId === auth.member.id)) return preview
+  const row = await env.DB.prepare(`SELECT ${fields} FROM workspace_files WHERE id=? AND ${visibleFile}`)
+    .bind(id, auth.member.id, auth.member.id)
     .first<FileEntry>()
   return row ? entry(row) : undefined
 }
@@ -27,17 +32,19 @@ export async function listFiles(env: Env, auth: AuthContext, request: Request) {
   if (one) {
     const file = await driveEntry(env, auth, one)
     if (!file) throw new HttpError(404, 'File not found.')
-    return json({ file })
+    const limited =
+      !file.shared && (await env.DB.prepare('SELECT 1 FROM file_shares WHERE file_id=?').bind(one).first())
+    return json({ file: limited ? { ...file, limited: true } : file })
   }
   const cursor = query.get('before')
   if (cursor && !/^[\w.-]{1,100}$/.test(cursor)) throw new HttpError(400, 'Invalid file cursor.')
   const owner = auth.member.id
   const page = await env.DB.prepare(
-    `SELECT ${fields} FROM workspace_files WHERE drive_shared IS NOT NULL AND (owner_id=? OR drive_shared=1)
-  ${cursor ? 'AND (created_at,id)<(SELECT created_at,id FROM workspace_files WHERE id=? AND drive_shared IS NOT NULL AND (owner_id=? OR drive_shared=1))' : ''}
+    `SELECT ${fields},${shareFlag} FROM workspace_files WHERE ${visibleFile}
+  ${cursor ? 'AND (created_at,id)<(SELECT created_at,id FROM workspace_files WHERE id=? AND ' + visibleFile + ')' : ''}
   ORDER BY created_at DESC,id DESC LIMIT 251`,
   )
-    .bind(owner, ...(cursor ? [cursor, owner] : []))
+    .bind(owner, owner, ...(cursor ? [cursor, owner, owner] : []))
     .all<FileEntry>()
   const files = page.results.slice(0, 250).map(entry)
   return json({

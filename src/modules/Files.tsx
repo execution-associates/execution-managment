@@ -25,6 +25,7 @@ import {
   Trash2,
   Upload,
   Users,
+  UserPlus,
 } from 'lucide-react'
 import { newId, type FileEntry, type PageProps } from '../model'
 import { searchDestination } from '../workspace-search'
@@ -32,6 +33,7 @@ import { api, Modal, PageHeader, sessionFetch } from '../ui'
 import { hostedDemo } from '../AIConnections'
 import { uploadLarge, type UploadProgress } from '../file-upload'
 import FileRecovery from './FileRecovery'
+import FileSharing from './FileSharing'
 import {
   demoDrive,
   descendantIds,
@@ -121,6 +123,7 @@ const views: { id: DriveView; label: string; Icon: typeof Folder }[] = [
   { id: 'drive', label: 'My Drive', Icon: HardDrive },
   { id: 'recent', label: 'Recent', Icon: Clock },
   { id: 'starred', label: 'Starred', Icon: Star },
+  { id: 'received', label: 'Shared with me', Icon: UserPlus },
   { id: 'shared', label: 'Shared', Icon: Users },
 ]
 
@@ -162,6 +165,7 @@ export default function Files({
   const [working, setWorking] = useState(false)
   const [error, setError] = useState('')
   const [removing, setRemoving] = useState<FileEntry | null>(null)
+  const [sharing, setSharing] = useState<FileEntry | null>(null)
   const [removingFolder, setRemovingFolder] = useState<DriveFolder | null>(null)
   const [folderDialog, setFolderDialog] = useState<FolderDialog | null>(null)
   const [moving, setMoving] = useState<MoveTarget | null>(null)
@@ -250,6 +254,7 @@ export default function Files({
 
   function navigate(nextView: DriveView, nextFolder = '') {
     if (working) return
+    if (nextView === 'received') setScope('all')
     if (!demo && team !== (nextView === 'shared')) {
       setDriveState('loading')
       setDrive(emptyDrive())
@@ -573,6 +578,17 @@ export default function Files({
             <Download size={15} />
           </a>
         )}
+        {!demo && file.ownerId === me.id && (
+          <button
+            className="work-icon-button"
+            aria-label={'Share ' + file.name}
+            title="Share with people"
+            disabled={working}
+            onClick={() => setSharing(file)}
+          >
+            <UserPlus size={15} />
+          </button>
+        )}
         {file.ownerId === me.id && (
           <button
             className="work-icon-button"
@@ -599,6 +615,18 @@ export default function Files({
             </button>
             {menu === menuId && (
               <div className="drive-menu" role="menu" aria-label={'Actions for ' + file.name}>
+                {!demo && file.ownerId === me.id && (
+                  <button
+                    role="menuitem"
+                    disabled={working}
+                    onClick={() => {
+                      setMenu(undefined)
+                      setSharing(file)
+                    }}
+                  >
+                    <UserPlus size={14} /> Share with people
+                  </button>
+                )}
                 {kind && !demo && (
                   <a
                     role="menuitem"
@@ -756,9 +784,13 @@ export default function Files({
 
   function accessBadge(file: FileEntry) {
     return (
-      <span className="work-badge" data-tone={file.shared ? 'blue' : undefined}>
-        {file.shared ? <Users size={12} aria-hidden="true" /> : <LockKeyhole size={12} aria-hidden="true" />}
-        {file.shared ? 'Shared' : 'Private'}
+      <span className="work-badge" data-tone={file.shared || file.limited ? 'blue' : undefined}>
+        {file.shared || file.limited ? (
+          <Users size={12} aria-hidden="true" />
+        ) : (
+          <LockKeyhole size={12} aria-hidden="true" />
+        )}
+        {file.shared ? 'Shared' : file.limited ? 'Selected' : 'Private'}
       </span>
     )
   }
@@ -771,23 +803,36 @@ export default function Files({
   const empty = !contents.folders.length && !contents.files.length
   const emptyText = searching
     ? ['No matching files', 'Try a different name or filter.']
-    : !data.files.length && !drive.folders.length
-      ? ['No files yet', 'Create a document or spreadsheet above, or upload an existing file.']
-      : view === 'starred'
-        ? ['No starred files', 'Star a file to find it quickly here.']
-        : view === 'shared'
-          ? ['No shared files', 'Files uploaded as Team shared appear here.']
-          : view === 'recent'
-            ? ['No recent files', 'Files you add appear here.']
-            : scope !== 'all'
-              ? ['No matching files', 'Try a different filter.']
-              : ['This folder is empty', 'Drop files here or use Upload files.']
+    : view === 'received'
+      ? ['Nothing shared with you yet', 'Files teammates share directly with you appear here.']
+      : !data.files.length && !drive.folders.length
+        ? ['No files yet', 'Create a document or spreadsheet above, or upload an existing file.']
+        : view === 'starred'
+          ? ['No starred files', 'Star a file to find it quickly here.']
+          : view === 'shared'
+            ? ['No shared files', 'Files uploaded as Team shared appear here.']
+            : view === 'recent'
+              ? ['No recent files', 'Files you add appear here.']
+              : scope !== 'all'
+                ? ['No matching files', 'Try a different filter.']
+                : ['This folder is empty', 'Drop files here or use Upload files.']
 
   return (
     <div className="work-page drive-page">
+      {sharing && (
+        <FileSharing
+          file={sharing}
+          close={() => setSharing(null)}
+          saved={(notice) => {
+            setSharing(null)
+            notify(notice)
+            void refresh()
+          }}
+        />
+      )}
       <PageHeader
         title="Files"
-        description="Organize files in folders, create documents and spreadsheets, and export to Word (.docx) or Excel (.xlsx)."
+        description="Create documents and spreadsheets, organize folders and share files with teammates."
         actions={
           <>
             {folders && manage && (
@@ -960,17 +1005,19 @@ export default function Files({
 
       <div className="drive-layout">
         <nav className="drive-nav" aria-label="File views">
-          {views.map(({ id, label, Icon }) => (
-            <button
-              key={id}
-              aria-pressed={view === id && !(id === 'drive' && searching)}
-              disabled={id === 'starred' && !folders}
-              onClick={() => navigate(id)}
-              {...(id === destination ? dropProps('') : {})}
-            >
-              <Icon size={15} aria-hidden="true" /> {label}
-            </button>
-          ))}
+          {views
+            .filter((v) => !demo || v.id !== 'received')
+            .map(({ id, label, Icon }) => (
+              <button
+                key={id}
+                aria-pressed={view === id && !(id === 'drive' && searching)}
+                disabled={id === 'starred' && !folders}
+                onClick={() => navigate(id)}
+                {...(id === destination ? dropProps('') : {})}
+              >
+                <Icon size={15} aria-hidden="true" /> {label}
+              </button>
+            ))}
           {!demo && (
             <button onClick={() => setRecovery('')}>
               <Trash2 size={15} />
@@ -999,6 +1046,7 @@ export default function Files({
               <select
                 className="work-select"
                 value={scope}
+                disabled={view === 'received'}
                 onChange={(event) => setScope(event.target.value as DriveScope)}
                 aria-label="Filter files by visibility"
               >
@@ -1214,7 +1262,11 @@ export default function Files({
                               </div>
                               <div className="work-muted work-micro work-truncate">
                                 <span className="drive-inline-access">
-                                  {file.shared ? 'Shared · ' : 'Private · '}
+                                  {file.shared
+                                    ? 'Shared · '
+                                    : file.limited
+                                      ? 'Selected people · '
+                                      : 'Private · '}
                                 </span>
                                 {fileMeta(file)}
                               </div>

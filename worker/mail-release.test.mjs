@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Miniflare } from 'miniflare'
 import runtime from './runtime'
+import { seal } from './credentials'
 import { localFiles, openDatabase } from '../vm/storage.mjs'
 import { storeInboundEmail } from './files'
 import { emptyWorkspace } from '../src/model'
@@ -77,7 +78,7 @@ async function seed(DB) {
     .run()
   owner = cookie(await call('login', { token: env.ADMIN_TOKEN }, ''))
   expect(owner).toBeTruthy()
-  const invite = await ok('invites', { memberId: 'a' })
+  const invite = await ok('invites', { memberId: 'a', manual: true })
   staff = cookie(await call('login', { token: invite.token, passphrase: 'original phrase for testing' }, ''))
   expect(staff).toBeTruthy()
 }
@@ -287,11 +288,93 @@ it('runs delivery, send grants and recovery against local D1', async () => {
     await seed(db)
     await groups()
     await archiveTest()
+    await invitations()
     await magic()
   } finally {
     await mf.dispose()
   }
 }, 30000)
+async function invitations() {
+  env.EMAIL.send.mockClear()
+  const personal = 'external@outside.test'
+  const invite = { memberId: 'a' }
+  const address = { action: 'address', id: 'a', personal }
+  expect((await call('invites', invite, staff)).status).toBe(403)
+  expect((await call('invites', { memberId: admin.id })).status).toBe(404)
+  expect((await call('invites', { ...invite, destination: personal })).status).toBe(409)
+  expect(env.EMAIL.send).not.toHaveBeenCalled()
+  const first = await ok('invites', invite)
+  expect(first).toMatchObject({ delivery: 'accepted', destination: employee.email })
+  expect(first.token).toBeUndefined()
+  const mail = env.EMAIL.send.mock.calls[0][0]
+  expect(mail).toMatchObject({ to: employee.email, from: env.RECOVERY_FROM })
+  expect(mail.text).toContain(origin + '/#invite=')
+  const tokenAt = (i) => env.EMAIL.send.mock.calls[i][0].text.match(/#invite=([\w-]{43})/)[1]
+  const passphrase = 'another test phrase'
+  await ok('mail/recovery', address)
+  expect((await call('login', { token: tokenAt(0), passphrase }, '')).status).toBe(401)
+  expect((await call('invites', { ...invite, destination: employee.email })).status).toBe(409)
+  const second = await ok('invites', invite)
+  expect(second).toMatchObject({ delivery: 'accepted', destination: personal })
+  const next = await ok('invites', { ...invite, work: employee.email, destination: personal })
+  expect(env.EMAIL.send).toHaveBeenCalledTimes(3)
+  expect(env.EMAIL.send.mock.calls.slice(1).map(([v]) => v.to)).toEqual([personal, personal])
+  expect((await call('login', { token: tokenAt(1), passphrase }, '')).status).toBe(401)
+  const activity = await ok('invites')
+  expect(activity.invites.find((r) => r.id === next.id).delivery).toBe('accepted')
+  expect(JSON.stringify(activity)).not.toContain(tokenAt(2))
+  expect((await call('login', { token: tokenAt(2), passphrase }, '')).status).toBe(200)
+  expect((await call('login', { token: tokenAt(2), passphrase }, '')).status).toBe(401)
+  staff = cookie(await call('login', { email: employee.email, passphrase }, ''))
+}
+it('emails one-time Team invitations, respects personal addresses and revokes old links', invitations)
+it('uses encrypted Cloudflare settings for VM invitations independently of campaign delivery', async () => {
+  env.CREDENTIALS_KEY = crypto.randomUUID()
+  delete env.EMAIL
+  delete env.RECOVERY_FROM
+  env.AUTOMATION_SEND_ENABLED = 'false'
+  const fields = {
+    EMAIL_FROM: 'invites@example.org',
+    CLOUDFLARE_ACCOUNT_ID: 'fixture',
+    CLOUDFLARE_EMAIL_API_TOKEN: 'fixture-token',
+  }
+  for (const [name, value] of Object.entries(fields)) await (await seal(env, name, value)).run()
+  const send = vi.fn(async () => Response.json({ success: true, result: { message_id: 'test-id' } }))
+  vi.stubGlobal('fetch', send)
+  const result = await ok('invites', { memberId: 'a' })
+  expect(result.delivery).toBe('accepted')
+  expect(result.token).toBeUndefined()
+  expect(send).toHaveBeenCalledTimes(1)
+  const [url, options] = send.mock.calls[0]
+  expect(url).toBe('https://api.cloudflare.com/client/v4/accounts/fixture/email/sending/send')
+  expect(JSON.parse(options.body)).toMatchObject({ from: fields.EMAIL_FROM, to: employee.email })
+})
+it('returns an admin-only fallback with a distinct outcome and never retries or switches addresses', async () => {
+  const personal = 'external@outside.test'
+  await ok('mail/recovery', { action: 'address', id: 'a', personal })
+  const issue = () => ok('invites', { memberId: 'a' })
+  env.PUBLIC_URL = 'http://crm.example.org'
+  expect(await issue()).toMatchObject({ delivery: 'origin', token: expect.any(String) })
+  env.PUBLIC_URL = origin
+  env.RECOVERY_FROM = ''
+  expect(await issue()).toMatchObject({ delivery: 'configuration', token: expect.any(String) })
+  env.EMAIL_FROM = 'staff@example.org'
+  expect(env.EMAIL.send).not.toHaveBeenCalled()
+  env.EMAIL.send.mockRejectedValueOnce({ code: 'E_INVALID_ADDRESS', message: 'sensitive detail' })
+  const failed = await issue()
+  expect(failed).toMatchObject({ delivery: 'failed', destination: personal, token: expect.any(String) })
+  expect(JSON.stringify(failed)).not.toContain('sensitive detail')
+  env.EMAIL.send.mockResolvedValueOnce({})
+  const uncertain = await issue()
+  expect(uncertain.delivery).toBe('unknown')
+  expect(env.EMAIL.send.mock.calls.map(([v]) => [v.from, v.to])).toEqual([
+    [env.EMAIL_FROM, personal],
+    [env.EMAIL_FROM, personal],
+  ])
+  expect(
+    (await call('login', { token: uncertain.token, passphrase: 'testing fallback link' }, '')).status,
+  ).toBe(200)
+})
 async function magic() {
   const personal = 'personal@outside.test'
   expect((await call('mail/recovery', { action: 'address', id: 'a', personal }, staff)).status).toBe(403)

@@ -28,6 +28,15 @@ export async function routing(env: Env): Promise<MailRoutes> {
       }
 }
 const addr = (s: string) => s.trim().toLowerCase()
+export async function externalAddress(env: Env, address: string, work: string) {
+  const routes = await routing(env)
+  return (
+    !!mailAddress(address) &&
+    ![work.split('@')[1], routes.domain, ...routes.aliases, env.INBOX_SEND_DOMAIN?.toLowerCase()].includes(
+      address.split('@')[1],
+    )
+  )
+}
 export function resolveMail(config: MailRoutes, members: Member[], to: string) {
   const incoming = addr(to)
   const match = (a: string) => members.find((m) => addr(m.email) === a)

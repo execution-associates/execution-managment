@@ -110,6 +110,8 @@ export interface SocialPost {
   error?: string
 }
 export interface FileEntry {
+  // Read-only catalog hint. Individual grants are stored separately from workspace snapshots.
+  limited?: boolean
   id: string
   name: string
   size: number

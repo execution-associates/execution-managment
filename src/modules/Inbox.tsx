@@ -1574,7 +1574,7 @@ export default function Inbox({
               </div>
               {canAttach ? (
                 <MailAttachments
-                  files={data.files}
+                  files={data.files.filter(file=>file.shared || file.ownerId===me.id)}
                   originals={compose.forward?.files ?? []}
                   chosen={chosen}
                   disabled={sending}

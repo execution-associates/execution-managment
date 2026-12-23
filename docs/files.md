@@ -7,12 +7,23 @@
 - **My Drive** shows one folder at a time. Use the breadcrumb above the list to go back to a parent folder or to **My Drive**.
 - **Recent** lists the 50 newest files you can open.
 - **Starred** lists the files you starred.
+- **Shared with me** lists files shared directly with you by another member.
 - **Shared** shows team folders and files shared with everyone who has Files access.
 - **Trash** holds your removed files for 30 days.
 
 Switch between the list and grid layouts with the buttons beside the search box. The layout is remembered in this browser. **Sort files** orders the list by newest first or by name.
 
 **Search in Files** looks across every folder by file name or type, and also matches folder names. Each result shows the folder it is in. Open the **More actions** menu and choose **Show file location** to jump to that folder. A workspace search result for a file opens Files in the folder that holds it and highlights the file.
+
+## Share with people
+
+1. Upload as **Private** if only specific people should have access.
+2. Choose the person-plus icon on your file or **More actions → Share with people**. Choose **Selected people**, find one or more teammates and select **Save access**.
+3. Recipients can find the file in **Shared with me**. They can download it, organize it in their own Drive and save an edited Office copy. Only the owner can edit the original, see the recipient list, change access or remove the original. No public link or email is created.
+
+Reopen sharing to remove a person, make the file private or grant team-wide access. These modes replace each other. Only active teammates with Files access can be selected. Removing Files access, disabling a member or changing their sign-in address clears their direct grants. Restoring access does not restore old grants. Revocation blocks future requests. Existing downloads and saved copies remain with their recipients.
+
+For integrations, the owner reads `GET /api/files/<id>/sharing` and posts the returned `revision`, a boolean `team` and an array of member `ids` to the same path. An empty array with `team: false` makes the file private. Use an empty array for team-wide visibility too. A 409 means the selection needs reviewing again. A catalog entry with `limited: true` has individual grants.
 
 ## Personal and team folders
 

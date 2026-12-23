@@ -66,7 +66,7 @@ try {
   }))
   const saved = await page.request.put(url + '/api/workspace', { data: snapshot })
   if (!saved.ok()) throw Error('Fixture setup ' + (await saved.text()).slice(0, 155))
-  const inv = await (await page.request.post(url + '/api/invites', { data: { memberId: user } })).json()
+  const inv = await (await page.request.post(url + '/api/invites', { data: { memberId: user, manual: true } })).json()
   const other = await browser.newPage()
   assert(
     (

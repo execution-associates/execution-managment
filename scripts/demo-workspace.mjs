@@ -232,7 +232,7 @@ async function login() {
   const config = readConfig()
   if (!(await health(config))) throw Error('Not running. Run: ' + self + ' start')
   const call = await session(config)
-  const invite = await call('/api/invites', 'POST', { memberId: 'demo-owner' })
+  const invite = await call('/api/invites', 'POST', { memberId: 'demo-owner', manual: true })
   const link = origin(config) + '/#invite=' + encodeURIComponent(invite.token)
   writeFileSync(paths.link, '[InternetShortcut]\r\nURL=' + link + '\r\n', { mode: 0o600 })
   console.log('One-time sign-in link written to ' + paths.link)
