@@ -4,6 +4,8 @@
 
 Use this [interactive walkthrough](https://execution.associates/crm/?host=vm&setup=existing) to add a new CRM to a Linux VM you manage. The example uses Docker Compose and a reverse proxy. If your company already has an installation here, use its sign-in address or invitation. Stop before creating another instance or regenerating its keys.
 
+**Recommended first step** — Have your desktop agent [set up a private GitHub repository](github.md) for your company’s code on your computer. If a CRM already exists, use the existing-installation path there.
+
 ## 1. Reuse your access
 
 Connect with your usual SSH command, VPN or hosting console. If you need an example, run the following on your computer with your existing key path, login and server address.
@@ -52,12 +54,14 @@ Check that current sites work and record how to verify them again. Confirm capac
 
 Use the server's existing Git, Docker Engine and Compose plugin. If software is missing, review [Docker's instructions for your distribution](https://docs.docker.com/engine/install/) with your administrator before installing anything. Check firewall and networking effects on the current workloads. On Ubuntu, [native Node with systemd](vm.md#native-node-with-systemd-alternative) is another option if the service name and app port are available.
 
+Replace OWNER/company-crm with the verified private repository. Use a dedicated read-only deploy key for this repository and leave existing SSH identities alone. Never copy a personal key or GitHub token to the server. If you declined GitHub, substitute the [official release checkout](github.md#new-installation). Verify the checked-out commit before configuring the CRM.
+
 Run one line at a time. Stop on any error, including an existing directory. Replace the example hostname with your planned address. The temporary Node container generates a new private `.env` inside this directory.
 
 ```sh
 mkdir -m 700 ~/exa-crm
 cd ~/exa-crm
-git clone https://github.com/execution-associates/execution-managment.git .
+git clone git@github.com:OWNER/company-crm.git .
 sudo docker run --rm --user "$(id -u):$(id -g)" \
   --mount "type=bind,src=$PWD,dst=/app" --workdir /app \
   node:24-bookworm-slim node scripts/setup.mjs https://crm.example.org

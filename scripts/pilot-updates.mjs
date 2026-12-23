@@ -20,11 +20,25 @@ try {
   })
   await page.keyboard.press('Control+k')
   const dialog = page.getByRole('dialog')
-  await dialog.getByRole('searchbox').fill('upgrade')
+  await dialog.getByRole('searchbox').fill('GitHub')
   await dialog.getByRole('button', { name: /Software updates/ }).click()
   const panel = page.locator('.update-check')
   const click = (name) => panel.getByRole('button', { name, exact: true }).click()
   await panel.getByText(/VM · v/).waitFor()
+  await panel.getByText(/Keep your CRM code on GitHub/).click()
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: async (text) => (window.promptCopy = text) },
+    })
+  })
+  await click('Copy GitHub setup prompt')
+  const prompt = await page.evaluate(() => window.promptCopy)
+  assert.match(prompt, /private GitHub repository/)
+  assert.match(prompt, /Do not deploy/)
+  assert.equal(
+    await panel.getByText('Create GitHub account', { exact: false }).getAttribute('href'),
+    'https://github.com/signup',
+  )
   assert.equal(checks, 0)
   const download = page.waitForEvent('download')
   await click('Download counts')

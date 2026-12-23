@@ -34,6 +34,12 @@ try {
     await page.getByText('Welcome back').waitFor()
   }
   await signIn(password)
+  const source = page.locator('.source-guide')
+  await source.getByText(/Keep your CRM code on GitHub/).click()
+  await source.getByText('Read the prompt').click()
+  assert.match(await source.innerText(), /installed official revision/)
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1))
+  await source.getByText(/Keep your CRM code on GitHub/).click()
   await page.getByText('Start blank', { exact: true }).click()
   await page.locator('.welcome').waitFor()
   await signOut()

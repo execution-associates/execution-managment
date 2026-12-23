@@ -12,7 +12,9 @@ In v0.4.1 or later, search for **upgrade** or open **Settings → General → So
 
 For a new installation, use **Codex or Claude Code on your desktop** in a local session. Your agent can do the command-line work and ask before saving a [password file](docs/first-sign-in.md). Sign in with your email and the saved password. It stays valid until you change it in your profile.
 
-Use the [interactive setup guide](https://execution.associates/crm) or pick a walkthrough below. A GitHub account is optional for downloading the public source.
+We recommend a **private GitHub repository** for your company’s CRM code. [Create a GitHub account](https://github.com/signup) or sign in. Your desktop agent can [set up a private copy](docs/github.md), track AI edits and review updates with you. Keep customer data, secrets and backups separate. Invited teammates only need a CRM login.
+
+Use the [interactive setup guide](https://execution.associates/crm) or [copy one prompt](docs/ai-setup.md#2-ask-your-assistant-to-guide-the-installation) for any hosting option. Already installed? Search **GitHub** in the CRM.
 
 - [Cloudflare Workers](docs/cloudflare.md) covers account setup, storage, deployment and first sign-in.
 - [New Ubuntu VM](docs/vm.md) covers SSH access, Docker, a domain and HTTPS.

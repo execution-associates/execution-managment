@@ -94,7 +94,7 @@ it('protects provider credentials, sends only approved context and leaves propos
     provider,
     message: 'Draft a notification',
     history: [],
-    contacts: ['private'],
+    contacts: ['private-contact-sentinel@example.org'],
     image: 'https://example.org/test.png',
   }
   expect((await api('assistant', request)).status).toBe(400)
@@ -114,7 +114,7 @@ it('protects provider credentials, sends only approved context and leaves propos
   const [url, init] = fetch.mock.calls[0]
   expect(url).toBe('https://openrouter.ai/api/v1/chat/completions')
   expect(init.headers.Authorization).toBe('Bearer ' + key)
-  expect(init.body).not.toContain('private')
+  expect(init.body).not.toContain(request.contacts[0])
   expect(init.body).toContain(request.image)
   fetch.mockResolvedValueOnce(new Response(key, { status: 403 }))
   const failure = await api('assistant', request)

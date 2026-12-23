@@ -4,11 +4,13 @@
 
 **Already have a server?** Follow the [existing VM guide](existing-vm.md) to reuse your login and keep current websites and services running.
 
-This installs one company's CRM at a public HTTPS address. The VM holds the database and files. You can clone the public repository without a GitHub account. Cloudflare is optional for this hosting path. Stripe, email and AI connections can wait until the workspace is running.
+This installs one company's CRM at a public HTTPS address. The VM holds the database and files. Cloudflare is optional for this hosting path. Stripe, email and AI connections can wait until the workspace is running.
 
 Use a **fresh Ubuntu 24.04 LTS server**, a static public IPv4 address, access to your domain's DNS records and an account with `sudo` on the VM. This guide uses `ubuntu` as the server user, `192.0.2.10` as the server address and `crm.example.org` as the hostname. Substitute your own values throughout. Run commands one at a time and stop if a step fails.
 
-For guided help, open the [Claude and ChatGPT setup prompts](ai-setup.md). If someone already invited you to their workspace, follow the invitation instead of creating a server.
+For guided help, open the [desktop agent setup prompt](ai-setup.md). If someone already invited you to their workspace, follow the invitation instead of creating a server.
+
+**Recommended first step** — Have your desktop agent [set up a private GitHub repository](github.md) for your company’s code on your computer. If a CRM already exists, use the existing-installation path there.
 
 ## 1. Create your SSH key on your computer
 
@@ -67,10 +69,12 @@ sudo apt install -y git curl ca-certificates
 getent ahostsv4 crm.example.org
 ```
 
+Replace OWNER/company-crm with the verified private repository. Use a dedicated read-only deploy key for this repository and leave existing SSH identities alone. Never copy a personal key or GitHub token to the server. If you declined GitHub, substitute the [official release checkout](github.md#new-installation). Verify the checked-out commit before configuring the CRM.
+
 Check that the returned IP matches the VM. Then get the application as your regular user.
 
 ```sh
-git clone https://github.com/execution-associates/execution-managment.git
+git clone git@github.com:OWNER/company-crm.git execution-managment
 cd execution-managment
 git rev-parse HEAD
 ```

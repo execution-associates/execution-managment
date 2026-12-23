@@ -1,6 +1,6 @@
 import { afterEach, it, expect, vi } from 'vitest'
 import { emptyWorkspace } from '../src/model'
-import { upgradePrompt, compareStable, readReceipt, stableVersion } from '../src/update-check'
+import { sourcePrompt, upgradePrompt, compareStable, readReceipt, stableVersion } from '../src/update-check'
 import { updateRoute, installation } from './update-check'
 import type { AuthContext, Env } from './platform'
 
@@ -26,6 +26,14 @@ const call = (body?: object, who = auth) =>
     who,
   )
 afterEach(() => vi.unstubAllGlobals())
+it('keeps repository adoption separate from deployment and preserves private remotes during upgrades', () => {
+  expect(sourcePrompt).toContain('private GitHub repository')
+  expect(sourcePrompt).toContain('Never upload my working directory')
+  expect(sourcePrompt).toContain('installed official revision')
+  expect(sourcePrompt).toContain('Do not deploy')
+  expect(upgradePrompt()).toContain('Keep its origin')
+  expect(upgradePrompt()).toContain('official upstream')
+})
 it('reads full counts locally without disclosing records or identifiers', async () => {
   const f = vi.fn()
   vi.stubGlobal('fetch', f)

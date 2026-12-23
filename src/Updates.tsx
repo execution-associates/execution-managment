@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Download, RefreshCw, ShieldCheck } from 'lucide-react'
 import { version } from '../package.json'
 import { api, CopyButton } from './ui'
+import SourceGuide from './SourceGuide'
 import {
   categories,
   compareStable,
@@ -143,6 +144,7 @@ export default function Updates({ sample, focus }: { sample: boolean; focus: boo
             value={upgradePrompt(info, result !== null && result > 0 ? latest : undefined)}
           />
         )}
+        {!sample && <SourceGuide />}
         {info && (
           <section className="stack">
             <h3>

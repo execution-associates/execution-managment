@@ -1,4 +1,6 @@
 import { Recovery } from './Recovery'
+import SourceGuide from './SourceGuide'
+import { hostedDemo } from './AIConnections'
 import { interview, staging } from './cutover'
 import { useState, type ReactNode } from 'react'
 import { ArrowLeft, ArrowRight, Bot, Check, ListChecks, RefreshCw, SquareDashed, Upload } from 'lucide-react'
@@ -421,6 +423,7 @@ export function Setup({
               </button>
             ))}
           </div>
+          {me.role === 'admin' && !demo && !hostedDemo && <SourceGuide />}
           {data.proposal && (
             <button className="btn" onClick={review}>
               Review agent proposal

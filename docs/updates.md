@@ -1,5 +1,9 @@
 ﻿# Updating an existing CRM
 
+## v0.13.1 Private GitHub setup
+
+No migration or new credentials required. Administrators can search **GitHub** or open **Settings → General → Software updates → Keep your CRM code on GitHub**. Copy the prompt for your desktop agent to [adopt an existing installation](github.md#already-installed). Your running site and data stay in place. Use check-only updates and review releases in a branch when using your company’s repository.
+
 ## v0.13.0 Team invitations and individual file sharing
 
 Back up the database and deploy the server and web app together. Apply `0042_invite_delivery.sql` and `0043_file_shares.sql` after `0041_email_campaigns.sql` on Cloudflare. The VM applies them on startup. Neither migration sends invitations or changes file visibility.
@@ -78,7 +82,7 @@ Apply migration `0028_member_mcp.sql` before deploying the Worker. VM startup ap
 
 For v0.1.0 and older checkouts, open the [upgrade prompt](https://execution.associates/crm/#update) in the setup guide, or copy the text below to Claude Code or Codex in the existing checkout. Use a deployment operator who can access the host. Older versions lack the update script.
 
-> Update my existing Execution Managment CRM to the newest stable release at https://github.com/execution-associates/execution-managment/releases/latest. Identify my current version, deployment target (Cloudflare or VM), and any custom changes. Keep my existing domain, database, files, secrets, integrations and branding. Never display secrets or ask for them in chat. Verify a restorable backup and show me a rollback plan. Review the release notes and migrations, merge safely in a separate branch, and test before deploying. Ask before changing production. After approval, upgrade the existing deployment, verify /api/health, sign-in, existing data, Connect AI and Files, and tell me the installed version. Help me connect my preferred AI privately and test chat with a harmless question. If you lack access, tell me exactly what is missing.
+> Update my existing Execution Managment CRM to the newest stable release at https://github.com/execution-associates/execution-managment/releases/latest. Preserve my private GitHub origin if present. Verify the official upstream and review changes on a private branch. Ask before pushing. Identify my current version, deployment target (Cloudflare or VM), and any custom changes. Keep my existing domain, database, files, secrets, integrations and branding. Never display secrets or ask for them in chat. Verify a restorable backup and show me a rollback plan. Review the release notes and migrations, merge safely in a separate branch, and test before deploying. Ask before changing production. After approval, upgrade the existing deployment, verify /api/health, sign-in, existing data, Connect AI and Files, and tell me the installed version. Help me connect my preferred AI privately and test chat with a harmless question. If you lack access, tell me exactly what is missing.
 
 ## Check a release and compare record counts
 
