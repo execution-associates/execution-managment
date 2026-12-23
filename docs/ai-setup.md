@@ -12,56 +12,37 @@ Already have a sign-in link from your administrator? Skip installation and follo
 - **A new VM** needs a Linux server, SSH access, a domain and backups. Start with the [VM and SSH guide](vm.md).
 - **An existing VM** can reuse your current access and web server. Start with the [existing VM guide](existing-vm.md).
 
-You can download the [public project](https://github.com/execution-associates/execution-managment) without a GitHub account. [Create a GitHub account](https://github.com/signup) if you want to fork it and keep your own changes. Stripe and email providers can wait until the workspace works.
+**We recommend a private GitHub repository for your CRM code.** [Create an account](https://github.com/signup) or use your existing one. Your agent can [set up your company's copy](github.md) and help you review its changes. The CRM runs on your chosen host. Keep customer records and backups separate.
 
 ## 2. Ask your assistant to guide the installation
 
-Paste one prompt into your desktop agent. Use a session that can access your local project and the deployment you choose. If you are on a phone or using a web-only chat, switch to the desktop app first. Complete provider sign-ins in your browser. Never share passwords, private keys or environment files in chat.
-
-### Cloudflare prompt
+Paste this once into your local desktop agent. You can ask questions or say “I’m not sure” at any point.
 
 ```text
-Help me install Execution Managment from
-https://github.com/execution-associates/execution-managment on my Cloudflare
-account. Read README.md, DEPLOYMENT.md, package.json and wrangler.jsonc. Ask which
-computer and operating system I use. Work one step at a time and tell me how to
-recognize success.
+Help me install Execution Managment from the latest stable release at
+https://github.com/execution-associates/execution-managment/releases/latest.
+Read that release's README.md, DEPLOYMENT.md and docs/github.md. Confirm
+we are in a local desktop project. Handle commands yourself. Ask one short
+question at a time and explain unfamiliar terms. If I am joining a team,
+use my invitation. If already installed, skip provisioning and follow the
+existing installation section in docs/github.md. Ask before making changes.
 
-Check Node, npm and Wrangler. Help me confirm the correct account, create a new D1
-database and private R2 bucket, and set their bindings. Skip optional email setup
-for now. Generate and store separate production secrets privately on the host. Ask before
-creating resources, incurring costs, changing DNS or deploying. Leave automations
-and social publishing off. Check the deployed HTTPS URL and /api/health, then guide
-me through docs/first-sign-in.md. Ask before saving my password on the Desktop. Handle the commands yourself and keep secrets out of chat.
-```
+Recommend keeping the CRM code in my company's private GitHub repository.
+Help me sign in or create an account in the browser. Confirm the owner and
+name and get approval before creating or pushing. Verify private visibility
+and the exact stable commit. Never use a public fork or upload local history,
+credentials, customer data, files or backups. Show me the private link.
+If I decline GitHub, continue with the official stable release.
 
-### Existing VM prompt
-
-```text
-Help me install Execution Managment on a Linux VM I already manage. Read
-https://github.com/execution-associates/execution-managment/blob/main/docs/existing-vm.md.
-Reuse my SSH access. Begin with read-only checks for existing services, capacity,
-backups, ports and the HTTPS proxy. Ask for summaries only. Stop if an existing
-CRM installation is found. Plan an isolated directory, Compose project, volume,
-private port and hostname. Ask before making changes. Keep existing apps running,
-protect secrets and explain how to test and roll back each change. Never create
-or rebuild the VM. Follow docs/first-sign-in.md. Ask before saving my password on the Desktop and handle the commands yourself.
-```
-
-### New VM prompt
-
-```text
-Guide me through a new VM installation of
-https://github.com/execution-associates/execution-managment. Read docs/vm.md and
-DEPLOYMENT.md. Ask what computer, server provider and domain I use. Handle the commands yourself. Follow docs/first-sign-in.md and ask before saving my password on my Desktop.
-
-Help me set up a passphrase-protected SSH key, upload only its public half and
-verify the server fingerprint before connecting. Check for existing sites before
-making changes. Ask before spending money, changing DNS, changing firewall rules or
-deploying. Follow the Docker Compose instructions with persistent storage, a
-private environment file and HTTPS. Keep the app port on loopback. Show me how to
-back up the data and keys, check /api/health and sign in. Keep all secrets out of
-chat and command output.
+Help me choose Cloudflare, a new VM or an existing VM. Follow docs/cloudflare.md,
+docs/vm.md or docs/existing-vm.md. Check the correct account, domain and costs.
+For Cloudflare guide me through sign-in, billing, Wrangler, D1 and private R2.
+For a VM handle SSH and verify the fingerprint, services, backups, storage and
+ports before making changes. Keep existing apps running. Do not rebuild a VM.
+Ask before spending, changing DNS, opening ports or deploying. Keep secrets
+out of chat. Leave outbound services off. Verify HTTPS and /api/health.
+Follow docs/first-sign-in.md. Ask before saving my password to my Desktop.
+Stay with me through sign-in and explain backups and rollback.
 ```
 
 **Checkpoint.** Have your agent verify the deployment and give you the [first sign-in](first-sign-in.md) link. Sign in with your work email and the saved password. You can change it anytime from your profile.

@@ -4,6 +4,8 @@
 
 Run one workspace per installation. Use a separate test domain, sandbox keys and a separate data store when evaluating. Sending and scheduled publishing start disabled. No setup script registers DNS, buys services or transmits secrets.
 
+Before configuring either host, recommend a [company-owned private GitHub repository](docs/github.md). Verify its owner, visibility and stable starting commit before deploying the reviewed source. Keep credentials, data and backups separate. Skip provisioning for invited teammates.
+
 ## Cloudflare Workers
 
 Use the repository's pinned Wrangler dependency for Worker builds, bindings, migrations and deployment. A local rehearsal needs no Cloudflare account.

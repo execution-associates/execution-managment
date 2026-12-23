@@ -1,3 +1,14 @@
+.source-guide {
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+.source-guide summary {
+  cursor: pointer;
+  padding-block: 8px;
+}
+.source-guide .actions {
+  flex-wrap: wrap;
+}
 .update-check {
   scroll-margin-top: 90px;
   overflow-wrap: anywhere;

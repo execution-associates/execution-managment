@@ -1,5 +1,15 @@
 export const project = 'execution-associates/execution-managment'
 export const releases = 'https://github.com/' + project + '/releases'
+export const sourceGuide = 'https://github.com/' + project + '/blob/main/docs/github.md'
+export const sourcePrompt = [
+  'Help me keep the code for my existing Execution Managment CRM in a private GitHub repository my company controls. Follow ' +
+    sourceGuide +
+    '.',
+  'Work in a local desktop project. Handle commands yourself. Ask one question at a time. Check the installed revision, customizations and remotes read-only. Reuse the correct private repository if it exists.',
+  'Help me sign in or sign up in the browser. Keep credentials out of chat. Confirm the owner and name and ask before creating or pushing. Verify private visibility before and after pushing. Never use a public fork.',
+  'Start in a separate clean checkout of the installed official revision. Stop if the base is unknown. Port only reviewed source changes on a branch. Never upload my working directory, local history, credentials, private configuration, data, files or backups.',
+  'Verify the private origin and official upstream. Show me the repository link, branch and commit. Keep data backups separate. Do not deploy, upgrade or change the running checkout.',
+].join(' ')
 export const categories = [
   'contacts',
   'deals',
@@ -69,6 +79,7 @@ export function upgradePrompt(install?: InstallInfo, tag?: string) {
   return (
     'Help me update my existing Execution Managment CRM.' +
     current +
+    ' Identify my company’s private GitHub repository if present. Keep its origin, verify the official upstream, and review the release on a branch in the company repository. Never push company changes to the public project. Ask before pushing.' +
     ' Check the latest official stable release at ' +
     target +
     ' and confirm the version, host and Git origin independently. If I am up to date or ahead, do not reinstall or downgrade. Identify local changes and preserve branding, domains, database, files, credentials and integrations. Never ask for secrets in chat or print them. Review upgrade notes and migrations, reconcile customizations on a separate branch, and rehearse on a copy. Verify a restorable backup of data, files and private configuration. Show me the rollback plan and ask before changing production. Once approved, pause writers and scheduled jobs for the cutover, capture fresh backups and record counts, apply migrations in order, then deploy. Verify /api/health, sign-in, version, counts, a linked deal, a private file and AI settings before reopening writes. If verification fails, stop and explain recovery steps. If access is missing, tell me what connection is needed.'

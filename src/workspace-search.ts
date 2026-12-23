@@ -52,9 +52,9 @@ export function workspaceSearch(
           section: 'Settings',
           id: 'updates',
           label: 'Software updates',
-          detail: 'Version and record counts',
+          detail: 'GitHub setup, version and record counts',
         },
-        'update upgrade release check compare backup',
+        'update upgrade release check compare backup github repository source code',
       )
     shortcut(
       { overlay: 'csv', label: 'Upload CSV', detail: 'Import a contact spreadsheet' },

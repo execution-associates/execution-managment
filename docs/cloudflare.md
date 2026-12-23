@@ -4,6 +4,8 @@
 
 This guide sets up **one company in your own Cloudflare account**. A Worker runs the app, a D1 database holds CRM records, and a private R2 bucket stores files and original email. You can sign in and test the CRM before you connect a domain, mail, Stripe or an AI assistant.
 
+**Recommended first step** — Have your desktop agent [set up a private GitHub repository](github.md) for your company’s code on your computer. If a CRM already exists, use the existing-installation path there.
+
 ## 1. Create the account and enable storage
 
 1. [Create a Cloudflare account](https://dash.cloudflare.com/sign-up) or [sign in](https://dash.cloudflare.com/). Use an account your company controls.
@@ -16,14 +18,16 @@ Workers and D1 have free allowances. R2 Standard includes monthly usage and bill
 
 Install [Git](https://git-scm.com/downloads) and [Node.js](https://nodejs.org/en/download) version 24.15 or newer with npm. For guided installation, use the [desktop agent](first-sign-in.md). The following commands are for that agent or the deployment operator. In PowerShell, use `npm.cmd` and `npx.cmd` if script execution is restricted.
 
+If you already have the verified checkout from the source guide, skip the clone and use that directory. Otherwise replace OWNER/company-crm with the approved private repository. If you opted out of GitHub, use the stable checkout from the [source guide](github.md).
+
 ```sh
-git clone https://github.com/execution-associates/execution-managment.git
+git clone https://github.com/OWNER/company-crm.git execution-managment
 cd execution-managment
 node --version
 npm ci
 ```
 
-You can download the public repository without a GitHub account. If you prefer to maintain a fork, [sign up for GitHub](https://github.com/signup) and clone your fork instead. Keep private deployment settings out of public repositories.
+Keep your local deployment settings out of commits.
 
 ## 3. Authorize this computer
 
