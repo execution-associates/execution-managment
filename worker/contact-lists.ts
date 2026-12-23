@@ -13,7 +13,7 @@ import {
 } from '../src/contact-filters'
 
 const invalid = () => new HttpError(400, 'Check the list and filter conditions.')
-function criteria(v: unknown): Criteria {
+export function criteria(v: unknown): Criteria {
   if (
     !isObject(v) ||
     typeof v.q !== 'string' ||

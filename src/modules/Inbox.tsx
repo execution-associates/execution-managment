@@ -1,3 +1,4 @@
+import CampaignButton from '../CampaignButton'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   Archive,
@@ -722,6 +723,7 @@ export default function Inbox({
         <PencilLine size={16} />
         Compose
       </button>
+      <CampaignButton me={me} demo={demo} />
       <div className="mail-menu-group" aria-label="Mail folders" role="group">
         {(
           [

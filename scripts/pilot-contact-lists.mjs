@@ -1,6 +1,13 @@
 import { startPilot, navigateTo } from './pilot-lib.mjs'
 import assert from 'node:assert/strict'
-const { page, url, admin, stop, browser } = await startPilot({ ADMIN_EMAIL: 'pilot@example.org' })
+const { page, url, admin, stop, browser } = await startPilot({
+  ADMIN_EMAIL: 'pilot@example.org',
+  AUTOMATION_SEND_ENABLED: 'true',
+  AUTOMATION_PUBLIC_URL: 'https://crm.example.org',
+  AUTOMATION_UNSUBSCRIBE_SECRET: crypto.randomUUID(),
+  RESEND_API_KEY: 'synthetic-no-delivery',
+  RESEND_FROM: 'test@example.org',
+})
 const button = (name, scope = page) => scope.getByRole('button', { name, exact: true })
 const label = (name) => page.getByLabel(name, { exact: true })
 
@@ -69,6 +76,7 @@ try {
     ).ok(),
   )
   assert.equal((await other.request.get(endpoint)).status(), 403)
+  assert.equal((await other.request.get(url + '/api/campaigns')).status(), 403)
   assert.equal(
     (
       await other.request.post(endpoint, {
@@ -91,6 +99,50 @@ try {
   await page.reload()
   await navigateTo(page, 'Contacts')
   await expectCount(165)
+  await label('Filter by list').selectOption('list:west')
+  await expectCount(20)
+  await button('Start campaign').click()
+  await label('Campaign name').fill('West welcome')
+  assert.equal(await dialog.getByRole('combobox', { name: 'Audience list' }).inputValue(), 'list:west')
+  const future = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 16)
+  await dialog.locator('input[type=datetime-local]').fill(future)
+  await label('Subject').fill('Welcome {{firstName}}')
+  await label('Message').fill('Welcome to the list.')
+  await button('Add drip email').click()
+  await label('Subject').fill('Follow-up')
+  await label('Message').fill('How did it go?')
+  await page.setViewportSize({ width: 320, height: 760 })
+  assert(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+  await button('Save & review').click()
+  await dialog.getByText('Welcome Alex', { exact: true }).waitFor()
+  assert.deepEqual(await dialog.locator('.cp-metrics strong').allTextContents(), ['3', '2', '6'])
+  assert(await button('Schedule campaign').isDisabled())
+  assert(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+  await button('Close', dialog).click()
+  await page.setViewportSize({ width: 1440, height: 920 })
+  await button('Open navigation').waitFor({ state: 'hidden' })
+  for (const section of ['Inbox', 'Workflows']) {
+    await navigateTo(page, section)
+    await button('Email campaigns').click()
+    await dialog.getByText('West welcome').waitFor()
+    await button('Review draft').click()
+    await button('Edit draft').click()
+    assert.equal(await label('Subject').inputValue(), 'Welcome {{firstName}}')
+    if (section === 'Workflows') {
+      await button('Save & review').click()
+      await dialog.getByRole('checkbox').check()
+      await button('Schedule campaign').click()
+      await dialog.getByText('scheduled', { exact: true }).waitFor()
+      await button('Pause').click()
+      await button('Resume').click()
+      await button('Pause').waitFor()
+      page.once('dialog', (d) => d.accept())
+      await button('Cancel campaign').click()
+      await dialog.getByText('cancelled', { exact: true }).waitFor()
+    }
+    await button('Close', dialog).click()
+  }
+  await navigateTo(page, 'Contacts')
   await label('Filter by list').selectOption('list:west')
   await expectCount(20)
   await button('Clear filters').click()

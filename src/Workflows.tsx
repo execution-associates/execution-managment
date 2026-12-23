@@ -1,3 +1,4 @@
+import CampaignButton from './CampaignButton'
 import { hasStudio, allowed, canToggleDraft } from './agent-permissions'
 import { useDealPicker } from './deal-picker'
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
@@ -746,6 +747,7 @@ export default function Workflows(
         description="Send email, SMS, or team chat notifications when a CRM event occurs."
         actions={
           <>
+            <CampaignButton me={me} demo={demo} />
             {(canSettings || (hasStudio(me) && allowed(me, 'email'))) && (
               <button className="btn" onClick={props.describe}>
                 <Sparkles size={16} /> Describe a workflow

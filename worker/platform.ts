@@ -8,6 +8,7 @@ import { loadState, recordWrites, totals } from './records'
 export { canAccess } from './access'
 
 export interface Env extends AutomationEnv {
+  CAMPAIGN_BATCH_SIZE?: string
   CREDENTIALS_KEY?: string
   ZOOM_CLIENT_ID?: string
   ZOOM_CLIENT_SECRET?: string

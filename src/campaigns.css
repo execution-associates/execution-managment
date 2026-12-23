@@ -1,0 +1,81 @@
+.cp-panel,
+.cp-panel > *,
+.cp-panel .field :is(select, input, textarea) {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.cp-panel .cp-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+.cp-top {
+  justify-content: space-between;
+}
+.cp-panel p,
+.cp-panel small,
+.cp-delay,
+.cp-metrics {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.cp-card,
+.cp-panel .cp-note {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 16px;
+}
+.cp-panel .cp-note,
+.cp-status,
+.cp-metrics {
+  background: var(--canvas);
+  color: var(--ink);
+}
+.cp-status {
+  text-transform: capitalize;
+  font-size: 12px;
+  border-radius: 50px;
+  padding: 6px 12px;
+}
+.cp-delay input,
+.cp-delay select {
+  width: auto;
+  max-width: 100%;
+}
+.cp-delay input {
+  width: 94px;
+}
+.cp-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  padding: 16px;
+  border-radius: 10px;
+}
+.cp-metrics strong {
+  display: block;
+  font-size: 24px;
+  letter-spacing: -0.03em;
+}
+.cp-text {
+  white-space: pre-wrap;
+  line-height: 1.55;
+}
+@media (max-width: 540px) {
+  .cp-metrics {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  .cp-metrics strong {
+    display: inline;
+    font-size: 18px;
+    margin-right: 8px;
+  }
+  .cp-panel .cp-card {
+    padding: 12px;
+  }
+}

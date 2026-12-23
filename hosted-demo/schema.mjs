@@ -33,6 +33,7 @@ import m31 from '../migrations/0033_drive_storage.sql'
 import m34 from '../migrations/0038_site_releases.sql'
 import m35 from '../migrations/0039_zoom.sql'
 import m36 from '../migrations/0040_contact_lists.sql'
+import m37 from '../migrations/0041_email_campaigns.sql'
 import m33 from '../migrations/0036_mail_import.sql'
 import m32 from '../migrations/0035_mail_tools.sql'
 export default [
@@ -73,4 +74,5 @@ export default [
   m34,
   m35,
   m36,
+  m37,
 ]

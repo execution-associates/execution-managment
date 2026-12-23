@@ -20,6 +20,7 @@ import './contact-filters.css'
 
 const fieldKeys = Object.keys(fields) as FieldKey[]
 type Props = {
+  campaign?: React.ReactNode
   criteria: Criteria
   change: (f: Criteria) => void
   rows: Contact[]
@@ -33,6 +34,7 @@ type Props = {
   notify: (text: string) => void
 }
 export default function ContactFilters({
+  campaign,
   criteria: f,
   change,
   rows,
@@ -291,6 +293,7 @@ export default function ContactFilters({
             Clear filters
           </button>
         )}
+        {campaign}
         {active?.editable && (
           <button
             className="cf-delete"
