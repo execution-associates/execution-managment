@@ -515,7 +515,7 @@ export default function Office({ session, onClose, onSave, page }: Props) {
         {page?.file ? (
           <span className="office-access">
             {page.file.shared ? <Users size={15} /> : <LockKeyhole size={15} />}
-            {page.file.shared ? 'Team shared' : 'Private'}
+            {page.file.shared ? 'Team shared' : page.file.limited ? 'Selected people' : 'Private'}
           </span>
         ) : (
           !page?.demo && (
@@ -707,7 +707,7 @@ export default function Office({ session, onClose, onSave, page }: Props) {
                 ? 'Your edits save as a private copy.'
                 : page.file?.shared || (!page.file && shared)
                   ? 'Everyone with Files access can see saved changes.'
-                  : 'Only you can open this file.'}
+                  : page.file?.limited ? 'Selected teammates can see your saved changes.' : 'Only you can open this file.'}
           </small>
         </div>
       ) : (

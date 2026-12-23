@@ -23,7 +23,7 @@ export type DriveAction =
   | { action: 'delete'; id: string }
   | { action: 'file'; fileId: string; folderId: string; starred: boolean }
 
-export type DriveView = 'drive' | 'recent' | 'starred' | 'shared'
+export type DriveView = 'drive' | 'recent' | 'starred' | 'shared' | 'received'
 export type DriveScope = 'all' | 'mine' | 'shared'
 export type OfficeKind = 'docx' | 'xlsx'
 
@@ -222,6 +222,7 @@ export function driveContents(files: FileEntry[], drive: DriveListing, q: DriveQ
     if (q.scope === 'mine' && file.ownerId !== q.memberId) return false
     if (q.scope === 'shared' && !file.shared) return false
     if (q.view === 'shared' && !file.shared) return false
+    if (q.view === 'received' && (!file.limited || file.ownerId === q.memberId)) return false
     if (q.view === 'starred' && !item?.starred) return false
     if (term) return [file.name, file.type].some((value) => value.toLowerCase().includes(term))
     if (q.view === 'drive') return (item && folderIds.has(item.folderId) ? item.folderId : '') === q.folderId

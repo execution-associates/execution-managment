@@ -126,7 +126,29 @@
 }
 .drive-actions {
   justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 4px;
+}
+.file-share-people {
+  max-height: 32dvh;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.file-share-people label,
+.file-share-people p {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.file-share-people label {
+  cursor: pointer;
+}
+.file-share-people label:is(:hover, :has(input:checked)) {
+  background: var(--wash);
 }
 .drive-star[aria-pressed='true'] {
   color: var(--gold);

@@ -40,6 +40,7 @@ import { dispatchAutomation } from './automation'
 import { credentialsRoute } from './credentials'
 import { deleteFile, downloadFile, pruneFiles, receiveEmail, replaceFile, uploadFile } from './files'
 import { listFiles } from './file-catalog'
+import { fileSharing } from './file-sharing'
 import { uploadRoute } from './file-uploads'
 import { adoptFiles } from './file-adopt'
 import { driveRoute } from './drive'
@@ -275,6 +276,8 @@ async function api(request: Request, env: Env, pathname: string, ctx?: Execution
   if (pathname === '/api/files/uploads' || pathname.startsWith('/api/files/uploads/'))
     return uploadRoute(request, env, auth)
   if (pathname === '/api/drive') return driveRoute(request, env, auth)
+  const sharing = pathname.match(/^\/api\/files\/([\w.-]{1,100})\/sharing$/)
+  if (sharing) return fileSharing(request,env,auth,sharing[1])
   const replace = pathname.match(/^\/api\/files\/([\w.-]{1,100})\/replace$/)
   if (replace && request.method === 'POST') return replaceFile(request, env, auth, replace[1])
   if (pathname === '/api/files') {

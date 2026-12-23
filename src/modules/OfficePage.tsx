@@ -48,16 +48,14 @@ export default function OfficePage({
     const controller = new AbortController()
     async function load() {
       if (demo) throw Error('Open sample files from the Files tab where you created them.')
-      const metadata =
-        initial ??
-        (
-          await api<{ file: FileEntry }>(
-            'files?id=' + encodeURIComponent(fileId!),
-            undefined,
-            'GET',
-            controller.signal,
-          )
-        ).file
+      const metadata = (
+        await api<{ file: FileEntry }>(
+          'files?id=' + encodeURIComponent(fileId!),
+          undefined,
+          'GET',
+          controller.signal,
+        )
+      ).file
       if (!metadata || !url)
         throw Error('This file is unavailable. It may have moved or you may need access.')
       if (!metadata.name.toLowerCase().endsWith('.' + kind))

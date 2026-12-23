@@ -1,5 +1,7 @@
 import type { Member } from '../src/model'
 import { adminId } from './access'
+import { externalAddress } from './mail-routes'
+import { inviteOrigin, sendInvitation } from './invite-mail'
 import {
   digest,
   equalDigest,
@@ -336,38 +338,92 @@ export async function logout(request: Request, env: Env) {
 
 export async function createInvite(request: Request, env: Env, auth: AuthContext) {
   requireAdmin(auth)
-  const input = await readJsonObject(request)
+  const input = await readJsonObject(request, 2048)
   const memberId = requiredText(input.memberId, 'member ID', 100)
   const member = auth.state.workspace.members.find((row) => row.id === memberId && row.active)
   if (!member || member.id === adminId || !memberEmail(member))
     throw new HttpError(404, 'The active team member was not found.')
 
+  const work = memberEmail(member)
+  const recovery = await env.DB.prepare('SELECT work,personal FROM recovery_addresses WHERE member_id=?')
+    .bind(memberId)
+    .first<{ work: string; personal: string }>()
+  const destination = recovery?.personal ?? work
+  if (
+    (input.work !== undefined && input.work !== work) ||
+    (input.destination !== undefined && input.destination !== destination)
+  )
+    throw new HttpError(
+      409,
+      'The invitation address changed. Refresh Team and check the address before sending.',
+    )
+  const manual = input.manual === true
+  const unsafe =
+    recovery &&
+    (recovery.work !== work ||
+      !(await externalAddress(env, destination, work)) ||
+      auth.state.workspace.members.some((m) => memberEmail(m) === destination))
   const id = crypto.randomUUID()
   const token = newToken()
   const now = new Date().toISOString()
   const expiresAt = deadline(now, inviteLifetime)
   const tokenHash = await digest(token)
+  // Re-check the account, session and chosen address inside both writes. A stale resend must
+  // neither revoke a current invite nor send its replacement to a different destination.
+  const guard = `EXISTS (SELECT 1 FROM workspace_state WHERE id=1 AND revision=?)
+    AND EXISTS(SELECT 1 FROM member_sessions WHERE token_hash=? AND member_id=? AND revoked_at IS NULL AND expires_at>?)
+    AND coalesce((SELECT personal FROM recovery_addresses WHERE member_id=?),'')=?`
+  const proof = [
+    auth.state.revision,
+    auth.sessionHash,
+    auth.member.id,
+    now,
+    memberId,
+    recovery?.personal ?? '',
+  ]
   const [, inserted] = await env.DB.batch([
     env.DB.prepare(
       `UPDATE member_invites SET revoked_at = ? WHERE member_id = ? AND used_at IS NULL AND revoked_at IS NULL
-      AND EXISTS (SELECT 1 FROM workspace_state WHERE id = 1 AND revision = ?)`,
-    ).bind(now, memberId, auth.state.revision),
+      AND ` + guard,
+    ).bind(now, memberId, ...proof),
     env.DB.prepare(
-      `INSERT INTO member_invites (id, token_hash, member_id, member_email, created_by, created_at, expires_at)
-      SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM workspace_state WHERE id = 1 AND revision = ?)`,
-    ).bind(id, tokenHash, memberId, memberEmail(member), auth.member.id, now, expiresAt, auth.state.revision),
+      `INSERT INTO member_invites (id, token_hash, member_id, member_email, created_by, created_at, expires_at,delivery)
+      SELECT ?, ?, ?, ?, ?, ?, ?, 'unknown' WHERE ` + guard,
+    ).bind(id, tokenHash, memberId, work, auth.member.id, now, expiresAt, ...proof),
   ])
   if (inserted.meta.changes !== 1) throw new HttpError(409, 'The workspace changed. Try again.')
-  return json({ id, token, expiresAt }, 201)
+  const delivery = manual
+    ? 'manual'
+    : unsafe
+      ? 'address'
+      : await sendInvitation(env, id, token, destination, work)
+  const saved = await env.DB.prepare(
+    'UPDATE member_invites SET delivery=? WHERE id=? AND revoked_at IS NULL AND used_at IS NULL',
+  )
+    .bind(delivery, id)
+    .run()
+  if (!saved.meta.changes)
+    throw new HttpError(409, 'This invitation is no longer active. Refresh Team to see its status.')
+  return json(
+    {
+      id,
+      destination,
+      delivery,
+      expiresAt,
+      ...(delivery === 'accepted' ? {} : { token, origin: inviteOrigin(env) }),
+    },
+    201,
+  )
 }
 
 export async function listInvites(env: Env, auth: AuthContext) {
   requireAdmin(auth)
   const result = await env.DB.prepare(
-    `SELECT id, member_id AS memberId, created_by AS createdBy, created_at AS createdAt,
-    expires_at AS expiresAt, used_at AS usedAt, revoked_at AS revokedAt FROM member_invites ORDER BY created_at DESC LIMIT 250`,
+    `SELECT id, member_id AS memberId, created_by AS createdBy, created_at AS createdAt, delivery,
+    expires_at AS expiresAt, used_at AS usedAt, revoked_at AS revokedAt FROM member_invites ORDER BY created_at DESC, rowid DESC LIMIT 250`,
   ).all()
-  return json({ invites: result.results })
+  const addresses = await env.DB.prepare('SELECT member_id AS id,work,personal FROM recovery_addresses').all()
+  return json({ invites: result.results, addresses: addresses.results })
 }
 
 export async function revokeInvite(id: string, env: Env, auth: AuthContext) {

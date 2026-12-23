@@ -184,7 +184,7 @@ try {
     active: true,
   })
   assert.ok((await page.request.put(url + '/api/workspace', { data: snapshot })).ok())
-  const invite = await (await page.request.post(url + '/api/invites', { data: { memberId: id } })).json()
+  const invite = await (await page.request.post(url + '/api/invites', { data: { memberId: id, manual: true } })).json()
   const member = await browser.newPage({ viewport: { width: 390, height: 844 } })
   member.setDefaultTimeout(4500)
   await member.goto(url + '/#invite=' + invite.token)

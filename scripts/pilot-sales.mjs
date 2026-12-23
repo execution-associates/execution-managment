@@ -436,7 +436,7 @@ try {
   await press('Add member')
   await fill('Full name', 'Jordan Chen', dialog)
   await fill('Email', 'jordan@example.org', dialog)
-  await press('Add member and create invite', dialog)
+  await press('Add member and send invite', dialog)
   const invitation = page.getByRole('dialog', { name: 'Invitation created' })
   const inviteLink = await field('Invite link', invitation).inputValue()
   await submit('Done')

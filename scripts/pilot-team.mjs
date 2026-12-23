@@ -40,6 +40,7 @@ async function noOverflow(tab, label) {
 
 async function inviteLink() {
   const invite = dialog(page, 'Invitation created')
+  await invite.getByText(/Email was not sent/).waitFor()
   const link = await invite.getByLabel('Invite link').inputValue()
   assert.match(token(link), /^[\w-]{43}$/)
   assert.equal(new URL(link).origin, url)
@@ -53,7 +54,7 @@ async function addMember(name, address, customize) {
   await add.getByLabel('Full name').fill(name)
   await add.getByLabel('Email', { exact: true }).fill(address)
   if (customize) await customize(add)
-  await button(add, 'Add member and create invite').click()
+  await button(add, 'Add member and send invite').click()
   return inviteLink()
 }
 
@@ -167,24 +168,43 @@ try {
   await button(page, 'Add member').click()
   await duplicate.getByLabel('Full name').fill('Duplicate')
   await duplicate.getByLabel('Email', { exact: true }).fill(rileyEmail.toUpperCase())
-  await button(duplicate, 'Add member and create invite').click()
+  await button(duplicate, 'Add member and send invite').click()
   await duplicate.getByText('A member already uses this email address.').waitFor()
   await button(duplicate, 'Cancel').click()
 
   const morganEmail = email('morgan')
   const morganFirst = await addMember('Morgan Pilot', morganEmail, async (form) => {
+    await form.getByLabel(/Personal email for invitations/).fill('morgan@outside.test')
     await form.getByRole('combobox').selectOption('manager')
     await form.getByRole('checkbox', { name: 'Pipeline', exact: true }).waitFor()
     assert.ok(await form.getByRole('checkbox', { name: 'Pipeline', exact: true }).isChecked())
   })
-  await button(member('Morgan Pilot'), 'Reissue invite').click()
+  await member('Morgan Pilot').getByText('Invites go to morgan@outside.test').waitFor()
+  await button(member('Morgan Pilot'), 'Resend invite').click()
+  await dialog(page, 'Invitation created').getByText('morgan@outside.test', { exact: true }).waitFor()
   const morganSecond = await inviteLink()
   assert.notEqual(morganFirst, morganSecond)
   await status(page, 'login', 401, { method: 'POST', data: { token: token(morganFirst), passphrase } })
   await teamAction('Morgan Pilot', 'Revoke invite')
   await member('Morgan Pilot').getByText('Invite revoked').waitFor()
   await status(page, 'login', 401, { method: 'POST', data: { token: token(morganSecond), passphrase } })
-  await button(member('Morgan Pilot'), 'Reissue invite').click()
+  // Simulate provider acceptance for the UI only. The local server has no provider credentials.
+  const handoff = async (route) => {
+    if (route.request().method() !== 'POST') return route.continue()
+    const data = route.request().postDataJSON()
+    assert.equal(data.destination, 'morgan@outside.test')
+    const response = await route.fetch()
+    const { id, expiresAt, destination } = await response.json()
+    await route.fulfill({ response, json: { id, expiresAt, destination, delivery: 'accepted' } })
+  }
+  await page.route('**/api/invites', handoff)
+  await button(member('Morgan Pilot'), 'Resend invite').click()
+  const submitted = dialog(page, 'Invitation submitted')
+  await submitted.getByText(/Cloudflare accepted/).waitFor()
+  assert.equal(await submitted.getByLabel('Invite link').count(), 0)
+  await button(submitted, 'Done').click()
+  await page.unroute('**/api/invites', handoff)
+  await button(member('Morgan Pilot'), 'Resend invite').click()
   const morganInvite = await inviteLink()
 
   const riley = await accept(rileyInvite)
@@ -271,6 +291,36 @@ try {
   assert.equal(sharedFile.shared, true)
   await status(page, 'files/' + privateFile.id, 404)
   await status(morgan, 'files/' + privateFile.id, 404)
+  const sharePath = 'files/' + privateFile.id + '/sharing'
+  const access = dialog(riley, 'Share with people')
+  await button(riley, 'Share ' + privateName).click()
+  await access.getByRole('combobox').selectOption('people')
+  await access.getByLabel('Find teammates').fill('Morgan')
+  await access.getByRole('checkbox', { name: /Morgan Pilot/ }).check()
+  await noOverflow(riley, 'Mobile file sharing')
+  await button(access, 'Save access').click()
+  await access.waitFor({ state: 'hidden' })
+  assert.equal((await files(morgan)).files.find((f) => f.id === privateFile.id).limited, true)
+  await status(page, 'files/' + privateFile.id, 404)
+  await status(morgan, sharePath, 404)
+  await status(morgan, sharePath, 404, { method: 'POST', data: { team: true, ids: [] } })
+  await status(morgan, 'files/' + privateFile.id, 404, { method: 'DELETE' })
+  await status(morgan, 'files/' + privateFile.id + '/replace', 404, { method: 'POST' })
+  await morgan.reload()
+  await section(morgan, 'Files')
+  await button(morgan, 'Shared with me').click()
+  await morgan.getByText(privateName, { exact: true }).waitFor()
+  assert.equal((await readDownload(morgan, 'Download ' + privateName)).buffer.toString(), privateBody)
+  assert.equal(await button(morgan, 'Share ' + privateName).count(), 0)
+  await button(riley, 'Share ' + privateName).click()
+  await access.getByRole('checkbox', { name: /Morgan Pilot/ }).uncheck()
+  await button(access, 'Make private').click()
+  await access.waitFor({ state: 'hidden' })
+  await status(morgan, 'files/' + privateFile.id, 404, { headers: { Range: 'bytes=0-4' } })
+  assert.equal(
+    (await files(morgan)).files.some((f) => f.id === privateFile.id),
+    false,
+  )
   await status(morgan, 'files/' + sharedFile.id, 404, { method: 'DELETE' })
   await morgan.reload()
   await section(morgan, 'Files')
@@ -367,7 +417,7 @@ try {
   )
 
   await section(riley, 'Inbox')
-  const mailRow = (subject) => riley.locator('.work-inbox-row').filter({hasText:subject})
+  const mailRow = (subject) => riley.locator('.work-inbox-row').filter({ hasText: subject })
   await mailRow('Pilot message 32').waitFor()
   await noOverflow(riley, 'Mobile Inbox')
   await button(riley, 'Older').click()
@@ -401,10 +451,14 @@ try {
   // Hold the new folder response so the previous folder cannot pass as a fresh result.
   const gate = Promise.withResolvers()
   const reading = (u) => u.pathname === '/api/mail' && u.searchParams.get('folder') === 'read'
-  await riley.route(reading, async (route) => {
-    await gate.promise
-    await route.continue()
-  }, { times: 1 })
+  await riley.route(
+    reading,
+    async (route) => {
+      await gate.promise
+      await route.continue()
+    },
+    { times: 1 },
+  )
   try {
     await Promise.all([
       riley.waitForRequest((request) => reading(new URL(request.url()))),
@@ -477,7 +531,7 @@ try {
   await teamAction('Riley Pilot', 'Restore access', false)
   await member('Riley Pilot').getByText('Active').waitFor()
   await signIn(riley, rileyEmail)
-  await button(member('Riley Pilot'), 'Reissue invite').click()
+  await button(member('Riley Pilot'), 'Resend invite').click()
   const beforeAddressChange = await inviteLink()
   const newAddress = email('riley-new')
   await editMember('Riley Pilot', (form) => form.getByLabel('Email', { exact: true }).fill(newAddress))
@@ -488,7 +542,7 @@ try {
     data: { token: token(beforeAddressChange), passphrase },
   })
   await status(page, 'login', 401, { method: 'POST', data: { email: newAddress, passphrase } })
-  await button(member('Riley Pilot'), 'Reissue invite').click()
+  await button(member('Riley Pilot'), 'Resend invite').click()
   const afterAddressChange = await inviteLink()
   await riley.close()
   const restoredRiley = await accept(afterAddressChange)

@@ -926,9 +926,14 @@
     grid-column: auto;
     grid-row: auto;
     justify-content: flex-start;
+    position: relative;
+  }
+  .work-team-options {
+    position: static;
   }
   .work-team-option-menu {
     left: 0;
     right: auto;
+    max-width: 100%;
   }
 }

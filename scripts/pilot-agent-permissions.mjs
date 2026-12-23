@@ -22,7 +22,7 @@ try {
   assert(await box(add, 'Enable own email drafts').isDisabled())
   await box(add, 'Workflows').check()
   await box(add, 'Enable own email drafts').check()
-  await button(add, 'Add member and create invite').click()
+  await button(add, 'Add member and send invite').click()
   const link = await page.getByLabel('Invite link').inputValue()
   await button(page, 'Done').click()
   const tab = await browser.newPage({ viewport: { width: 390, height: 844 } })

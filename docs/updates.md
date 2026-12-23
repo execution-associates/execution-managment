@@ -1,5 +1,13 @@
 ﻿# Updating an existing CRM
 
+## v0.13.0 Team invitations and individual file sharing
+
+Back up the database and deploy the server and web app together. Apply `0042_invite_delivery.sql` and `0043_file_shares.sql` after `0041_email_campaigns.sql` on Cloudflare. The VM applies them on startup. Neither migration sends invitations or changes file visibility.
+
+**Team** now sends [transactional invitations](mail-setup.md#team-invitations) on add, send and resend. Check your HTTPS `PUBLIC_URL` and Cloudflare Email configuration. API clients that need to create a private link without sending must explicitly pass `manual: true`. An accepted email returns no token.
+
+File owners can [share an individual file](files.md#share-with-people) with selected teammates. Keep both migrations during rollback. Older versions ignore individual shares, so review grants before re-enabling a newer version after a rollback.
+
 ## v0.12.0 Email campaigns
 
 Back up the database and deploy the web app and server together. Apply `0041_email_campaigns.sql` after `0040_contact_lists.sql` on D1. The VM applies it on restart. No lists are changed and the upgrade launches no campaigns. Existing workflows keep their settings.

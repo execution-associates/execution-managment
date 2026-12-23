@@ -34,6 +34,16 @@ Serve the CRM over HTTPS. Allow the manifest, icons and service worker from the 
 
 Sign in on each device, open **Inbox → Mail app → Enable new mail alerts** and grant permission. Send a test while the app is closed. Tapping the notification opens Inbox. Use the same button to disable alerts. Only the generic new mail notice appears on the lock screen. The worker does not cache messages or attachments. Subscriptions are tied to the signed-in session, which lasts seven days. Re-enable alerts after signing in again. Gateways returning 404 or 410 are removed. Push is best effort. Mail delivery does not depend on push success.
 
+## Team invitations
+
+Admins use **Team → Add member and send invite**, **Send invite** or **Resend invite**. The CRM sends to the member's saved outside recovery address when present, otherwise to their work address. If the work inbox lives inside the CRM, verify a personal address first. The optional personal email field on Add member also enables recovery for that account. Administrators manage their own recovery addresses. For an invited admin who cannot access the work inbox, choose **More actions → Create private invite link** and give them the new link privately.
+
+Invitations require the CRM's HTTPS origin in `PUBLIC_URL` and a Cloudflare Email binding or Cloudflare Email REST credentials. The sender is `RECOVERY_FROM`, falling back to `EMAIL_FROM` when unset. Team can use Cloudflare settings saved through the CRM. Transactional invitations are independent of the campaign delivery switch.
+
+Team displays the destination and reports provider acceptance separately from the member accepting the invitation. Provider acceptance does not confirm inbox delivery. If sending is unavailable, fails or cannot be confirmed, the issuing admin gets a single-use link to share privately. An unconfirmed email could still arrive with that same link. Do not post links in chat or tickets.
+
+Invitations expire after 72 hours. Replacing, revoking or changing the personal address invalidates the pending link. Acceptance sets the password and retires prior sessions. The admin-only `POST /api/invites` takes `memberId`. Optional `work` and `destination` must match the server's records. They cannot redirect an invitation. The response contains `delivery`, `destination`, `id` and `expiresAt`. Only manual and fallback responses include a `token`. Pass `manual: true` for link-only delivery.
+
 ## Personal recovery and first sign-in
 
 Set `RECOVERY_FROM` to a verified sender address. The public recovery endpoint uses the server's Cloudflare Email binding or host-provided REST credentials. Settings-only REST credentials are insufficient for this path. `PUBLIC_URL` must match the HTTPS sign-in origin.

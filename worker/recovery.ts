@@ -1,6 +1,6 @@
 import { requireAdmin, checkAttempts, passphraseHash, sessionResponse } from './auth'
 import { mailAddress } from '../src/mail-compose'
-import { routing } from './mail-routes'
+import { externalAddress as external } from './mail-routes'
 import { readWorkspace, type AuthContext, type Env } from './platform'
 import { HttpError, digest, json, newToken, readJsonObject } from './http'
 import { sendMessage } from './providers'
@@ -15,16 +15,6 @@ const configured = (env: Env) =>
   )
 const credential = "coalesce((SELECT salt FROM member_credentials WHERE member_id=?),'')"
 
-async function external(env: Env, address: string, work: string) {
-  const routes = await routing(env)
-  return (
-    !!mailAddress(address) &&
-    ![work.split('@')[1], routes.domain, ...routes.aliases, env.INBOX_SEND_DOMAIN?.toLowerCase()].includes(
-      address.split('@')[1],
-    )
-  )
-}
-
 export async function recoveryAdmin(req: Request, env: Env, auth: AuthContext) {
   requireAdmin(auth)
   if (req.method === 'GET') {
@@ -38,6 +28,8 @@ export async function recoveryAdmin(req: Request, env: Env, auth: AuthContext) {
   if (m.role === 'admin' && m.id !== auth.member.id)
     throw new HttpError(403, 'Administrators manage their own recovery address.')
   const work = clean(m.email)
+  if (input.work !== undefined && input.work !== work)
+    throw new HttpError(409, 'The work address changed. Check the member before saving.')
   const guard =
     'EXISTS(SELECT 1 FROM workspace_state WHERE revision=? AND id=1) AND EXISTS(SELECT 1 FROM member_sessions WHERE token_hash=? AND revoked_at IS NULL AND expires_at>?)'
   const args = [auth.state.revision, auth.sessionHash, new Date().toISOString()]
@@ -77,6 +69,10 @@ export async function recoveryAdmin(req: Request, env: Env, auth: AuthContext) {
   )
     throw new HttpError(409, 'This address is already linked.')
   const results = await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE member_invites SET revoked_at=? WHERE member_id=? AND used_at IS NULL AND revoked_at IS NULL
+       AND coalesce((SELECT personal FROM recovery_addresses WHERE member_id=?),'')<>? AND ` + guard,
+    ).bind(new Date().toISOString(), m.id, m.id, personal, ...args),
     env.DB.prepare('DELETE FROM recovery_grants WHERE member_id=? AND ' + guard).bind(m.id, ...args),
     env.DB.prepare('DELETE FROM recovery_addresses WHERE member_id=? AND ' + guard).bind(m.id, ...args),
     ...(personal
@@ -87,7 +83,7 @@ export async function recoveryAdmin(req: Request, env: Env, auth: AuthContext) {
         ]
       : []),
   ])
-  if (personal && !results[2]?.meta.changes)
+  if (personal && !results[3]?.meta.changes)
     throw new HttpError(409, 'Reload and try saving the recovery address again.')
   return json({ ok: true })
 }

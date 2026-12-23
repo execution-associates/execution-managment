@@ -132,6 +132,7 @@ export async function uploadFile(request: Request, env: Env, auth: AuthContext) 
 }
 
 interface StoredFile {
+  sharing: string | null
   blob_id: string | null
   revision: number
   name: string
@@ -141,7 +142,8 @@ interface StoredFile {
 
 async function storedFile(env: Env, id: string, ownerId: string, expectedRevision: number) {
   const file = await env.DB.prepare(
-    `SELECT blob_id, name, media_type, size, (SELECT revision FROM workspace_state WHERE id=1) AS revision
+    `SELECT blob_id, name, media_type, size, (SELECT revision FROM workspace_state WHERE id=1) AS revision,
+     (SELECT version FROM file_shares WHERE file_id=workspace_files.id LIMIT 1) AS sharing
      FROM workspace_files WHERE id = ? AND owner_id = ?`,
   )
     .bind(id, ownerId)
@@ -164,8 +166,10 @@ async function discardStaged(env: Env, blobId: string) {
 
 // A new blob is allocated on every edit. Bind the editor to that exact version
 // and sharing scope without invalidating its work for unrelated CRM changes.
-function fileVersion(file: FileEntry, blobId: string) {
-  return digest(JSON.stringify([file.id, blobId, file.name, file.ownerId, file.shared]))
+function fileVersion(file: FileEntry, blobId: string, sharing?: string | null) {
+  return digest(
+    JSON.stringify([file.id, blobId, file.name, file.ownerId, file.shared, ...(sharing ? [sharing] : [])]),
+  )
 }
 const replacementConflict = 'This file or workspace changed. Reopen the file or choose Save a copy.'
 const attachmentConflict =
@@ -216,7 +220,10 @@ export async function replaceFile(request: Request, env: Env, auth: AuthContext,
   if (!upload.name.toLowerCase().endsWith('.' + kind) || upload.type !== officeMime[kind])
     throw new HttpError(415, 'Save changes in the original file format.')
   const current = await storedFile(env, id, member.id, state.revision)
-  if (expectedVersion !== null && expectedVersion !== (await fileVersion(file, current.blob_id ?? id)))
+  if (
+    expectedVersion !== null &&
+    expectedVersion !== (await fileVersion(file, current.blob_id ?? id, current.sharing))
+  )
     throw new HttpError(409, replacementConflict)
   if (current.media_type !== file.type || current.name !== file.name || current.size !== file.size)
     throw new HttpError(409, replacementConflict)
@@ -251,7 +258,11 @@ export async function replaceFile(request: Request, env: Env, auth: AuthContext,
       ],
     })
     if (!next) throw new HttpError(409, (await attached(env, id)) ? attachmentConflict : replacementConflict)
-    return json({ file: updated, fileVersion: await fileVersion(updated, blobId), ...snapshot(next, member) })
+    return json({
+      file: current.sharing ? { ...updated, limited: true } : updated,
+      fileVersion: await fileVersion(updated, blobId, current.sharing),
+      ...snapshot(next, member),
+    })
   } catch (error) {
     // A lost acknowledgement might still have committed the switch.
     await discardStaged(env, blobId)
@@ -285,11 +296,10 @@ const inlineTypes = new Set([
 export async function downloadFile(request: Request, env: Env, auth: AuthContext, id: string) {
   const { member } = auth
   const entry = await driveEntry(env, auth, id)
-  const visible = canAccess(member, 'Files') && entry && (entry.shared || entry.ownerId === member.id)
   const mail =
     canAccess(member, 'Inbox') &&
     (await env.DB.prepare('SELECT id FROM mailbox WHERE member_id=? AND id=?').bind(member.id, id).first())
-  if (!visible && !mail) throw new HttpError(404, 'File not found.')
+  if (!entry && !mail) throw new HttpError(404, 'File not found.')
   const file = await storedFile(env, id, entry?.ownerId ?? member.id, auth.state.revision)
   const range = fileRange(request.headers.get('Range'), file.size)
   if (range === null)
@@ -314,8 +324,8 @@ export async function downloadFile(request: Request, env: Env, auth: AuthContext
     'Accept-Ranges': 'bytes',
     'X-Workspace-Revision': String(auth.state.revision),
   })
-  if (visible && entry.ownerId === member.id)
-    headers.set('X-File-Version', await fileVersion(entry, file.blob_id ?? id))
+  if (entry && entry.ownerId === member.id)
+    headers.set('X-File-Version', await fileVersion(entry, file.blob_id ?? id, file.sharing))
   if (range)
     headers.set('Content-Range', `bytes ${range.offset}-${range.offset + range.length - 1}/${file.size}`)
   const status = range ? 206 : 200

@@ -19,6 +19,7 @@ import { api, Avatar, CopyButton, Modal, PageHeader, sections } from './ui'
 import './modules/work.css'
 
 interface Invitation {
+  delivery?: Delivery
   id: string
   memberId: string
   createdAt: string
@@ -27,9 +28,23 @@ interface Invitation {
   revokedAt?: string | null
 }
 
+const deliveryMessages = {
+  accepted: 'Cloudflare accepted the invitation for sending. Inbox delivery is not confirmed.',
+  failed: 'Cloudflare rejected the invitation. Check your sender and sending limits.',
+  unknown: 'Email handoff is unconfirmed. The message may still arrive.',
+  configuration: 'Email was not sent. Configure Cloudflare Email and a verified sender.',
+  origin: 'Email was not sent. Set PUBLIC_URL to the HTTPS address of this CRM.',
+  address: 'Email was not sent. Check the work and personal addresses in Sign-in and recovery.',
+  manual: 'Private link created. No email was sent.',
+  simulated: 'Demo only. No email was sent.',
+}
+type Delivery = keyof typeof deliveryMessages
 interface InvitationResult {
   id: string
-  token: string
+  token?: string
+  origin?: string
+  delivery: Delivery
+  destination: string
   expiresAt: string
 }
 
@@ -84,7 +99,14 @@ export default function Team({ data, me, save, notify, demo }: PageProps) {
   const [query, setQuery] = useState('')
   const [draft, setDraft] = useState<Member | null>(null)
   const [invites, setInvites] = useState<Invitation[]>([])
-  const [newInvite, setNewInvite] = useState<{ member: Member; url: string; expiresAt: string } | null>(null)
+  const [addresses, setAddresses] = useState<{ id: string; work: string; personal: string }[]>([])
+  const [newInvite, setNewInvite] = useState<{
+    member: Member
+    url: string
+    expiresAt: string
+    delivery: Delivery
+    destination: string
+  } | null>(null)
   const [confirm, setConfirm] = useState<ConfirmAction | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -92,9 +114,12 @@ export default function Team({ data, me, save, notify, demo }: PageProps) {
   useEffect(() => {
     if (demo || me.role !== 'admin' || busy) return
     let current = true
-    void api<{ invites: Invitation[] }>('invites')
+    void api<{ invites: Invitation[]; addresses?: typeof addresses }>('invites')
       .then((result) => {
-        if (current) setInvites(result.invites)
+        if (current) {
+          setInvites(result.invites)
+          setAddresses(result.addresses ?? [])
+        }
       })
       .catch(() => {
         if (current) setError('Invite activity could not be loaded. Refresh the page to try again.')
@@ -122,12 +147,29 @@ export default function Team({ data, me, save, notify, demo }: PageProps) {
   )
   const editing = !!draft && data.members.some((member) => member.id === draft.id)
 
-  async function issue(member: Member) {
+  function destinationFor(member: Member) {
+    const work = member.email.trim().toLowerCase()
+    return addresses.find((a) => a.id === member.id && a.work === work)?.personal || work
+  }
+
+  async function issue(member: Member, manual = false, destination = destinationFor(member)) {
     const now = new Date()
-    const response = demo
-      ? { id: newId(), token: '', expiresAt: new Date(now.getTime() + 72 * 60 * 60 * 1000).toISOString() }
-      : await api<InvitationResult>('invites', { memberId: member.id })
+    const response: InvitationResult = demo
+      ? {
+          id: newId(),
+          destination,
+          delivery: 'simulated',
+          expiresAt: new Date(now.getTime() + 72 * 60 * 60 * 1000).toISOString(),
+        }
+      : await api<InvitationResult>('invites', {
+          memberId: member.id,
+          work: member.email.trim().toLowerCase(),
+          destination,
+          manual,
+        })
+    const delivery = response.delivery ?? 'manual'
     const created: Invitation = {
+      delivery,
       id: response.id,
       memberId: member.id,
       createdAt: now.toISOString(),
@@ -142,17 +184,26 @@ export default function Team({ data, me, save, notify, demo }: PageProps) {
       ),
     ])
     const url = response.token
-      ? new URL('/#invite=' + encodeURIComponent(response.token), window.location.origin).toString()
+      ? new URL(
+          '/#invite=' + encodeURIComponent(response.token),
+          response.origin || window.location.origin,
+        ).toString()
       : ''
-    setNewInvite({ member, url, expiresAt: response.expiresAt })
+    setNewInvite({
+      member,
+      url,
+      expiresAt: response.expiresAt,
+      delivery,
+      destination: response.destination ?? destination,
+    })
   }
 
-  async function issueInvite(member: Member) {
+  async function issueInvite(member: Member, manual = false) {
     if (busy) return
     setBusy(true)
     setError('')
     try {
-      await issue(member)
+      await issue(member, manual)
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'The invitation could not be created.')
     } finally {
@@ -169,6 +220,18 @@ export default function Team({ data, me, save, notify, demo }: PageProps) {
       .trim()
       .toLowerCase()
     const quotaGB = Number(fields.get('quotaGB'))
+    const personal = String(fields.get('personal') ?? '')
+      .trim()
+      .toLowerCase()
+    if (
+      personal &&
+      (personal.split('@')[1] === email.split('@')[1] ||
+        data.members.some((m) => m.email.trim().toLowerCase() === personal) ||
+        addresses.some((a) => a.personal === personal))
+    ) {
+      setError('Use a unique personal email outside the work domain.')
+      return
+    }
     if (!name || !Number.isFinite(quotaGB) || quotaGB < 0) {
       setError('Enter a name and a storage quota of zero GiB or more.')
       return
@@ -205,7 +268,21 @@ export default function Team({ data, me, save, notify, demo }: PageProps) {
       if (await save({ members: updated }, editing ? 'Member updated' : 'Member added')) {
         setDraft(null)
         setQuery('')
-        if (!editing) await issue(next)
+        if (!editing) {
+          if (personal && !demo) {
+            try {
+              await api('mail/recovery', { action: 'address', id: next.id, work: email, personal })
+            } catch (failure) {
+              setError(
+                'Member added. No invitation sent. ' +
+                  (failure instanceof Error ? failure.message : 'Personal email could not be saved.') +
+                  ' Check Settings → Mail → Sign-in and recovery before sending.',
+              )
+              return
+            }
+          }
+          await issue(next, false, personal || email)
+        }
       }
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'The invitation could not be created.')
@@ -338,6 +415,9 @@ export default function Team({ data, me, save, notify, demo }: PageProps) {
                       {member.id === me.id && <span className="work-muted work-micro"> · You</span>}
                     </h2>
                     {member.email && <p className="work-muted work-small work-prewrap">{member.email}</p>}
+                    {canInvite && destinationFor(member) !== member.email && (
+                      <p className="work-small work-prewrap">Invites go to {destinationFor(member)}</p>
+                    )}
                   </div>
                 </div>
                 <div className="work-team-access">
@@ -354,6 +434,15 @@ export default function Team({ data, me, save, notify, demo }: PageProps) {
                       {member.active ? 'Active' : 'Suspended'}
                     </span>
                     {invitation && <span className="work-badge">{inviteStatus(invitation)}</span>}
+                    {pending(invitation) && invitation?.delivery && (
+                      <span className="work-badge" title={deliveryMessages[invitation.delivery]}>
+                        {invitation.delivery === 'accepted'
+                          ? 'Email accepted by Cloudflare'
+                          : invitation.delivery === 'unknown'
+                            ? 'Handoff unconfirmed'
+                            : 'Email not sent'}
+                      </span>
+                    )}
                   </div>
                   <span className="work-small work-muted work-inline">
                     <HardDrive size={13} aria-hidden="true" /> {member.quotaGB.toLocaleString()} GiB ·{' '}
@@ -371,7 +460,7 @@ export default function Team({ data, me, save, notify, demo }: PageProps) {
                 <div className="work-inline work-inline-wrap work-team-actions">
                   {canInvite && (
                     <button className="work-button" disabled={busy} onClick={() => void issueInvite(member)}>
-                      <KeyRound size={14} /> {invitation ? 'Reissue invite' : 'Create invite'}
+                      <Mail size={14} /> {invitation ? 'Resend invite' : 'Send invite'}
                     </button>
                   )}
                   <button
@@ -382,7 +471,7 @@ export default function Team({ data, me, save, notify, demo }: PageProps) {
                   >
                     <Pencil size={15} />
                   </button>
-                  <details className="work-team-options">
+                  <details className="work-team-options" name="team-member-actions">
                     <summary
                       className="work-icon-button"
                       title="More actions"
@@ -390,7 +479,30 @@ export default function Team({ data, me, save, notify, demo }: PageProps) {
                     >
                       <Ellipsis size={16} aria-hidden="true" />
                     </summary>
-                    <div className="work-team-option-menu">
+                    <div
+                      className="work-team-option-menu"
+                      onClick={(e) => {
+                        if ((e.target as Element).closest('button'))
+                          e.currentTarget.closest('details')?.removeAttribute('open')
+                      }}
+                    >
+                      {canInvite && (
+                        <button
+                          className="work-text-button"
+                          disabled={busy}
+                          onClick={() => {
+                            if (
+                              !pending(invitation) ||
+                              window.confirm(
+                                'Replace the pending invitation with a private link? The old link will stop working.',
+                              )
+                            )
+                              void issueInvite(member, true)
+                          }}
+                        >
+                          <KeyRound size={14} /> Create private invite link
+                        </button>
+                      )}
                       {member.active ? (
                         !primary && (
                           <button
@@ -478,6 +590,28 @@ export default function Team({ data, me, save, notify, demo }: PageProps) {
                   required={draft.id !== primaryAdminId}
                 />
               </label>
+              {!editing && draft.role !== 'admin' && !demo && (
+                <div className="span-2">
+                  <label className="field">
+                    Personal email for invitations and recovery (optional)
+                    <input
+                      name="personal"
+                      type="email"
+                      autoComplete="off"
+                      placeholder="An inbox they can already open"
+                    />
+                  </label>
+                  <p className="work-small work-muted">
+                    Verify this address with the member. It receives sign-in and reset links. Leave it blank
+                    to invite them at their work email.
+                  </p>
+                </div>
+              )}
+              {!editing && draft.role === 'admin' && (
+                <p className="work-small work-muted span-2">
+                  The invitation goes to the work email. Administrators set their own recovery address.
+                </p>
+              )}
               {editing && draft.id !== primaryAdminId && (
                 <p className="work-small work-muted span-2">
                   {draft.id === me.id
@@ -555,7 +689,7 @@ export default function Team({ data, me, save, notify, demo }: PageProps) {
                 Cancel
               </button>
               <button className="btn primary" type="submit" disabled={busy}>
-                {busy ? 'Saving…' : editing ? 'Save changes' : 'Add member and create invite'}
+                {busy ? 'Saving…' : editing ? 'Save changes' : 'Add member and send invite'}
               </button>
             </div>
           </form>
@@ -563,19 +697,32 @@ export default function Team({ data, me, save, notify, demo }: PageProps) {
       )}
 
       {newInvite && (
-        <Modal title="Invitation created" onClose={() => setNewInvite(null)}>
+        <Modal
+          title={
+            newInvite.delivery === 'accepted'
+              ? 'Invitation submitted'
+              : newInvite.delivery === 'unknown'
+                ? 'Check invitation delivery'
+                : 'Invitation created'
+          }
+          onClose={() => setNewInvite(null)}
+        >
           <div className="work-project-detail">
-            <p className="work-small">
-              {newInvite.url ? (
-                <>
-                  Share this one-time sign-in link privately with <strong>{newInvite.member.name}</strong>.
-                </>
-              ) : (
-                <>
-                  Invitation creation was simulated for <strong>{newInvite.member.name}</strong>.
-                </>
-              )}
+            <p className="work-small work-prewrap">
+              {newInvite.member.name} · <strong>{newInvite.destination}</strong>
             </p>
+            <p role="status">{deliveryMessages[newInvite.delivery]}</p>
+            {newInvite.url && (
+              <p className="work-small">
+                Share this one-time link privately with the member. It is shown only here.
+              </p>
+            )}
+            {newInvite.delivery === 'accepted' && (
+              <p className="work-small">
+                If they cannot open that inbox, use More actions → Create private invite link. This replaces
+                the emailed link.
+              </p>
+            )}
             {newInvite.url && (
               <label className="field">
                 Invite link
