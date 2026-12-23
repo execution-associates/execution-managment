@@ -1,5 +1,11 @@
 ﻿# Updating an existing CRM
 
+## v0.12.0 Email campaigns
+
+Back up the database and deploy the web app and server together. Apply `0041_email_campaigns.sql` after `0040_contact_lists.sql` on D1. The VM applies it on restart. No lists are changed and the upgrade launches no campaigns. Existing workflows keep their settings.
+
+Open **Contacts → Filter by list → Start campaign**, or **Email campaigns** in Inbox or Workflows. Review [campaign permissions, sending limits and unsubscribe settings](workflows.md#email-campaigns) before enabling delivery. Pause active campaigns before rolling back. An older server cannot process the queue and overdue emails could resume after a later upgrade.
+
 ## v0.11.0 Contact uploads and guided transfers
 
 Deploy the web assets and server together. No new migrations or secrets are required after v0.10.0. Resume existing transfers through **Contacts → Import from CRM**. Use **Upload CSV** for a separate spreadsheet import. [See the guide](import.md) for label placement, sample checks and MCP field mapping.

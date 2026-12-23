@@ -316,7 +316,7 @@ async function unsubscribeKey(secret: string): Promise<CryptoKey> {
   ])
 }
 
-async function unsubscribeUrl(
+export async function unsubscribeUrl(
   env: AutomationEnv,
   channel: ContactChannel,
   recipient: string,

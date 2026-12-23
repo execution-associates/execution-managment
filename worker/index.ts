@@ -10,6 +10,7 @@ import { prepareMonthlyDrafts } from './recurring'
 import { financeRoute } from './finance'
 import { memberMcpRoute } from './member-mcp'
 import { contactLists } from './contact-lists'
+import { campaigns, dispatchCampaigns } from './campaigns'
 import { crmRoute } from './crm'
 import { updateRoute } from './update-check'
 import { importRoute } from './import'
@@ -240,6 +241,7 @@ async function api(request: Request, env: Env, pathname: string, ctx?: Execution
   if (pathname === '/api/import') return importRoute(request, env, auth)
   if (pathname === '/api/import/source') return importSourceRoute(request, env, auth)
   if (pathname === '/api/contact-lists') return contactLists(request, env, auth)
+  if (pathname === '/api/campaigns') return campaigns(request, env, auth)
   const record = pathname.match(/^\/api\/(contacts|deals)(?:\/([\w.-]{1,100}))?$/)
   if (record) return crmRoute(request, env, auth, record[1] === 'contacts' ? 'contacts' : 'deals', record[2])
   if (pathname === '/api/voice') return voiceAdmin(request, env, auth)
@@ -308,6 +310,7 @@ export async function runScheduled(env: Env) {
   if (state)
     jobs.push(
       prepareMonthlyDrafts(env),
+      dispatchCampaigns(env),
       pruneVoice(env),
       dispatchSupport(env),
       dispatchAutomation(env, state.workspace, {

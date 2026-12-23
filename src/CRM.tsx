@@ -1,4 +1,5 @@
 import ContactFilters from './ContactFilters'
+import CampaignButton from './CampaignButton'
 import { contactPasses, emptyFilters, usable, type Criteria } from './contact-filters'
 import { loadCheckpoint } from './import-csv'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -477,6 +478,11 @@ export function Contacts(
       )}
       <div className="card table-card">
         <ContactFilters
+          campaign={
+            !selected.length && (
+              <CampaignButton me={me} demo={demo} filters={filters} disabled={incomplete} />
+            )
+          }
           criteria={filters}
           change={change}
           rows={data.contacts}

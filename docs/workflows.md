@@ -13,6 +13,25 @@ A delayed message about a deal is also rechecked against the deal when it is due
 
 For example, a "still thinking it over?" email set for 3 days after a deal enters Proposal is not sent if the deal moved to Won in the meantime. The **Delivery log** shows the reason. The subject and body are written when the message is queued, so later edits to the rule text or to the contact's or deal's name do not change a queued message. Apply `0018_workflow_deal_recheck.sql` for this check. Messages queued before that migration are rechecked from their trigger. If the worker cannot tell which deal or stage an older message was for, it sends a message without a stage filter and skips one with a stage filter or a stage-change trigger.
 
+## Email campaigns
+
+1. In **Contacts**, pick a manual, smart or imported list. For checked rows, use **New list** to save the selection. You can refine a list with search and additional AND/OR filters.
+2. Choose **Start campaign** beside the results count. You can also choose **Email campaigns → New campaign** in Inbox or Workflows. On a phone open the Inbox folder menu.
+3. Choose the sending provider and write a subject and plain-text message. Campaigns use the configured workflow sender, separate from your personal Inbox identity and signature. Personalize with `{{firstName}}`, `{{name}}` or `{{company}}`. Use **Add drip email** to add up to nine follow-ups. Each delay starts when the provider accepts that person's previous email.
+4. Choose an optional start time in your device's time zone. **Save & review** stores a draft and fixes the audience. It includes matching contacts with email consent and a plausible email address, once per normalized address. Counts cover the whole database before opt-outs and final address validation. Preview values are fictional. Editing and reviewing again rebuilds the audience.
+5. Approve the audience and messages, then launch or schedule. A blank start time means the next delivery run. New list members do not join a running campaign. Each send rechecks the creator's permissions, membership, filters, address, consent and shared workflow opt-outs. A contact who no longer qualifies skips the remaining emails. Replies do not stop this sequence.
+6. Open **Email campaigns** to review progress, pause, resume or cancel. A request already in flight can finish. Accepted counts provider acknowledgments across steps. An ambiguous response stops that recipient and pauses the campaign for review. Stale sending attempts become unknown after ten minutes. Unknown and failed emails never retry automatically. Check the provider log before deciding whether to contact someone again.
+
+Administrators and managers with both Contacts and Workflows can start campaigns. Managers see their own campaigns. Administrators can view and stop other creators' campaigns. Only the creator can edit, launch or resume. The queue clears addresses when a recipient finishes the sequence or stops qualifying. Delete unused drafts to remove their saved audience.
+
+### Delivery setup
+
+Configure Cloudflare Email, Resend or Gmail for workflow sending. Set `AUTOMATION_PUBLIC_URL` to the public HTTPS CRM origin and `AUTOMATION_UNSUBSCRIBE_SECRET` to a dedicated, stable random secret. Keep `/api/unsubscribe` reachable by recipients. Each email includes a signed unsubscribe link. Cloudflare and Resend also receive one-click headers.
+
+Set `AUTOMATION_SEND_ENABLED=true` only when ready to enable workflow and campaign delivery. With delivery off you can review drafts. Active campaigns wait while this switch is off. To keep a specific campaign stopped after re-enabling delivery, pause it.
+
+The standard timer runs every minute. `CAMPAIGN_BATCH_SIZE` sets a shared limit of 1–75 recipients per run, default 10. At 10 per minute, 50,000 recipients take at least 83 hours and 20 minutes for one email if all qualify. Factor in your provider's daily quota, database writes, Worker limits and other active campaigns before changing this setting. A provider rate limit pauses the campaign. Resume after the limit clears.
+
 ## Visual builder
 
 **Workflows → Visual builder** draws a follow-up as one flow: a trigger at the top, one column for each branch, and an ordered sequence of message steps in each column. Managers and administrators can build flows. Members can open a flow to view and test it.

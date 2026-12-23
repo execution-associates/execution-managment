@@ -47,7 +47,7 @@ export default {
         return await oauthCallback(request, await withCredentials(env))
       const needsProviders =
         path === '/mcp' ||
-        /^\/api\/(?:providers|checkout|stripe|integrations|mail|assistant|support|voice)(?:\/|$)/.test(
+        /^\/api\/(?:providers|checkout|stripe|integrations|mail|assistant|support|voice|campaigns)(?:\/|$)/.test(
           path,
         ) ||
         (path === twilioPath && env.TWILIO_AUTH_TOKEN && env.TWILIO_INBOX_EMAIL)
