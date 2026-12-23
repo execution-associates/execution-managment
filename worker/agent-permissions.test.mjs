@@ -514,6 +514,15 @@ it('keeps write responses minimal, mail personal, automation paused and removes 
   expect(fetch).not.toHaveBeenCalled()
 })
 
+it('requires a separate task grant before reporting project health', async () => {
+  const user = await create('Mira')
+  await edit((w) => w.members[1].access.push('Projects'))
+  await allow('Mira', ['list_projects'])
+  const key = await issue(user)
+  expect(await run(key, 'list_projects')).toEqual([])
+  await expect(run(key, 'list_projects', { asOf: '2027-01-01' })).rejects.toThrow(/task read access/)
+})
+
 it('scopes deals, tasks and events to member ownership and blocks alternate assignees', async () => {
   const user = await create('Mira')
   await edit((w) => {
@@ -566,6 +575,21 @@ it('scopes deals, tasks and events to member ownership and blocks alternate assi
     run(key, 'create_task', { projectId: 'Mira', assigneeId: ownerId, title: 'assign' }),
   ).rejects.toThrow()
   const task = await run(key, 'create_task', { projectId: 'Mira', title: 'write' })
+  await edit((w) => {
+    w.tasks.push({ ...w.tasks[0], id: 'private-step', title: 'Internal review', assigneeId: ownerId })
+    w.tasks[0].dependsOn = ['private-step']
+  })
+  const visibleTasks = await run(key, 'list_tasks')
+  const health = await run(key, 'list_projects', { asOf: '2027-01-01' })
+  expect(health[0]).toMatchObject({ scope: 'assigned work', waiting: 1, percent: 0 })
+  expect(JSON.stringify(health)).not.toMatch(/private-step|Internal review/)
+  await expect(run(key, 'list_projects', { asOf: '2027-02-30' })).rejects.toThrow()
+  expect(visibleTasks[0].waitingOnTeam).toBe(true)
+  expect(JSON.stringify(visibleTasks)).not.toMatch(/private-step|Internal review/)
+  await expect(run(key, 'set_task_done', { id: task.id, done: true })).rejects.toThrow()
+  await edit((w) => {
+    w.tasks.find((t) => t.id === 'private-step').done = true
+  })
   await run(key, 'set_task_done', { id: task.id, done: true })
   expect((await run(key, 'list_tasks'))[0].done).toBe(true)
   await run(key, 'create_event', {

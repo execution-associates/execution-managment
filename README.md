@@ -46,6 +46,8 @@ Use the menu layout button beside the sun or moon to switch between top navigati
 
 ## Connect accounts from the workspace
 
+[Projects](docs/projects.md) shows the next milestone, schedule health and who can move blocked work forward. Link prerequisites, record outside approvals and use **Waiting on me** to find handoffs. Your connected assistant can read the same status with project and task permissions.
+
 Admins can reopen setup from Overview while the workspace has no pipeline. Settings → General keeps the setup shortcut available after that.
 
 - **Calendar → Connect Zoom** lets each host [connect their own account](docs/zoom.md), add a Zoom meeting to an event, copy its participant link, reschedule or cancel it. Works on Cloudflare and VM installations.

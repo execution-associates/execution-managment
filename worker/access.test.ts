@@ -94,6 +94,29 @@ const put = (current: Workspace, as: Member, edit: (visible: Workspace) => Parti
   return mergeScopedWorkspace(current, { ...visible, ...edit(visible) }, as)
 }
 
+it('redacts private work in both directions and keeps hidden prerequisites on ordinary edits', () => {
+  const ws = fixture()
+  ws.tasks.push({ ...ws.tasks[0], id: 'mine', title: 'Proof', assigneeId: 'm1', dependsOn: ['t1'] })
+  const view = scopeWorkspace(ws, m1)
+  expect(view.tasks).toHaveLength(1)
+  expect(view.tasks[0].waitingOnTeam).toBe(true)
+  expect(JSON.stringify(view.tasks)).not.toMatch(/Hidden|t1/)
+  expect(scopeWorkspace(ws, m2).tasks[0].blockingTeam).toBe(true)
+  const update = (changes: object) => put(ws, m1, (v) => ({ tasks: [{ ...v.tasks[0], ...changes }] }))
+  expect(update({ title: 'Final proof' }).tasks.find((t) => t.id === 'mine')).toMatchObject({
+    dependsOn: ['t1'],
+    title: 'Final proof',
+  })
+  expect(() => update({ done: true })).toThrow(/prerequisites/)
+  expect(() => update({ waitingOnTeam: undefined })).toThrow(/read-only/)
+  expect(() => update({ dependsOn: ['t1'] })).toThrow(/manager/)
+  expect(() => update({ blocker: { ownerId: 'missing', reason: 'Need review' } })).toThrow(/active teammate/)
+  const released = put(ws, m2, (v) => ({ tasks: [{ ...v.tasks[0], done: true }] }))
+  expect(scopeWorkspace(released, m1).tasks[0].waitingOnTeam).toBeUndefined()
+  expect(JSON.stringify(released.tasks)).not.toMatch(/blockingTeam|waitingOnTeam/)
+  expect(() => put(ws, m2, () => ({ tasks: [] }))).toThrow(/Unlink/)
+})
+
 describe('workspace reference integrity', () => {
   it('refuses a member deleting a contact that another member’s deal uses', () => {
     expect(() => put(fixture(), m1, (v) => ({ contacts: v.contacts.filter((c) => c.id !== 'c1') }))).toThrow(

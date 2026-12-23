@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import {
   CalendarDays,
   CheckCircle2,
@@ -15,20 +15,10 @@ import {
 import { newId, type PageProps, type Project, type Task } from '../model'
 import { useDealPicker } from '../deal-picker'
 import { searchDestination } from '../workspace-search'
-import { Modal, PageHeader } from '../ui'
+import { Modal, PageHeader, dayKey } from '../ui'
+import { projectPlans, byDeadline, planProblem, waiting } from '../project-health'
+import { dateLabel, ProjectSignals, TaskPlanning, TaskLinks } from './ProjectSignals'
 import './work.css'
-
-const displayDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
-
-function dateLabel(value: string) {
-  const date = new Date(value + 'T00:00:00')
-  return Number.isNaN(date.getTime()) ? value : displayDate.format(date)
-}
-
-function progress(tasks: Task[]) {
-  const complete = tasks.filter((task) => task.done).length
-  return { complete, percent: tasks.length ? Math.round((complete / tasks.length) * 100) : 0 }
-}
 
 type Editor = { type: 'project'; value: Project } | { type: 'task'; value: Task }
 
@@ -46,6 +36,7 @@ export default function Projects({
   openId,
   demo,
   dealTotals,
+  notify,
 }: PageProps & { openId?: string }) {
   const [selectedId, setSelectedId] = useState(() =>
     openId?.startsWith('task:')
@@ -56,21 +47,54 @@ export default function Projects({
   const [editor, setEditor] = useState<Editor | null>(null)
   const [pendingDelete, setPendingDelete] = useState<Editor | null>(null)
   const [working, setWorking] = useState(false)
+  const [filter, setFilter] = useState('All projects')
+  const [problem, setProblem] = useState('')
+  const [today, setToday] = useState(() => dayKey(new Date()))
+  useEffect(() => {
+    const timer = setInterval(() => setToday(dayKey(new Date())), 60000)
+    return () => clearInterval(timer)
+  }, [])
+  useEffect(() => setProblem(''), [editor])
 
   const picker = useDealPicker({ data, demo, dealTotals }, editor?.type === 'project')
   const team = me.role !== 'member'
   const members = data.members.filter((member) => member.active)
   const query = search.trim().toLowerCase()
-  const projects = data.projects.filter((project) => {
+  const names = new Map(data.members.map((m) => [m.id, m.name]))
+  const person = (id: string) => names.get(id) ?? 'Unassigned'
+  const plans = projectPlans(data.projects, data.tasks, today, !team)
+  type Plan = (typeof plans)[number]
+  const filters: Record<string, (p: Plan) => boolean> = {
+    'All projects': () => true,
+    'Needs attention': (p) => p.status === 'Off track' || p.status === 'At risk',
+    'Waiting on me': (p) =>
+      p.tasks.some(
+        (t) =>
+          !t.done &&
+          (t.blocker?.ownerId === me.id ||
+            (t.assigneeId === me.id && (p.blocking.has(t.id) || t.blockingTeam))),
+      ),
+    Blocked: (p) => p.blocked.some((t) => t.blocker),
+    Waiting: (p) => !!p.blocked.length,
+    Overdue: (p) => !!p.overdue.length || p.status === 'Off track',
+  }
+  const projects = plans.filter((p) => {
+    if (!filters[filter](p)) return false
+    const project = p.project
     const owner = data.members.find((member) => member.id === project.ownerId)?.name || ''
     const deal = data.deals.find((item) => project.dealId === item.id)?.title || ''
-    return [project.name, project.description, owner, deal].some((value) =>
-      value.toLowerCase().includes(query),
+    return (
+      p.tasks.some((t) =>
+        [t.title, person(t.assigneeId), t.blocker?.reason, t.blocker && person(t.blocker.ownerId)].some((v) =>
+          v?.toLowerCase().includes(query),
+        ),
+      ) ||
+      [project.name, project.description, owner, deal].some((value) => value.toLowerCase().includes(query))
     )
   })
-  const project = projects.find((item) => item.id === selectedId) ?? projects[0]
-  const tasks = project ? data.tasks.filter((task) => task.projectId === project.id) : []
-  const completion = progress(tasks)
+  const completion = projects.find((item) => item.project.id === selectedId) ?? projects[0]
+  const project = completion?.project
+  const tasks = completion?.tasks ?? []
   const deal = project && data.deals.find((item) => item.id === project.dealId)
   const owner = project && data.members.find((member) => member.id === project.ownerId)
   const canManageProject = !!project && (team || project.ownerId === me.id)
@@ -118,6 +142,7 @@ export default function Projects({
         if (next.name && (await save({ projects: upsert(data.projects, next) }, 'Project saved'))) {
           setSelectedId(next.id)
           setSearch('')
+          setFilter('All projects')
           setEditor(null)
         }
       } else {
@@ -128,6 +153,16 @@ export default function Projects({
           due: value('due'),
           done: fields.has('done'),
         }
+        const deps = fields.getAll('dependsOn').map(String)
+        if (deps.length) next.dependsOn = deps
+        else delete next.dependsOn
+        if (fields.has('blocked')) {
+          if (!value('reason')) return setProblem('Describe what needs to happen.')
+          next.blocker = { reason: value('reason'), ownerId: value('followUp') || next.assigneeId }
+          if (!next.blocker.ownerId) return setProblem('Choose someone to follow up.')
+        } else delete next.blocker
+        const issue = planProblem(upsert(tasks, next))
+        if (issue) return setProblem(issue)
         if (
           next.title &&
           (await save({ tasks: upsert(data.tasks, next) }, next.milestone ? 'Milestone saved' : 'Task saved'))
@@ -142,6 +177,8 @@ export default function Projects({
 
   async function toggle(task: Task) {
     if (working) return
+    const issue = planProblem(upsert(tasks, { ...task, done: !task.done }))
+    if (issue) return notify(issue)
     setWorking(true)
     try {
       await save(
@@ -174,9 +211,7 @@ export default function Projects({
   }
 
   function taskList(milestone: boolean) {
-    const matching = tasks
-      .filter((task) => task.milestone === milestone)
-      .sort((a, b) => Number(a.done) - Number(b.done) || (a.due || '9999').localeCompare(b.due || '9999'))
+    const matching = tasks.filter((task) => task.milestone === milestone).sort(byDeadline)
     const Icon = milestone ? Flag : CheckCircle2
     const itemName = milestone ? 'milestone' : 'task'
 
@@ -200,9 +235,12 @@ export default function Projects({
             matching.map((task) => {
               const assignee = data.members.find((member) => member.id === task.assigneeId)
               const editable = canEditTask(task)
+              const held = waiting(task, completion.byId)
               return (
                 <div
                   key={task.id}
+                  id={'project-task-' + task.id}
+                  tabIndex={-1}
                   className="work-task"
                   data-complete={task.done}
                   {...searchDestination(openId === 'task:' + task.id)}
@@ -211,8 +249,14 @@ export default function Projects({
                     className="work-task-check"
                     aria-label={task.title + ' completion'}
                     aria-pressed={task.done}
-                    title={task.done ? 'Reopen ' + itemName : 'Complete ' + itemName}
-                    disabled={!editable || working}
+                    title={
+                      held
+                        ? 'Resolve blockers first'
+                        : task.done
+                          ? 'Reopen ' + itemName
+                          : 'Complete ' + itemName
+                    }
+                    disabled={!editable || working || held}
                     onClick={() => void toggle(task)}
                   >
                     {task.done ? <CheckCircle2 size={19} /> : <Circle size={19} />}
@@ -221,13 +265,37 @@ export default function Projects({
                     <div className="work-task-title">{task.title}</div>
                     <div className="work-task-meta work-muted work-micro">
                       {assignee && <span>{assignee.name}</span>}
-                      {task.due && <span>Due {dateLabel(task.due)}</span>}
+                      {task.due && (
+                        <span className={!task.done && task.due < today ? 'task-hold' : ''}>
+                          {!task.done && task.due < today ? 'Overdue · ' : 'Due '}
+                          {dateLabel(task.due)}
+                        </span>
+                      )}
+                      {held && (
+                        <span className="work-badge" data-tone="brass">
+                          {task.blocker ? 'Blocked' : 'Waiting'}
+                        </span>
+                      )}
                       {task.done && (
                         <span className="work-badge" data-tone="green">
                           Complete
                         </span>
                       )}
                     </div>
+                    <TaskLinks task={task} plan={completion} person={person} />
+                    {editable && task.blocker && (
+                      <button
+                        className="work-text-button"
+                        disabled={working}
+                        onClick={() => {
+                          const updated = { ...task }
+                          delete updated.blocker
+                          void save({ tasks: upsert(data.tasks, updated) }, 'Blocker resolved')
+                        }}
+                      >
+                        Resolve blocker
+                      </button>
+                    )}
                   </div>
                   {editable && (
                     <div className="work-inline">
@@ -241,7 +309,11 @@ export default function Projects({
                       <button
                         className="work-icon-button"
                         aria-label={'Remove ' + task.title}
-                        onClick={() => setPendingDelete({ type: 'task', value: task })}
+                        onClick={() =>
+                          tasks.some((t) => t.dependsOn?.includes(task.id)) || task.blockingTeam
+                            ? notify('Remove this prerequisite from dependent work first.')
+                            : setPendingDelete({ type: 'task', value: task })
+                        }
                       >
                         <Trash2 size={14} />
                       </button>
@@ -260,7 +332,11 @@ export default function Projects({
     <div className="work-page">
       <PageHeader
         title="Projects"
-        description="Manage client work, deadlines, and milestones."
+        description={
+          team
+            ? 'Track milestones, deadlines and who can move work forward.'
+            : 'Progress and schedule reflect only your assigned work.'
+        }
         actions={
           <button className="btn primary" onClick={newProject}>
             <Plus size={16} /> New project
@@ -277,25 +353,39 @@ export default function Projects({
               value={search}
               onChange={(event) => setSearch(event.target.value)}
               aria-label="Search projects"
-              placeholder="Search projects"
+              placeholder="Project, task, person or blocker"
             />
           </label>
-          <span className="work-muted work-small">
-            {projects.length} {projects.length === 1 ? 'project' : 'projects'}
-          </span>
+          <div className="plan-filters" role="group" aria-label="Filter projects">
+            {Object.entries(filters).map(([label, matches]) => (
+              <button key={label} aria-pressed={filter === label} onClick={() => setFilter(label)}>
+                {label} <b>{plans.filter(matches).length}</b>
+              </button>
+            ))}
+          </div>
         </div>
       )}
 
       {!project ? (
         <section className="work-panel work-empty">
           <FolderKanban size={24} />
-          <strong>{search ? 'No matching projects' : 'No projects yet'}</strong>
+          <strong>{data.projects.length ? 'No matching projects' : 'No projects yet'}</strong>
           <p>
-            {search
+            {data.projects.length
               ? 'Try a different project, owner, or deal name.'
               : 'Create a project to assign tasks and track progress.'}
           </p>
-          {!search && (
+          {data.projects.length ? (
+            <button
+              className="work-button"
+              onClick={() => {
+                setFilter('All projects')
+                setSearch('')
+              }}
+            >
+              Clear filters
+            </button>
+          ) : (
             <button className="work-button" onClick={newProject}>
               <Plus size={15} /> New project
             </button>
@@ -304,26 +394,32 @@ export default function Projects({
       ) : (
         <div className="work-project-layout">
           <aside className="work-panel work-project-list" aria-label="Projects">
-            {projects.map((item) => {
-              const projectTasks = data.tasks.filter((task) => task.projectId === item.id)
-              const { complete, percent } = progress(projectTasks)
-              return (
-                <button
-                  key={item.id}
-                  className="work-project-option"
-                  aria-pressed={item.id === project.id}
-                  onClick={() => setSelectedId(item.id)}
-                >
-                  <strong className="work-truncate">{item.name}</strong>
-                  <div className="work-progress">
-                    <progress max={100} value={percent} aria-label={item.name + ' completion'} />
-                  </div>
-                  <span className="work-muted work-micro">
-                    {complete}/{projectTasks.length} complete{item.due ? ' · ' + dateLabel(item.due) : ''}
-                  </span>
-                </button>
-              )
-            })}
+            {projects.map(
+              ({ project: item, tasks: projectTasks, complete, percent, status, tone, blocked }) => {
+                return (
+                  <button
+                    key={item.id}
+                    className="work-project-option"
+                    aria-pressed={item.id === project.id}
+                    onClick={() => setSelectedId(item.id)}
+                  >
+                    <strong className="work-truncate">{item.name}</strong>
+                    <span className="work-inline work-inline-wrap work-micro">
+                      <span className="work-badge" data-tone={tone}>
+                        {status}
+                      </span>
+                      {blocked.length > 0 && <span>{blocked.length} waiting</span>}
+                    </span>
+                    <div className="work-progress">
+                      <progress max={100} value={percent} aria-label={item.name + ' completion'} />
+                    </div>
+                    <span className="work-muted work-micro">
+                      {complete}/{projectTasks.length} complete{item.due ? ' · ' + dateLabel(item.due) : ''}
+                    </span>
+                  </button>
+                )
+              },
+            )}
           </aside>
 
           <div className="work-project-detail">
@@ -383,6 +479,13 @@ export default function Projects({
                     </span>
                   ))}
               </div>
+              <ProjectSignals
+                key={project.id}
+                plan={completion}
+                person={person}
+                today={today}
+                personal={!team}
+              />
               <div className="work-progress">
                 <div className="work-toolbar work-small">
                   <span>
@@ -393,8 +496,8 @@ export default function Projects({
                 <progress max={100} value={completion.percent} aria-label="Project completion" />
               </div>
             </section>
-            {taskList(false)}
             {taskList(true)}
+            {taskList(false)}
           </div>
         </div>
       )}
@@ -487,12 +590,21 @@ export default function Projects({
                     Due date
                     <input type="date" name="due" defaultValue={editor.value.due} />
                   </label>
-                  <label className="work-inline work-small span-2">
-                    <input type="checkbox" name="done" defaultChecked={editor.value.done} /> Complete
-                  </label>
+                  <TaskPlanning
+                    task={editor.value}
+                    tasks={tasks}
+                    members={members}
+                    person={person}
+                    team={team}
+                  />
                 </>
               )}
             </div>
+            {problem && (
+              <p role="alert" className="work-error">
+                {problem}
+              </p>
+            )}
             <div className="modal-actions">
               <button className="btn" type="button" disabled={working} onClick={() => setEditor(null)}>
                 Cancel

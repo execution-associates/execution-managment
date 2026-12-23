@@ -1,4 +1,5 @@
 import { importGuide } from './import-guide'
+import { planProblem, projectBrief } from '../src/project-health'
 import { financeRole, financeSummary } from './finance'
 import { draftDestination } from './tiktok-destination'
 import { providerFields, providerGuide, type Provider } from '../src/providers'
@@ -17,6 +18,16 @@ import { draftLandingPage, websiteCopy } from './site'
 
 const missing = () => new HttpError(404, 'Record unavailable.')
 const invalid = () => new HttpError(400, 'Check the tool inputs.')
+export function projectDate(value: unknown) {
+  if (
+    typeof value !== 'string' ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(value) ||
+    !Number.isFinite(Date.parse(value)) ||
+    new Date(value).toISOString().slice(0, 10) !== value
+  )
+    throw invalid()
+  return value
+}
 function optional(input: unknown, limit = 100) {
   return input === undefined || input === '' ? '' : requiredText(input, 'text', limit)
 }
@@ -127,9 +138,20 @@ export async function runPersonalTool(
       return { id: target, status: 'updated' }
     }
     case 'list_projects':
+      if (args.asOf !== undefined) {
+        if (!grant.grants.includes('list_tasks'))
+          throw new HttpError(403, 'Project health requires task read access.')
+        return projectBrief(view.projects, view.tasks, projectDate(args.asOf), member.role === 'member')
+      }
       return view.projects.map(({ id, name }) => ({ id, name }))
-    case 'list_tasks':
-      return view.tasks.map(({ id, title, due, done, projectId }) => ({ id, title, due, done, projectId }))
+    case 'list_tasks': {
+      const names = new Map(view.members.map((m) => [m.id, m.name]))
+      return view.tasks.map((t) => ({
+        ...t,
+        assignee: names.get(t.assigneeId),
+        followUp: t.blocker && names.get(t.blocker.ownerId),
+      }))
+    }
     case 'create_task': {
       const project = view.projects.find((p) => p.id === args.projectId)
       if (!project) throw missing()
@@ -153,7 +175,10 @@ export async function runPersonalTool(
       const task = ws.tasks.find((t) => t.id === id() && t.assigneeId === member.id)
       const done = args.done
       if (!task || typeof done !== 'boolean') throw missing()
-      await save({ tasks: ws.tasks.map((t) => (t === task ? { ...t, done } : t)) })
+      const tasks = ws.tasks.map((t) => (t === task ? { ...t, done } : t))
+      const problem = planProblem(tasks)
+      if (problem) throw new HttpError(409, problem)
+      await save({ tasks })
       return { id: task.id, status: 'updated' }
     }
     case 'list_events':

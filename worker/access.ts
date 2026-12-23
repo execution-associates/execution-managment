@@ -9,6 +9,7 @@ import {
   workflowTriggers,
 } from '../src/workflow-template'
 import { HttpError, isObject } from './http'
+import { planProblem } from '../src/project-health'
 
 export const adminId = 'administrator'
 export const sections = [
@@ -113,6 +114,15 @@ const collections = {
     due: text,
     done: bool,
     milestone: bool,
+    dependsOn: optional(list(identifier)),
+    blocker: optional(
+      shape({
+        ownerId: identifier,
+        reason: (value) => typeof value === 'string' && !!value.trim() && value.length <= 500,
+      }),
+    ),
+    waitingOnTeam: optional((value) => value === true),
+    blockingTeam: optional((value) => value === true),
   }),
   events: shape({
     id: identifier,
@@ -292,12 +302,33 @@ function restrictedFlowIds(workspace: Workspace) {
   return ids
 }
 
+function memberTasks(tasks: Workspace['tasks'], memberId: string) {
+  const all = new Map(tasks.map((t) => [t.id, t]))
+  const blocksOthers = new Set<string>()
+  for (const t of tasks) {
+    if (!t.done && t.assigneeId !== memberId) for (const id of t.dependsOn ?? []) blocksOthers.add(id)
+  }
+  return tasks
+    .filter((t) => t.assigneeId === memberId)
+    .map(({ dependsOn, ...task }) => {
+      const visible = dependsOn?.filter((id) => all.get(id)?.assigneeId === memberId)
+      return {
+        ...task,
+        ...(visible?.length ? { dependsOn: visible } : {}),
+        ...(dependsOn?.some((id) => all.get(id)?.assigneeId !== memberId && !all.get(id)?.done)
+          ? { waitingOnTeam: true as const }
+          : {}),
+        ...(!task.done && blocksOthers.has(task.id) ? { blockingTeam: true as const } : {}),
+      }
+    })
+}
+
 export function scopeWorkspace(workspace: Workspace, member: Member): Workspace {
   const admin = member.role === 'admin'
   const expanded = member.role !== 'member'
   const can = (section: Section) => canAccess(member, section)
   const deals = workspace.deals.filter((deal) => expanded || deal.ownerId === member.id)
-  const tasks = workspace.tasks.filter((task) => expanded || task.assigneeId === member.id)
+  const tasks = !can('Projects') ? [] : expanded ? workspace.tasks : memberTasks(workspace.tasks, member.id)
   const assignedProjectIds = new Set(tasks.map((task) => task.projectId))
   const dealIds = new Set(deals.map((deal) => deal.id))
   const restricted = !admin && can('Workflows') ? restrictedFlowIds(workspace) : null
@@ -512,6 +543,29 @@ export function mergeScopedWorkspace(current: Workspace, incoming: Workspace, me
       ) {
         throw new HttpError(403, 'You cannot attach a task to this project.')
       }
+      if (key === 'tasks') {
+        const task = after as Workspace['tasks'][number]
+        const prior = before as typeof task | undefined
+        if (
+          task.blocker &&
+          task.blocker.ownerId !== prior?.blocker?.ownerId &&
+          !current.members.some((m) => m.active && m.id === task.blocker?.ownerId)
+        )
+          throw new HttpError(400, 'Choose an active teammate to follow up.')
+        if (task.waitingOnTeam !== prior?.waitingOnTeam || task.blockingTeam !== prior?.blockingTeam)
+          throw new HttpError(403, 'Team dependencies are read-only.')
+        if (member.role === 'member') {
+          if (!equal(task.dependsOn, prior?.dependsOn))
+            throw new HttpError(403, 'Ask a manager to change prerequisites.')
+          const stored = storedById.get(id) as typeof task | undefined
+          const clean = { ...task }
+          delete clean.waitingOnTeam
+          delete clean.blockingTeam
+          if (stored?.dependsOn) clean.dependsOn = stored.dependsOn
+          rows.push(clean)
+          continue
+        }
+      }
       rows.push(after)
     }
     Object.assign(merged, { [key]: rows })
@@ -539,6 +593,8 @@ export function mergeScopedWorkspace(current: Workspace, incoming: Workspace, me
       `This project has ${count(hiddenTasks, 'task')} assigned to other team members. Ask a manager to remove it.`,
     )
   merged.tasks = merged.tasks.filter((task) => !removedProjects.has(task.projectId))
+  const problem = planProblem(merged.tasks)
+  if (problem) throw new HttpError(409, problem)
   validateReferences(current, merged)
   validateMembers(merged)
   return merged

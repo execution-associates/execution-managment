@@ -1,8 +1,9 @@
 import { financeRole } from './finance'
+import { projectBrief } from '../src/project-health'
 import { draftDestination } from './tiktok-destination'
 import { permissions, type PersonalTool } from '../src/mcp-policy'
 import { identifyMember, recordCall, sharedEnabled } from './member-mcp'
-import { runPersonalTool } from './personal-tools'
+import { projectDate, runPersonalTool } from './personal-tools'
 import { operationsData, operationQuestion } from './operations'
 import { agentReport } from './reports'
 import { importFields, importGuide } from './import-guide'
@@ -22,6 +23,8 @@ import { voiceGuide, voiceOptions } from '../src/voice'
 const versions = ['2025-11-25', '2025-06-18', '2025-03-26']
 const string = { type: 'string' }
 const stringArray = { type: 'array', items: string }
+const projectHelp =
+  ' Pass asOf with today’s local date (YYYY-MM-DD) to include schedule health, progress and next milestone. Requires task read access.'
 
 function tool(
   name: string,
@@ -252,10 +255,16 @@ const tools = [
     ['name'],
     'contacts:write',
   ),
-  tool('list_projects', 'List project and team identifiers for task assignment.', {}, [], 'tasks:read'),
+  tool(
+    'list_projects',
+    'List project and team identifiers for task assignment.' + projectHelp,
+    { asOf: string },
+    [],
+    'tasks:read',
+  ),
   tool(
     'list_tasks',
-    'List tasks, optionally filtered to one project.',
+    'List tasks, milestones, assignees, blockers and prerequisites, optionally filtered to one project.',
     { projectId: string },
     [],
     'tasks:read',
@@ -294,6 +303,8 @@ function personalDefinition(name: PersonalTool) {
       return tool(name, label, { ...id, company: string, notes: string }, ['id'])
     case 'move_deal':
       return tool(name, label, { ...id, stageId: string }, ['id', 'stageId'])
+    case 'list_projects':
+      return tool(name, label + projectHelp, { asOf: string })
     case 'create_task':
       return tool(name, label, { title: string, projectId: string, due: string }, ['title', 'projectId'])
     case 'set_task_done':
@@ -449,7 +460,7 @@ async function runTool(env: Env, name: string, args: Record<string, unknown>, or
         ],
         deal: ['id', 'title', 'contactId', 'stageId', 'value', 'ownerId', 'updatedAt', 'notes'],
         project: ['id', 'name', 'dealId', 'ownerId', 'due', 'description'],
-        task: ['id', 'title', 'projectId', 'assigneeId', 'due', 'done', 'milestone'],
+        task: ['id', 'title', 'projectId', 'assigneeId', 'due', 'done', 'milestone', 'dependsOn', 'blocker'],
         setup: ['company', 'pipeline', 'stages', 'questions'],
       },
       toolNames: availableTools(env).map((item) => item.name),
@@ -580,7 +591,10 @@ async function runTool(env: Env, name: string, args: Record<string, unknown>, or
     }
     case 'list_projects':
       return callResult({
-        projects: workspace.projects.slice(0, 100).map(({ id, name }) => ({ id, name })),
+        projects:
+          args.asOf === undefined
+            ? workspace.projects.slice(0, 100).map(({ id, name }) => ({ id, name }))
+            : projectBrief(workspace.projects.slice(0, 100), workspace.tasks, projectDate(args.asOf), false),
         members: workspace.members
           .filter((item) => item.active)
           .slice(0, 100)
