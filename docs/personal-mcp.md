@@ -1,5 +1,32 @@
 # Give each person their own MCP access
 
+## Sign in with your agent
+
+An agent that supports remote MCP with OAuth acts as you. It can do everything you can in the web interface, and nothing you cannot. An administrator's agent is an administrator.
+
+1. Copy the address from **Profile → Personal MCP → Connect your agent**. It ends in `/mcp`.
+2. Add it as a custom connector or remote MCP server in your AI app. Leave any client ID or secret empty, since the app registers itself.
+3. The app opens the CRM. Sign in if asked, check the app and return address, and choose **Allow**. Continue only if you started this yourself.
+
+There are no separate agent permissions. Your role and modules apply on every request, so a change to your access applies to your agent at once.
+
+- **It acts at once.** Sending email, launching campaigns, publishing and inviting people do not wait for a second approval in the CRM. The tools tell agents to check such actions with you first, but the CRM does not enforce that. Set your AI app to ask before using tools if you want a firm stop.
+- **Disconnect** an agent in the same place. Suspending a member, changing their email, resetting their password or signing them out everywhere also disconnects their agents.
+- **What stays in a browser.** Approving Zoom or Google sign-in needs your own browser, because those services return to it.
+- An agent works for an hour on each token and renews it by itself. After 30 days without use, sign in again. The CRM stores only digests of tokens.
+
+| Tool | Use |
+| --- | --- |
+| `whoami` | The person, role and modules |
+| `read_records`, `change_records` | Contacts, deals, projects, tasks, events, posts, workflows, members, roles and settings |
+| `find_actions`, `run_action` | Everything else, such as email, files, signatures, campaigns, website, finance, support and connections |
+
+The named tools below are also available. Files over 10 MiB go up in parts with `start_large_upload`. If the CRM is behind a login proxy such as Cloudflare Access, that proxy must let the agent reach `/mcp`, `/oauth/` and `/.well-known/`.
+
+## Use a personal key instead
+
+The rest of this page covers personal keys, for apps that cannot sign in. A key has only the limited tools chosen for it.
+
 For [optional Finance](finance.md), `finance_summary` requires current Finance access as well as Payments. It returns totals in cents and cannot make changes.
 
 The **Integrations** read permission grants `integration_setup` for [connection guidance](direct-connections.md). It exposes setup steps and field names only. It cannot view credentials, save a key or publish.
@@ -26,7 +53,7 @@ Personal tools follow each person's assigned role. This works for new teammates 
 | Role | Automatic personal MCP access |
 | --- | --- |
 | Member | Read tools for assigned modules, including personal mail when Inbox is enabled |
-| Manager | Member tools plus module writes such as creating contacts and moving deals |
+| Manager | Member tools plus module writes such as creating contacts and moving deals. Sending, reminding and cancelling signature requests need explicit selection. |
 | Administrator | All personal tools, subject to feature availability and review requirements |
 | Custom | Exactly the selected tools, within the base role's eligibility and enabled modules |
 
@@ -37,11 +64,11 @@ Assign the role from **Add member** or **Edit member**. Editing the role updates
 ## Admin setup
 
 1. For an exception, open **Team → MCP access**, choose the member and click **Save permissions** after editing their selection. The individual override replaces automatic defaults. Custom roles set a hard limit. Reassigning someone keeps only the override tools allowed by their new role. Select **Follow role** to resume automatic updates. The two analytics tools require administrator status.
-2. Have the member open **Profile → Personal MCP** from their avatar, copy the endpoint and create a key. Only the member can issue their key. The app displays it once and retains a hash. Put it in the client's secure bearer credential field. Never put it in a prompt or a URL. Use HTTPS outside loopback. Use a client that supports custom bearer credentials, as an OAuth-only client cannot connect this way.
+2. Have the member open **Profile → Personal MCP** from their avatar, copy the endpoint and create a key. Only the member can issue their key. The app displays it once and retains a hash. Put it in the client's secure bearer credential field. Never put it in a prompt or a URL. Use HTTPS outside loopback. Use a client that supports custom bearer credentials. For one that supports OAuth, sign in instead.
 3. Have the AI list tools. No business data needs to be opened for verification. Changes apply on the next request, even when a client caches the list. Refresh the list if new tools are missing.
 4. For existing installations, inventory integrations using the host's shared token. When ready, click **Disable shared token** under **Team → MCP access**. This disconnects shared integrations, including shared Studio MCP pairing. Remove the secret from the host to retire it permanently. The admin setup prompt that uses `workspace_context` and `propose_onboarding` requires the shared service connection. Personal keys never receive those tools.
 
-Keep built-in API chat and CLI permissions off in **Team → Edit member** for members who only use external MCP. Administrators still control the deployment through the admin UI. Personal MCP controls only calls made with a personal key. A shared token, browser session, host shell, source repository, independent integration or database account has its own permissions.
+Keep built-in API chat and CLI permissions off in **Team → Edit member** for members who only use external MCP. Administrators still control the deployment through the admin UI. These choices control only calls made with a personal key. An agent signed in through OAuth has the member's full access. A shared token, browser session, host shell, source repository, independent integration or database account has its own permissions.
 
 ## What to grant
 
@@ -51,6 +78,7 @@ Keep built-in API chat and CLI permissions off in **Team → Edit member** for m
 | Prepare email automations | Workflows module and paused email drafts. Add pipeline names to use stage filters. Another step in the CRM enables automation. |
 | Manage assigned tasks | Project names, list tasks, create tasks and complete their own tasks. Each is independent. |
 | Triage email | List message senders and subjects. Body access requires a second grant. Neither permits sending or downloading attachments. |
+| Send contracts for signature | Signatures tools. Reading and preparing drafts follow Files access. Sending, reminding and cancelling email or affect outside people at once, so select them separately for non-administrators. |
 | Work on the website | Read drafts, create unpublished landing pages or edit draft text and colors. Editing requires the current revision. Publishing, lead routing, form submissions and site code stay outside MCP. |
 | Help hire staff | Request invitations. A pending request appears under the requesting member's **Profile → Personal MCP**. They confirm there and privately deliver the invitation. New accounts start with Overview and Calendar. |
 | Handle departures | Request suspensions. The requesting member must confirm the exact ordinary member in their profile. The tool cannot suspend the requester, managers, admins or people with built-in agent access. |

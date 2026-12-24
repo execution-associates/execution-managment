@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { Member } from './model'
+import { AgentConnections } from './AgentConnections'
 import { eligible, permissions, personalTools, type AccessInfo, type PersonalTool } from './mcp-policy'
 import { api, CopyButton, Modal } from './ui'
 import './mcp-access.css'
@@ -225,6 +226,9 @@ function Controls({
             </>
           ) : (
             <>
+              <AgentConnections endpoint={endpoint} />
+              <h3>Or use a personal key</h3>
+              <p>A key is for apps that cannot sign in. It has only the limited tools listed below.</p>
               <p>
                 <strong>Want chat inside this CRM?</strong> Open AI studio → Connect AI and choose Codex or
                 Claude Code for a one-time pairing code. If unavailable, ask your admin for “Pair a personal

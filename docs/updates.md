@@ -1,5 +1,19 @@
 ﻿# Updating an existing CRM
 
+## v0.16.0 Agents sign in as you
+
+Back up the database and deploy the server and web app together. Apply `0050_agent_connections.sql` on Cloudflare. The VM applies it on startup. No agent is connected by the upgrade.
+
+**Access change** — any active member can now [connect an agent through OAuth](personal-mcp.md#sign-in-with-your-agent) that has all of their own access, including sending email. Tool choices under **Team → MCP access** still limit personal keys, but not these connections. Requests to `/mcp` without a credential now return 401 with sign-in details, even when no shared token is set.
+
+## v0.15.0 Signatures
+
+Back up the database and files. Apply `0044_signatures.sql` after `0043_file_shares.sql` on D1 before publishing. The VM applies it on startup. Deploy the server and web files together: the server reads its document fonts from the web files. Nothing is sent by the upgrade.
+
+[Signatures](signatures.md) adds **Request signatures** to PDF and Word files. Sending needs an HTTPS `PUBLIC_URL`, Cloudflare Email, and Files plus Inbox access. On a VM behind a proxy, set `WEBSITE_PROXY_ADDRESS` so the record holds each signer’s own IP address.
+
+Before rolling back, let open requests finish or cancel them. An older server does not answer signing links, and its cleanup and Files pages do not protect signed documents. Keep the migration and restore the newer version to reach the records again.
+
 ## v0.14.0 Project health and blockers
 
 Update the server and web app together. No new migration or credentials are needed after v0.13.1. Existing tasks and milestones keep their dates and completion state. [Projects](projects.md) calculates schedule health immediately. Personal MCP clients can request health with project and task read access.

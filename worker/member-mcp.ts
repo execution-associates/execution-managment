@@ -28,6 +28,8 @@ export interface PersonalGrant {
   hash: string
   version: string
   grants: PersonalTool[]
+  // An agent signed in through OAuth is checked by its session instead of a key.
+  session?: string
 }
 // A missing row or JSON null inherits. Existing arrays (including []) are explicit overrides.
 function effective(row: Row | null, member: Member, defaults: PersonalTool[]) {
@@ -47,6 +49,11 @@ const currentSession =
   'EXISTS (SELECT 1 FROM member_sessions WHERE token_hash=? AND revoked_at IS NULL AND expires_at>?) AND EXISTS (SELECT 1 FROM workspace_state WHERE id=1 AND revision=?)'
 export const activeKey = 'EXISTS(SELECT 1 FROM member_mcp WHERE member_id=? AND version=? AND token_hash=?)'
 export function keyGuard(grant: PersonalGrant) {
+  if (grant.session)
+    return {
+      sql: 'EXISTS(SELECT 1 FROM member_sessions WHERE token_hash=? AND revoked_at IS NULL AND expires_at>?)',
+      params: [grant.session, new Date().toISOString()],
+    }
   return { sql: activeKey, params: [grant.member.id, grant.version, grant.hash] }
 }
 export async function sharedEnabled(env: Env) {

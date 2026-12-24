@@ -18,6 +18,7 @@ import {
 import { newId, type Contact, type Deal, type Stage } from './model'
 import { api, Avatar, Field, FormActions, Modal, PageHeader, Toggle, money } from './ui'
 import ContactActivity from './ContactActivity'
+import SignatureLinks from './modules/SignatureLinks'
 import ContactSelect from './ContactSelect'
 import {
   contactsUrl,
@@ -234,6 +235,9 @@ export function ContactEditor({
             onChange={(v) => set({ ...c, smsConsent: v })}
           />
         </div>
+        {item && (me.role === 'admin' || me.access.includes('Files')) && (
+          <SignatureLinks kind="contact" id={item.id} demo={demo} />
+        )}
         {item && (
           <ContactActivity
             detail={detail}
@@ -716,6 +720,9 @@ export function DealEditor({
             <textarea rows={3} value={d.notes} onChange={(e) => set({ ...d, notes: e.target.value })} />
           </Field>
         </div>
+        {item && (me.role === 'admin' || me.access.includes('Files')) && (
+          <SignatureLinks kind="deal" id={item.id} demo={demo} />
+        )}
         {error && (
           <p className="request-error" role="alert">
             {error}

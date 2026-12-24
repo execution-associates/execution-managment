@@ -27,6 +27,7 @@ import { mailboxRoute } from './mailbox'
 import { mergeScopedWorkspace, scopeWorkspace, validateWorkspace } from './access'
 import {
   authenticate,
+  authenticateSession,
   changePassword,
   createInvite,
   listInvites,
@@ -41,6 +42,8 @@ import { credentialsRoute } from './credentials'
 import { deleteFile, downloadFile, pruneFiles, receiveEmail, replaceFile, uploadFile } from './files'
 import { listFiles } from './file-catalog'
 import { fileSharing } from './file-sharing'
+import { signatures, signatureJobs } from './signatures'
+import { publicSign } from './sign'
 import { uploadRoute } from './file-uploads'
 import { adoptFiles } from './file-adopt'
 import { driveRoute } from './drive'
@@ -49,6 +52,7 @@ import { inboundRoute } from './inbound'
 import { receivesSms, twilioInbound, twilioPath } from './sms-inbound'
 import { dispatchSocialPosts, handleIntegrations, type IntegrationDependencies } from './integrations'
 import { handleMcp } from './mcp'
+import { oauthRoute, pruneAgents, publicOAuth } from './oauth'
 import { sendMail } from './mail'
 import { releaseApi, serveRelease } from './site-releases'
 import { handleWebsite } from './site'
@@ -186,7 +190,14 @@ async function workspaceRoute(request: Request, env: Env, auth: AuthContext) {
   return json(await fullSnapshot(env, next, member ?? auth.member))
 }
 
-async function api(request: Request, env: Env, pathname: string, ctx?: ExecutionContext) {
+// Agents signed in as a member arrive with their session already checked.
+async function api(
+  request: Request,
+  env: Env,
+  pathname: string,
+  ctx?: ExecutionContext,
+  agent?: AuthContext,
+) {
   if (pathname === '/api/zoom/callback') return zoomCallback(request, env)
   const voice = pathname.match(/^\/api\/voice\/(twilio|vonage)\/(answer|turn)$/)
   if (voice)
@@ -217,6 +228,7 @@ async function api(request: Request, env: Env, pathname: string, ctx?: Execution
     return json({ ok: true })
   }
   if (pathname === '/api/recovery') return recovery(request, env, ctx)
+  if (pathname === '/api/sign') return publicSign(request, env)
   if (pathname === '/api/login') {
     if (request.method !== 'POST') throw new HttpError(405, 'Use POST.')
     return login(request, env)
@@ -226,7 +238,11 @@ async function api(request: Request, env: Env, pathname: string, ctx?: Execution
     return logout(request, env)
   }
 
-  const auth = await authenticate(request, env)
+  // Read the workspace again for each action, since an earlier one may have changed it.
+  const auth = agent
+    ? { ...(await authenticateSession(env, agent.sessionHash)), agent: true }
+    : await authenticate(request, env)
+  if (pathname.startsWith('/api/oauth/')) return oauthRoute(request, env, auth)
   if (pathname === '/api/calendar-links') return calendarRoute(request, env, auth)
   if (pathname === '/api/zoom') return zoomRoute(request, env, auth)
   if (pathname === '/api/mail/drafts') return drafts(request, env, auth)
@@ -276,6 +292,8 @@ async function api(request: Request, env: Env, pathname: string, ctx?: Execution
   if (pathname === '/api/files/uploads' || pathname.startsWith('/api/files/uploads/'))
     return uploadRoute(request, env, auth)
   if (pathname === '/api/drive') return driveRoute(request, env, auth)
+  if (pathname === '/api/signatures' || pathname.startsWith('/api/signatures/'))
+    return signatures(request, env, auth, pathname)
   const sharing = pathname.match(/^\/api\/files\/([\w.-]{1,100})\/sharing$/)
   if (sharing) return fileSharing(request,env,auth,sharing[1])
   const replace = pathname.match(/^\/api\/files\/([\w.-]{1,100})\/replace$/)
@@ -309,11 +327,12 @@ async function api(request: Request, env: Env, pathname: string, ctx?: Execution
 
 export async function runScheduled(env: Env) {
   const state = await readWorkspace(env)
-  const jobs: Promise<unknown>[] = [pruneAuth(env), pruneFiles(env), pruneStudio(env), pruneDiagnostics(env)]
+  const jobs: Promise<unknown>[] = [pruneAuth(env), pruneAgents(env), pruneFiles(env), pruneStudio(env), pruneDiagnostics(env)]
   if (state)
     jobs.push(
       prepareMonthlyDrafts(env),
       dispatchCampaigns(env),
+      signatureJobs(env),
       pruneVoice(env),
       dispatchSupport(env),
       dispatchAutomation(env, state.workspace, {
@@ -367,7 +386,12 @@ export default {
           },
         })
       }
-      if (pathname === '/mcp') return await handleMcp(request, env)
+      const oauth = await publicOAuth(request, env)
+      if (oauth) return oauth
+      if (pathname === '/mcp')
+        return await handleMcp(request, env, (action, agent) =>
+          api(action, env, new URL(action.url).pathname, _context, agent),
+        )
       if (pathname === '/api' || pathname.startsWith('/api/'))
         return await api(request, env, pathname, _context)
       return env.ASSETS ? await env.ASSETS.fetch(request) : new Response('Not found', { status: 404 })

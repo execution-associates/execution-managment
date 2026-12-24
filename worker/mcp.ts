@@ -1,7 +1,7 @@
 import { financeRole } from './finance'
 import { projectBrief } from '../src/project-health'
 import { draftDestination } from './tiktok-destination'
-import { permissions, type PersonalTool } from '../src/mcp-policy'
+import { eligible, permissions, personalTools, type PersonalTool } from '../src/mcp-policy'
 import { identifyMember, recordCall, sharedEnabled } from './member-mcp'
 import { projectDate, runPersonalTool } from './personal-tools'
 import { operationsData, operationQuestion } from './operations'
@@ -11,11 +11,14 @@ import { contactForEmail, contactPage, dealPage } from './records'
 import { providerFields, providerGuide, type Provider } from '../src/providers'
 import type { Contact, SetupProposal, Task } from '../src/model'
 import { HttpError, isObject, json, matchesSecret, readJson, requiredText } from './http'
-import { type Env, mutateWorkspace, requireWorkspace } from './platform'
+import { type AuthContext, type Env, mutateWorkspace, requireWorkspace } from './platform'
 import { draftRules, workflowSpec } from '../src/assistant'
 import { socialPlatforms, type SocialPlatform } from '../src/social'
 import { readSlackChannel } from './slack'
 import { pairedTool } from './paired'
+import { signatureTools } from './signature-tools'
+import { agentBodyLimit, agentTools, runAgentTool } from './agent-tools'
+import { challengeHeader, identifyAgent, isAgentToken } from './oauth'
 import { draftLandingPage } from './site'
 import { agentBrief, catalog, operationsGuide, reportGuide } from '../src/module-catalog'
 import { voiceGuide, voiceOptions } from '../src/voice'
@@ -284,6 +287,8 @@ function personalDefinition(name: PersonalTool) {
     (name === 'draft_workflows'
       ? '. Use email only. Example rule {"name":"Welcome","trigger":"contact.created","channel":"email","provider":"cloudflare","subject":"Welcome","body":"Hello","delayMinutes":0}. Stage filters require list_pipeline.'
       : '')
+  const signing = signatureTools[name]
+  if (signing) return tool(name, label + '. ' + signing.help, signing.properties, signing.required)
   const integer = { type: 'integer', minimum: 0 }
   const id = { id: string }
   switch (name) {
@@ -615,13 +620,37 @@ function rpcError(id: RpcId, code: number, message: string, status = 200) {
   return json({ jsonrpc: '2.0', id, error: { code, message } }, status)
 }
 
-export async function handleMcp(request: Request, env: Env) {
+// An OAuth agent already has the matching web action, without the review step a restricted key needs.
+const agentSkips = new Set<PersonalTool>(['request_onboarding', 'request_offboarding'])
+
+export async function handleMcp(
+  request: Request,
+  env: Env,
+  api: (request: Request, agent: AuthContext) => Promise<Response>,
+) {
+  const url = new URL(request.url)
   const origin = request.headers.get('Origin')
   if (origin !== null && origin !== new URL(request.url).origin && origin !== env.MCP_ORIGIN) {
     return rpcError(null, -32000, 'Origin is unavailable.', 403)
   }
   const token = request.headers.get('Authorization')?.match(/^Bearer ([^\s]+)$/i)?.[1] ?? ''
-  const personal = token.startsWith('exa_mcp_') ? await identifyMember(env, token) : null
+  const agent = isAgentToken(token) ? await identifyAgent(env, token) : null
+  if (!agent && (isAgentToken(token) || !token))
+    return json({ error: 'Sign in to connect.' }, 401, {
+      'WWW-Authenticate': challengeHeader(url.origin) + (token ? ', error="invalid_token"' : ''),
+    })
+  const personal = agent
+    ? {
+        member: agent.member,
+        state: agent.state,
+        hash: '',
+        version: '',
+        session: agent.sessionHash,
+        grants: personalTools.filter((k) => eligible(agent.member, k) && !agentSkips.has(k)),
+      }
+    : token.startsWith('exa_mcp_')
+      ? await identifyMember(env, token)
+      : null
   // Profile checks must not succeed with a different member's otherwise valid key.
   const expected = request.headers.get('X-CRM-Profile-Version')
   if (expected !== null && (!personal || expected !== personal.version))
@@ -649,9 +678,10 @@ export async function handleMcp(request: Request, env: Env) {
   }
   const allowFinance =
     personal?.grants.includes('finance_summary') && (await financeRole(env, personal.member))
-  const choices = personal
+  const memberTools = personal
     ? personal.grants.filter((name) => name !== 'finance_summary' || allowFinance).map(personalDefinition)
     : availableTools(env)
+  const choices = agent ? [...agentTools, ...memberTools] : memberTools
   if (request.method !== 'POST') return new Response(null, { status: 405, headers: { Allow: 'POST' } })
   const requestedVersion = request.headers.get('MCP-Protocol-Version')
   if (requestedVersion && !versions.includes(requestedVersion))
@@ -659,7 +689,7 @@ export async function handleMcp(request: Request, env: Env) {
 
   let message: unknown
   try {
-    message = await readJson(request, 64_000)
+    message = await readJson(request, agent ? agentBodyLimit : 64_000)
   } catch (error) {
     if (error instanceof HttpError) return rpcError(null, -32700, error.message, error.status)
     throw error
@@ -713,20 +743,27 @@ export async function handleMcp(request: Request, env: Env) {
       if (Object.keys(args).some((key) => !Object.hasOwn(chosen.inputSchema.properties, key)))
         return rpcError(id, -32602, 'Unexpected tool argument.')
       try {
+        if (agent && agentTools.some((t) => t.name === chosen.name)) {
+          if (chosen.inputSchema.required.some((k) => !Object.hasOwn(args, k)))
+            return rpcError(id, -32602, 'Missing required tool argument.')
+          return respond(await runAgentTool(agent, (r) => api(r, agent), url.origin, chosen.name, args))
+        }
         if (personal) {
           if (chosen.inputSchema.required.some((k) => !Object.hasOwn(args, k)))
             return rpcError(id, -32602, 'Missing required tool argument.')
-          await recordCall(env, personal, chosen.name)
+          if (!agent) await recordCall(env, personal, chosen.name)
+          const result = await runPersonalTool(
+            env,
+            personal,
+            chosen.name as PersonalTool,
+            args,
+            new URL(request.url).origin,
+            request,
+          )
           return respond(
-            callResult(
-              await runPersonalTool(
-                env,
-                personal,
-                chosen.name as PersonalTool,
-                args,
-                new URL(request.url).origin,
-              ),
-            ),
+            chosen.name === 'read_signature_document'
+              ? { content: [{ type: 'resource', resource: result }] }
+              : callResult(result),
           )
         }
         return respond(await runTool(env, chosen.name, args, new URL(request.url).origin))

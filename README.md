@@ -82,6 +82,8 @@ For optional dashboards, enable [Reporting studio](docs/reports.md) in **Create 
 
 The [Operations center](docs/reports.md#operations-center) is a separate opt-in under **Create → Module marketplace**. Enable it to compare paid checkouts, review quiet deals or prepare team reminders. Both modules work independently.
 
+Use **Files → More actions → Request signatures** to [send a PDF or Word contract for signature](docs/signatures.md). Signers need no account, and everyone gets the completed copy with a signing record.
+
 Use **Files → New document** or **New spreadsheet** to open a [full-page editor](docs/office.md) in a new tab. Save in place, bookmark a file, or share it with the team. [Personal folders, stars and search](docs/files.md) organize R2 or VM storage.
 
 In **Settings → Integrations → Voice setup**, [enable website voice controls or connect an inbound number](docs/voice-agents.md) with Twilio or Vonage. Choose **Guide me with AI** for a walkthrough. Phone calls require an API model and provider service.
@@ -120,13 +122,14 @@ Optional `MCP_SCOPES` grants workspace-wide permissions, comma-separated. Enable
 | `social:draft` | draft_social_post, without scheduling |
 | `slack:read` | read_slack_channel for one configured channel through Composio |
 
-The MCP client has no direct mail, payment, publish or credential tools. Keep the bootstrap token and provider secrets out of prompts. No model is bundled.
+To let an agent do everything you can, [sign it in as yourself](docs/personal-mcp.md#sign-in-with-your-agent). The shared token has no direct mail, payment, publish or credential tools. Keep the bootstrap token and provider secrets out of prompts. No model is bundled.
 
 ## Run and extend
 
 - [Deployment, providers and operations](DEPLOYMENT.md) covers the Worker, native VM, Compose, Gmail, Resend, SMS, Composio and Stripe.
 - `npm run dev` starts Vite with sample data by default. Use the built VM or `npm run cf:dev` for authenticated testing.
 - `npm run check` checks TypeScript. `npm test` exercises SQLite, Miniflare D1 and R2, authorization and mocked provider responses.
+- Pull requests get a [temporary preview](docs/cloudflare-previews.md) with made-up data.
 - `npm run smoke` builds the production app and uses a temporary VM database. Install a matching Playwright Chromium headless shell or point `CHROME_PATH` at an existing Chromium executable. It exercises desktop and mobile navigation, a real invitation, signed fixture mail, OAuth initiation, agent proposals and a restart without connecting live accounts.
 - `npm run pilot` runs all checks, the smoke test and detailed browser scenarios covering appearance, sales, employees and integrations. It uses disposable loopback servers with generated credentials, fake contacts and provider responses. No cloud credentials are needed. If Chromium is missing, install the matching headless shell with `npx playwright-core install chromium --only-shell` or set `CHROME_PATH`. Screenshots from the smoke test stay in the ignored `test-results/` directory.
 - `src/` contains UI and shared types. `worker/` contains handlers and integrations. `vm/` implements the Node server and local storage. Numbered SQL migrations run on both databases.
