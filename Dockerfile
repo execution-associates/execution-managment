@@ -2,7 +2,7 @@ FROM node:24-bookworm-slim AS builder
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
-COPY tsconfig.json index.html vite.config.ts ./
+COPY tsconfig.json index.html sign.html vite.config.ts ./
 COPY src ./src
 COPY vm ./vm
 COPY scripts ./scripts
@@ -11,7 +11,7 @@ COPY public ./public
 COPY migrations ./migrations
 RUN npm run build
 
-FROM node:24-bookworm-slim
+FROM node:24-bookworm-slim AS runtime
 WORKDIR /app
 COPY --from=builder /app/build ./build
 COPY --from=builder /app/dist ./dist

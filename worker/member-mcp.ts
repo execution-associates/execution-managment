@@ -28,6 +28,8 @@ export interface PersonalGrant {
   hash: string
   version: string
   grants: PersonalTool[]
+  // A bot's own key check, in place of the personal key.
+  guard?: { sql: string; params: (string | number)[] }
 }
 // A missing row or JSON null inherits. Existing arrays (including []) are explicit overrides.
 function effective(row: Row | null, member: Member, defaults: PersonalTool[]) {
@@ -41,13 +43,23 @@ function effective(row: Row | null, member: Member, defaults: PersonalTool[]) {
       (!member.customRoleId || defaults.includes(key)),
   )
 }
+// What a bot may use for the person in charge of it. An administrator's limits on that person's AI access
+// still apply. Without any, the bot can do whatever the person can. Chat and team requests are separate.
+export async function toolsFor(env: Env, member: Member, roles: Parameters<typeof roleTools>[1]) {
+  const row = await env.DB.prepare('SELECT * FROM member_mcp WHERE member_id=?').bind(member.id).first<Row>()
+  const limited = member.customRoleId || (row && row.grants !== 'null')
+  const tools = limited
+    ? effective(row, member, roleTools(member, roles))
+    : personalTools.filter((t) => eligible(member, t))
+  return tools.filter((t) => !t.startsWith('chat_') && !t.startsWith('request_'))
+}
 const denied = () => new HttpError(403, 'This MCP action is not permitted.')
 const stale = () => new HttpError(409, 'Access changed. Reopen MCP access and try again.')
 const currentSession =
   'EXISTS (SELECT 1 FROM member_sessions WHERE token_hash=? AND revoked_at IS NULL AND expires_at>?) AND EXISTS (SELECT 1 FROM workspace_state WHERE id=1 AND revision=?)'
 export const activeKey = 'EXISTS(SELECT 1 FROM member_mcp WHERE member_id=? AND version=? AND token_hash=?)'
 export function keyGuard(grant: PersonalGrant) {
-  return { sql: activeKey, params: [grant.member.id, grant.version, grant.hash] }
+  return grant.guard ?? { sql: activeKey, params: [grant.member.id, grant.version, grant.hash] }
 }
 export async function sharedEnabled(env: Env) {
   return (

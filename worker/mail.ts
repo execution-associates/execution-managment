@@ -86,7 +86,8 @@ function base64(bytes: Uint8Array) {
   return parts.join('')
 }
 
-async function readAttachments(env: Env, auth: AuthContext, ids: string[]) {
+async function readAttachments(env: Env, sender: AuthContext, ids: string[]) {
+  const auth = sender.bot?.files ?? sender
   if (!canAccess(auth.member, 'Files')) throw new HttpError(403, 'Files access is required to attach files.')
   const unavailable = () =>
     new HttpError(404, 'An attachment is unavailable. Remove it or choose another file.')
@@ -129,6 +130,11 @@ function authorizationArgs(
   return [auth.sessionHash, auth.member.id, from, new Date(now).toISOString()]
 }
 
+// A bot is authorized by its key. Everyone else by their browser session.
+function authority(auth: AuthContext, from: string, now = Date.now()) {
+  return auth.bot?.guard ?? { sql: senderAuthorized, params: authorizationArgs(auth, from, now) }
+}
+
 async function findDelivery(env: Env, memberId: string, requestId: string) {
   return env.DB.prepare(
     `
@@ -140,8 +146,9 @@ async function findDelivery(env: Env, memberId: string, requestId: string) {
 }
 
 async function requireCurrentSender(env: Env, auth: AuthContext, from: string) {
-  const sender = await env.DB.prepare(`SELECT 1 WHERE ${senderAuthorized}`)
-    .bind(...authorizationArgs(auth, from))
+  const allowed = authority(auth, from)
+  const sender = await env.DB.prepare(`SELECT 1 WHERE ${allowed.sql}`)
+    .bind(...allowed.params)
     .first()
   if (!sender) throw new HttpError(401, 'Your inbox session changed. Sign in again.')
 }
@@ -166,10 +173,11 @@ function checkDelivery(delivery: Delivery, payloadHash: string) {
   )
 }
 
-async function saveSentMessage(env: Env, message: MailMessage, ownerEmail: string) {
+async function saveSentMessage(env: Env, message: MailMessage, ownerEmail: string, bot = false) {
   try {
     const { workspace } = await requireWorkspace(env)
     if (
+      !bot &&
       workspace.members
         .find((m) => m.id === message.memberId)
         ?.email.trim()
@@ -273,6 +281,16 @@ export async function sendMail(request: Request, env: Env, auth: AuthContext): P
       ...(gmail ? [{ provider }] : []),
     ]),
   )
+  const mailbox =
+    replyToId && auth.bot?.mailboxes
+      ? ((
+          await env.DB.prepare(
+            'SELECT member_id FROM mailbox WHERE id=? AND member_id IN (SELECT value FROM json_each(?))',
+          )
+            .bind(replyToId, JSON.stringify(auth.bot.mailboxes))
+            .first<{ member_id: string }>()
+        )?.member_id ?? memberId)
+      : memberId
   const providerEnv = { ...env, EMAIL_FROM: from }
   let delivery = await findDelivery(env, memberId, requestId)
   let claimed = false
@@ -285,16 +303,17 @@ export async function sendMail(request: Request, env: Env, auth: AuthContext): P
     }
     if (fileIds.length) attachments = await readAttachments(env, auth, fileIds)
     if (replyToId) {
-      const thread = await threadingHeaders(env, memberId, replyToId)
+      const thread = await threadingHeaders(env, mailbox, replyToId)
       if (!thread) throw new HttpError(404, 'The message you are replying to is unavailable.')
       if (thread.headers && supportsEmailCopies('cloudflare')) headers = thread.headers
     }
     const now = Date.now()
+    const allowed = authority(auth, owner, now)
     delivery = await env.DB.prepare(
       `
       INSERT INTO inbox_mail_deliveries (member_id, request_id, message_id, payload_hash, status, created_at, file_ids)
       SELECT ?, ?, ?, ?, 'sending', ?, ?
-      WHERE ${senderAuthorized}
+      WHERE ${allowed.sql}
         AND (? IS NULL OR (SELECT revision FROM workspace_state WHERE id=1) = ?)
         AND (SELECT count(*) FROM inbox_mail_deliveries WHERE member_id = ? AND created_at > ?) < ?
       ON CONFLICT (member_id, request_id) DO NOTHING RETURNING ${deliveryColumns}
@@ -307,8 +326,8 @@ export async function sendMail(request: Request, env: Env, auth: AuthContext): P
         payloadHash,
         now,
         fileIds.length ? JSON.stringify(fileIds) : null,
-        ...authorizationArgs(auth, owner, now),
-        attachments || gmail || from !== owner ? auth.state.revision : null,
+        ...allowed.params,
+        attachments || gmail || from !== owner || auth.bot ? auth.state.revision : null,
         auth.state.revision,
         memberId,
         now - hourMs,
@@ -364,7 +383,7 @@ export async function sendMail(request: Request, env: Env, auth: AuthContext): P
     await requireCurrentSender(env, auth, owner)
     delivery ??= await findDelivery(env, memberId, requestId)
     if (!delivery) {
-      if (fileIds.length && (await requireWorkspace(env)).revision !== auth.state.revision)
+      if ((fileIds.length || auth.bot) && (await requireWorkspace(env)).revision !== auth.state.revision)
         throw new HttpError(409, 'The workspace changed. Check your attachments and retry.')
       throw new HttpError(429, 'You can send up to 20 emails per hour. Try again later.')
     }
@@ -376,7 +395,7 @@ export async function sendMail(request: Request, env: Env, auth: AuthContext): P
     ? await env.DB.prepare(
         "SELECT json_extract(message,'$.threadRoot') AS root FROM mailbox WHERE id=? AND member_id=?",
       )
-        .bind(replyToId, memberId)
+        .bind(replyToId, mailbox)
         .first<{ root: string | null }>()
     : null
   await saveSentMessage(
@@ -400,6 +419,7 @@ export async function sendMail(request: Request, env: Env, auth: AuthContext): P
       createdAt: new Date(confirmedAt ?? delivery.createdAt).toISOString(),
     },
     owner,
+    !!auth.bot,
   )
   return json({ ok: true })
 }

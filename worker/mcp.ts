@@ -3,6 +3,10 @@ import { projectBrief } from '../src/project-health'
 import { draftDestination } from './tiktok-destination'
 import { permissions, type PersonalTool } from '../src/mcp-policy'
 import { identifyMember, recordCall, sharedEnabled } from './member-mcp'
+import { chatEnabled } from './chat-access'
+import { identifyBot, type Bot } from './chat-bots'
+import { botChoices, botInstructions, botToolSchema, chatPostFiles, runBotTool } from './bot-tools'
+import { agentAuth, chatTools, isChatTool, runChatTool, type ChatTool } from './chat-mcp'
 import { projectDate, runPersonalTool } from './personal-tools'
 import { operationsData, operationQuestion } from './operations'
 import { agentReport } from './reports'
@@ -355,8 +359,14 @@ function personalDefinition(name: PersonalTool) {
       return tool(name, label, schema.properties, schema.required)
     }
     default:
+      if (isChatTool(name)) return chatDefinition(name)
       return tool(name, label)
   }
+}
+
+function chatDefinition(name: ChatTool) {
+  const { description, properties, required } = chatTools[name]
+  return tool(name, description, properties, [...required])
 }
 
 function availableTools(env: Env) {
@@ -615,19 +625,40 @@ function rpcError(id: RpcId, code: number, message: string, status = 200) {
   return json({ jsonrpc: '2.0', id, error: { code, message } }, status)
 }
 
-export async function handleMcp(request: Request, env: Env) {
+async function botDefinitions(env: Env, bot: Bot) {
+  const { own, crm } = botChoices(bot)
+  const finance = crm.includes('finance_summary') && (await financeRole(env, bot.owner.member))
+  return [
+    ...[...own, ...Object.keys(chatTools)].map((name) => {
+      const { description, properties, required } = botToolSchema(name)!
+      return tool(name, description, { ...properties, ...(name === 'chat_post' ? chatPostFiles : {}) }, [
+        ...required.filter((k) => name !== 'chat_post' || k !== 'text'),
+      ])
+    }),
+    ...crm.filter((name) => name !== 'finance_summary' || finance).map(personalDefinition),
+  ]
+}
+
+export async function handleMcp(request: Request, env: Env, ctx?: ExecutionContext) {
   const origin = request.headers.get('Origin')
   if (origin !== null && origin !== new URL(request.url).origin && origin !== env.MCP_ORIGIN) {
     return rpcError(null, -32000, 'Origin is unavailable.', 403)
   }
   const token = request.headers.get('Authorization')?.match(/^Bearer ([^\s]+)$/i)?.[1] ?? ''
   const personal = token.startsWith('exa_mcp_') ? await identifyMember(env, token) : null
+  const botKey = token.startsWith('exa_bot_')
+  const bot = botKey ? await identifyBot(env, token) : null
+  if (botKey && !bot)
+    return json({ error: 'This bot key is unavailable.' }, 401, {
+      'WWW-Authenticate': 'Bearer realm="execution-mcp"',
+    })
   // Profile checks must not succeed with a different member's otherwise valid key.
   const expected = request.headers.get('X-CRM-Profile-Version')
   if (expected !== null && (!personal || expected !== personal.version))
     return json({ error: 'This key does not match the current profile and permissions.' }, 401)
   if (
     !personal &&
+    !bot &&
     !token.startsWith('exa_mcp_') &&
     (!env.MCP_TOKEN ||
       env.MCP_TOKEN.length < 32 ||
@@ -638,6 +669,7 @@ export async function handleMcp(request: Request, env: Env) {
   }
   if (
     !personal &&
+    !bot &&
     (token.startsWith('exa_mcp_') ||
       !env.MCP_TOKEN ||
       !(await matchesSecret(token, env.MCP_TOKEN)) ||
@@ -649,9 +681,17 @@ export async function handleMcp(request: Request, env: Env) {
   }
   const allowFinance =
     personal?.grants.includes('finance_summary') && (await financeRole(env, personal.member))
-  const choices = personal
-    ? personal.grants.filter((name) => name !== 'finance_summary' || allowFinance).map(personalDefinition)
-    : availableTools(env)
+  const allowChat = personal?.grants.some(isChatTool) && (await chatEnabled(env))
+  const choices = bot
+    ? await botDefinitions(env, bot)
+    : personal
+      ? personal.grants
+          // chat_private widens the other chat tools. It is not a tool itself.
+          .filter((name) => (isChatTool(name) ? allowChat : name !== 'chat_private'))
+          .filter((name) => name !== 'finance_summary' || allowFinance)
+          .map(personalDefinition)
+      : availableTools(env)
+  const later = ctx && ((work: Promise<unknown>) => ctx.waitUntil(work))
   if (request.method !== 'POST') return new Response(null, { status: 405, headers: { Allow: 'POST' } })
   const requestedVersion = request.headers.get('MCP-Protocol-Version')
   if (requestedVersion && !versions.includes(requestedVersion))
@@ -659,7 +699,7 @@ export async function handleMcp(request: Request, env: Env) {
 
   let message: unknown
   try {
-    message = await readJson(request, 64_000)
+    message = await readJson(request, bot ? 3_000_000 : 64_000)
   } catch (error) {
     if (error instanceof HttpError) return rpcError(null, -32700, error.message, error.status)
     throw error
@@ -692,6 +732,7 @@ export async function handleMcp(request: Request, env: Env) {
         protocolVersion: version,
         capabilities: { tools: {} },
         serverInfo: { name: 'execution-managment', version: '1.0.0' },
+        ...(bot ? { instructions: botInstructions(bot) } : {}),
       })
     }
     case 'ping':
@@ -713,10 +754,17 @@ export async function handleMcp(request: Request, env: Env) {
       if (Object.keys(args).some((key) => !Object.hasOwn(chosen.inputSchema.properties, key)))
         return rpcError(id, -32602, 'Unexpected tool argument.')
       try {
+        if (bot) {
+          if (chosen.inputSchema.required.some((k) => !Object.hasOwn(args, k)))
+            return rpcError(id, -32602, 'Missing required tool argument.')
+          return respond(callResult(await runBotTool(env, bot, chosen.name, args, new URL(request.url).origin, later)))
+        }
         if (personal) {
           if (chosen.inputSchema.required.some((k) => !Object.hasOwn(args, k)))
             return rpcError(id, -32602, 'Missing required tool argument.')
           await recordCall(env, personal, chosen.name)
+          if (isChatTool(chosen.name))
+            return respond(callResult(await runChatTool(env, agentAuth(personal), chosen.name, args, later)))
           return respond(
             callResult(
               await runPersonalTool(

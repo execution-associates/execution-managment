@@ -129,7 +129,10 @@ export async function routeSettings(req: Request, env: Env, auth: AuthContext) {
       throw bad()
     return ids
   }
-  const addresses = new Set(members.map((m) => addr(m.email)))
+  const bots = await env.DB.prepare('SELECT address FROM chat_bots WHERE address IS NOT NULL').all<{
+    address: string
+  }>()
+  const addresses = new Set([...members.map((m) => addr(m.email)), ...bots.results.map((b) => b.address)])
   const routes = input.routes.map((r) => {
     if (!r || typeof r.address !== 'string') throw bad()
     const address = addr(r.address)

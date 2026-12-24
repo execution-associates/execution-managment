@@ -1,5 +1,47 @@
 ﻿# Updating an existing CRM
 
+## v0.16.0 Team chat
+
+Back up first. Apply `0045_team_chat.sql`, `0047_chat_alerts.sql`, `0048_chat_bots.sql` and `0049_bot_access.sql` on D1 before publishing the Worker. VM startup applies them automatically. They only add tables and columns for Chat. [Chat](chat.md) stays off until an administrator turns it on in **Create → Module marketplace**.
+
+**Cloudflare needs one configuration change for live messages.** The automatic updater pauses because `wrangler.jsonc` changed. Keep your own IDs, routes and secrets, and add these top-level entries. If your file already has either key, add to its list.
+
+```json
+"durable_objects": { "bindings": [{ "name": "CHAT_HUB", "class_name": "ChatHub" }] },
+"migrations": [{ "tag": "chat-hub", "new_sqlite_classes": ["ChatHub"] }]
+```
+
+Behind a proxy other than Caddy, allow WebSocket upgrades on `/api/chat/live`. Without either change Chat checks for messages on a timer.
+
+**Sign-in change for everyone.** Using the CRM now keeps you signed in for up to 30 days after signing in. Seven days without use still signs you out. Suspending someone or signing them out in Team still takes effect at once.
+
+**Bots work with their person's access.** A [bot](chat.md#bots) can use the email, files and records of the person in charge of it. Only that person can create its key.
+
+No existing AI key gains chat access. Granting the new Chat tools in a custom role saves names that older versions reject, so remove them from custom roles before rolling back.
+
+To roll back, deploy the older version and keep the database migrations. Older versions ignore Chat.
+
+**On Cloudflare, adding those entries ends one-click rollback.** `wrangler rollback` and the dashboard cannot return to a version from before a Durable Object was added. To keep that option at first, publish this version without the two entries. Chat then checks for messages on a timer. Add them in a separate `wrangler deploy` once you are happy with the release.
+
+After adding them, go back by deploying the older code with no `CHAT_HUB` binding and this `migrations` list. The object holds only open connections, so no messages are lost.
+
+```json
+"migrations": [
+  { "tag": "chat-hub", "new_sqlite_classes": ["ChatHub"] },
+  { "tag": "chat-hub-removed", "deleted_classes": ["ChatHub"] }
+]
+```
+
+To return to Chat later, keep both entries, append `{ "tag": "chat-hub-2", "new_sqlite_classes": ["ChatHub"] }` and restore the binding.
+
+## v0.15.0 Signatures
+
+Back up the database and files. Apply `0044_signatures.sql` after `0043_file_shares.sql` on D1 before publishing. The VM applies it on startup. Deploy the server and web files together: the server reads its document fonts from the web files. Nothing is sent by the upgrade.
+
+[Signatures](signatures.md) adds **Request signatures** to PDF and Word files. Sending needs an HTTPS `PUBLIC_URL`, Cloudflare Email, and Files plus Inbox access. On a VM behind a proxy, set `WEBSITE_PROXY_ADDRESS` so the record holds each signer’s own IP address.
+
+Before rolling back, let open requests finish or cancel them. An older server does not answer signing links, and its cleanup and Files pages do not protect signed documents. Keep the migration and restore the newer version to reach the records again.
+
 ## v0.14.0 Project health and blockers
 
 Update the server and web app together. No new migration or credentials are needed after v0.13.1. Existing tasks and milestones keep their dates and completion state. [Projects](projects.md) calculates schedule health immediately. Personal MCP clients can request health with project and task read access.

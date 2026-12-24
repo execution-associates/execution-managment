@@ -56,7 +56,8 @@ export async function threadingHeaders(env: Env, memberId: string, replyToId: st
     if (!stored) return { headers: undefined }
     const object = await env.FILES.get('workspace/' + stored.key, { range: { offset: 0, length: headLimit } })
     if (!object) return { headers: undefined }
-    const head = new TextDecoder().decode(await object.arrayBuffer())
+    // The VM's stored objects offer only a stream.
+    const head = new TextDecoder().decode(await new Response(object.body).arrayBuffer())
     return { headers: replyHeaders(parseHeaderBlock(head.slice(0, headLimit))) }
   } catch {
     return { headers: undefined }

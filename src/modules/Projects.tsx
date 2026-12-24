@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react'
 import {
   CalendarDays,
   CheckCircle2,
@@ -19,6 +19,7 @@ import { Modal, PageHeader, dayKey } from '../ui'
 import { projectPlans, byDeadline, planProblem, waiting } from '../project-health'
 import { dateLabel, ProjectSignals, TaskPlanning, TaskLinks } from './ProjectSignals'
 import './work.css'
+const Discussion = lazy(() => import('../chat/records'))
 
 type Editor = { type: 'project'; value: Project } | { type: 'task'; value: Task }
 
@@ -434,6 +435,11 @@ export default function Projects({
                     <p className="work-muted work-small work-prewrap">{project.description}</p>
                   )}
                 </div>
+                {!demo && (
+                  <Suspense>
+                    <Discussion key={project.id} kind="project" id={project.id} />
+                  </Suspense>
+                )}
                 {canManageProject && (
                   <div className="work-inline">
                     <button

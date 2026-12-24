@@ -16,6 +16,8 @@ type Entry = {
   label: string
   section?: Section
   admin?: boolean
+  // Never part of a role's defaults. An administrator grants it to a person or a custom role.
+  optIn?: true
 }
 const define = (
   group: string,
@@ -24,6 +26,7 @@ const define = (
   section?: Section,
   admin = false,
 ): Entry => ({ group, mode, label, section, admin })
+const chat = (mode: Entry['mode'], label: string): Entry => ({ group: 'Chat', mode, label, optIn: true })
 export const permissions = {
   list_contacts: define('Contacts', 'Read', 'Search names and companies', 'Contacts'),
   get_contact: define('Contacts', 'Read', 'Contact details, notes and custom fields', 'Contacts'),
@@ -61,6 +64,12 @@ export const permissions = {
   request_offboarding: define('Team', 'Review', 'Request a member suspension'),
   run_report: define('Analytics', 'Read', 'Workspace reporting totals', undefined, true),
   operations_summary: define('Analytics', 'Read', 'Workspace operations summary', undefined, true),
+  chat_list: chat('Read', 'Names of public channels and record discussions'),
+  chat_read: chat('Read', 'Read chat messages'),
+  chat_search: chat('Read', 'Search chat messages'),
+  chat_wait: chat('Read', 'Wait for new chat messages'),
+  chat_private: chat('Read', 'Include your private channels and direct messages in the tools above'),
+  chat_post: chat('Write', 'Post in chat as you, marked “via AI”'),
 } as const
 export type PersonalTool = keyof typeof permissions
 export const personalTools = Object.keys(permissions) as PersonalTool[]
@@ -91,8 +100,9 @@ export function roleTools(member: Member, roles: CustomRole[] = []) {
   return personalTools.filter((key) => {
     if (!eligible(member, key)) return false
     if (member.customRoleId) return custom?.base === member.role && custom.tools.includes(key)
+    const tool: Entry = permissions[key]
+    if (tool.optIn) return false
     if (member.role === 'admin') return true
-    const tool = permissions[key]
     return !!tool.section && (tool.mode === 'Read' || member.role === 'manager')
   })
 }

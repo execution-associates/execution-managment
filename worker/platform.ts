@@ -47,6 +47,9 @@ export interface Env extends AutomationEnv {
   SUPPORT_TOKEN?: string
   SUPPORT_INBOX_EMAIL?: string
   SUPPORT_SMS_ENABLED?: string
+  // Live chat updates. Null addresses every connected browser. Absent on hosts without a live connection.
+  chatSignal?: (members: string[] | null) => Promise<void>
+  chatConnect?: (request: Request, memberId: string) => Promise<Response>
   readPublicPage?: (url: URL, signal: AbortSignal) => Promise<Response>
   COMPOSIO_SLACK_CONNECTED_ACCOUNT_ID?: string
   COMPOSIO_SLACK_CHANNEL_ID?: string
@@ -72,6 +75,15 @@ export interface AuthContext {
   member: Member
   state: WorkspaceState
   sessionHash: string
+  // Set when a bot acts. Its key replaces the browser session in every write.
+  bot?: BotPower
+}
+export interface BotPower {
+  guard: { sql: string; params: (string | number)[] }
+  // Attachments come from the files of the person in charge.
+  files?: AuthContext
+  // Mailboxes whose messages it can answer: its own, then the one of the person in charge.
+  mailboxes?: string[]
 }
 
 export async function readWorkspace(env: Env): Promise<WorkspaceState | null> {
@@ -285,7 +297,10 @@ function memberChanges(
   const retainedHash = retained && retainedMember?.active ? retained.hash : ''
   const writes = [
     ...resetAI,
-    ...['recovery_grants', 'recovery_addresses', 'mail_devices'].map((table) =>
+    env.DB.prepare(
+      'UPDATE chat_bots SET token_hash=NULL WHERE owner_id IN (SELECT value FROM json_each(?)) ' + guarded,
+    ).bind(revoked, writeId),
+    ...['recovery_grants', 'recovery_addresses', 'mail_devices', 'chat_devices'].map((table) =>
       env.DB.prepare(
         'DELETE FROM ' + table + ' WHERE member_id IN (SELECT value FROM json_each(?)) ' + guarded,
       ).bind(revoked, writeId),

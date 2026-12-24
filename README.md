@@ -53,6 +53,7 @@ Admins can reopen setup from Overview while the workspace has no pipeline. Setti
 - **Calendar → Connect Zoom** lets each host [connect their own account](docs/zoom.md), add a Zoom meeting to an event, copy its participant link, reschedule or cancel it. Works on Cloudflare and VM installations.
 - **Inbox → Connect accounts** opens Cloudflare Email, Twilio or TextLink setup. **All messages** combines your incoming and sent messages. Choose Email or Texts to narrow the list, then filter or search within that channel. Admins also see workflow sends accepted by providers, including historical sends. Acceptance does not confirm delivery. Other members' private messages stay in their own inboxes.
 - **[Inbox](docs/inbox.md)** supports formatted reading, downloads, composing, replying and forwarding. Attach private uploads or files you can access. Text sending runs through Workflows. Twilio can route incoming texts to a designated member after [webhook setup](DEPLOYMENT.md#receive-text-messages-in-inbox). TextLink supports outgoing workflow texts only.
+- **Optional [Chat](docs/chat.md)** adds channels, private channels, direct messages, threads, pasted screenshots and file sharing for the team. Turn it on in Create → Module marketplace.
 - **Optional [Finance](docs/finance.md)** lives in Create → Module marketplace. Track invoices, partial payments, receipts and paid costs. Import opening balances, match bank statement CSVs and export reports. Off by default, with separate team and personal AI permissions.
 - **Social calendar → Connect accounts** offers AdaptlyPost, RobinReach and Zernio for Instagram, Facebook Pages, LinkedIn, TikTok, X and Google Business Profile. Check pricing, open **Help me decide** or copy a comparison prompt for your own AI. [Compare publishing and Gmail options](docs/direct-connections.md), including direct connections for Facebook Pages, Instagram, LinkedIn and X, or use Composio for LinkedIn text. **Payments → Connect Stripe** opens Checkout setup. See the [social publishing guide](docs/social.md).
 
@@ -81,6 +82,8 @@ Open **Contacts → Upload CSV** for a spreadsheet with optional tags, list plac
 For optional dashboards, enable [Reporting studio](docs/reports.md) in **Create → Module marketplace**. Build charts from full CRM totals, describe a metric, or adapt exported Tableau, Power BI and Looker charts. Export Excel workbooks, open editable private spreadsheets or connect another reporting tool through [read-only CSV and JSON feeds](docs/reports.md#refresh-an-external-report).
 
 The [Operations center](docs/reports.md#operations-center) is a separate opt-in under **Create → Module marketplace**. Enable it to compare paid checkouts, review quiet deals or prepare team reminders. Both modules work independently.
+
+Use **Files → More actions → Request signatures** to [send a PDF or Word contract for signature](docs/signatures.md). Signers need no account, and everyone gets the completed copy with a signing record.
 
 Use **Files → New document** or **New spreadsheet** to open a [full-page editor](docs/office.md) in a new tab. Save in place, bookmark a file, or share it with the team. [Personal folders, stars and search](docs/files.md) organize R2 or VM storage.
 
@@ -127,6 +130,7 @@ The MCP client has no direct mail, payment, publish or credential tools. Keep th
 - [Deployment, providers and operations](DEPLOYMENT.md) covers the Worker, native VM, Compose, Gmail, Resend, SMS, Composio and Stripe.
 - `npm run dev` starts Vite with sample data by default. Use the built VM or `npm run cf:dev` for authenticated testing.
 - `npm run check` checks TypeScript. `npm test` exercises SQLite, Miniflare D1 and R2, authorization and mocked provider responses.
+- Pull requests get a [temporary preview](docs/cloudflare-previews.md) with made-up data.
 - `npm run smoke` builds the production app and uses a temporary VM database. Install a matching Playwright Chromium headless shell or point `CHROME_PATH` at an existing Chromium executable. It exercises desktop and mobile navigation, a real invitation, signed fixture mail, OAuth initiation, agent proposals and a restart without connecting live accounts.
 - `npm run pilot` runs all checks, the smoke test and detailed browser scenarios covering appearance, sales, employees and integrations. It uses disposable loopback servers with generated credentials, fake contacts and provider responses. No cloud credentials are needed. If Chromium is missing, install the matching headless shell with `npx playwright-core install chromium --only-shell` or set `CHROME_PATH`. Screenshots from the smoke test stay in the ignored `test-results/` directory.
 - `src/` contains UI and shared types. `worker/` contains handlers and integrations. `vm/` implements the Node server and local storage. Numbered SQL migrations run on both databases.

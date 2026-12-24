@@ -15,7 +15,9 @@ import {
 } from '../src/workflow-template'
 import { ProviderError, getProviderStatus, sendMessage } from './providers'
 import type { ProviderEnv } from './providers'
-import { digest, toHex } from './http'
+import { digest, HttpError, toHex } from './http'
+import type { Env } from './platform'
+import { postToHook } from './team-chat'
 import {
   sendWorkflowWebhook,
   workflowWebhook,
@@ -454,6 +456,15 @@ async function sendOutboxItem(
     const webhook = workflowWebhook(env, item.provider)
     if (!webhook) throw new ProviderError('The chat provider is missing valid server configuration.', 503)
     if (item.chatFingerprint !== (await chatFingerprint(rule, webhook))) return null
+    // A Worker cannot rely on calling its own address, so the CRM's own chat is reached directly.
+    if (webhook.origin === URL.parse((env as Env).PUBLIC_URL ?? '')?.origin) {
+      try {
+        await postToHook(env as Env, webhook.pathname.split('/').at(-1)!, item.body)
+        return { providerId: null }
+      } catch (error) {
+        throw new ProviderError(error instanceof HttpError ? error.message : 'Chat could not save this alert.')
+      }
+    }
     return sendWorkflowWebhook(webhook, item.provider, item.body)
   }
   if (

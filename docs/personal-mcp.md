@@ -34,6 +34,8 @@ Personal tools follow each person's assigned role. This works for new teammates 
 
 Assign the role from **Add member** or **Edit member**. Editing the role updates everyone assigned to it, including suspended accounts. Reassign everyone before deleting a role. A change to role assignment, module access or role tools disconnects affected keys. Members can create a new key from their profile if tools remain.
 
+**Chat** tools are never part of a built-in role. Grant them per person or in a custom role. See [Chat](chat.md#your-own-ai-agent).
+
 ## Admin setup
 
 1. For an exception, open **Team → MCP access**, choose the member and click **Save permissions** after editing their selection. The individual override replaces automatic defaults. Custom roles set a hard limit. Reassigning someone keeps only the override tools allowed by their new role. Select **Follow role** to resume automatic updates. The two analytics tools require administrator status.

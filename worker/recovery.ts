@@ -219,6 +219,7 @@ export async function recovery(req: Request, env: Env, ctx?: ExecutionContext) {
         'UPDATE member_mcp SET token_hash=NULL,issued_at=NULL,pending=NULL,version=? WHERE member_id=? AND ' +
           guard,
       ).bind(crypto.randomUUID(), id, id, claim),
+      env.DB.prepare('UPDATE chat_bots SET token_hash=NULL WHERE owner_id=? AND ' + guard).bind(id, id, claim),
       env.DB.prepare('DELETE FROM recovery_grants WHERE member_id=? AND kind<>? AND ' + guard).bind(
         id,
         kind,

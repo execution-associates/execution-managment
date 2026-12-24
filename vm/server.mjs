@@ -9,6 +9,7 @@ import { isIP } from 'node:net'
 import { openDatabase, localFiles } from './storage.mjs'
 import app from '../worker/runtime.ts'
 import { readPublicPage } from './public-page.mjs'
+import { liveHub } from './live.mjs'
 
 const host = process.env.HOST || '127.0.0.1'
 const port = Number(process.env.PORT || 8787)
@@ -58,8 +59,10 @@ const assets = {
     })
   },
 }
+const live = liveHub()
 const env = {
   ...process.env,
+  chatSignal: live.signal,
   RUNTIME_HOST: 'VM',
   readPublicPage,
   DB,
@@ -112,6 +115,7 @@ const server = createServer(async (req, res) => {
     const trustedForm =
       (url.pathname === '/support/chat' ||
         url.pathname === '/site/submit' ||
+        url.pathname === '/api/sign' ||
         /^\/landing\/[a-z0-9-]+\/submit$/.test(url.pathname)) &&
       peer &&
       peer === process.env.WEBSITE_PROXY_ADDRESS
@@ -138,6 +142,22 @@ const server = createServer(async (req, res) => {
     res.end()
   }
 })
+server.on('upgrade', (req, socket, head) =>
+  live.upgrade(req, socket, head, async () => {
+    const url = new URL(req.url, origin)
+    if (url.origin !== origin || url.pathname !== '/api/chat/live') return { status: 404 }
+    const headers = new Headers()
+    for (const name of ['cookie', 'origin', 'upgrade', 'sec-fetch-site'])
+      if (req.headers[name]) headers.set(name, req.headers[name])
+    let member
+    const chatConnect = async (_request, id) => {
+      member = id
+      return new Response(null, { status: 204 })
+    }
+    const { status } = await app.fetch(new Request(url, { headers }), { ...env, chatConnect }, ctx)
+    return { member, status }
+  }),
+)
 server.listen(port, host, () => console.log('Execution Managment ready at ' + origin))
 let active = false
 const timer = setInterval(async () => {
@@ -157,6 +177,7 @@ const timer = setInterval(async () => {
 }, 60000)
 function stop() {
   clearInterval(timer)
+  live.close()
   server.close(() => DB.close())
 }
 process.on('SIGTERM', stop)
