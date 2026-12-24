@@ -11,7 +11,13 @@ import assert from 'node:assert/strict'
 export async function navigateTo(page, name) {
   const button = (label) => page.getByRole('button', { name: label, exact: true })
   await page.locator('.topbar').waitFor()
-  if (await button('Open navigation').isVisible()) await button('Open navigation').click()
+  // The topbar persists across resizes. Wait for Navigation's media query
+  // subscription to replace its children before choosing a menu.
+  if (await page.evaluate(() => matchMedia('(max-width: 1000px)').matches)) {
+    await button('Open navigation').click()
+  } else {
+    await page.locator('nav.horizon, .rail nav').waitFor()
+  }
   const target = page.locator('nav').getByRole('button', { name: new RegExp('^' + name + '(?: \\d+\\+?)?$') })
   if (!(await target.isVisible()) && (await button('More pages').isVisible()))
     await button('More pages').click()
