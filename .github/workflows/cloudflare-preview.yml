@@ -1,0 +1,144 @@
+name: Cloudflare preview
+# One Worker, D1 database and R2 bucket per pull request. See docs/cloudflare-previews.md.
+#
+# This runs from main, not from the pull request, so open pull requests need no change. The
+# job that runs the pull request's code holds no secret. The job that holds the Cloudflare
+# token never runs it. Keep it that way: the token can reach production.
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, closed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      number:
+        description: Pull request number
+        required: true
+      action:
+        type: choice
+        options: [deploy, destroy]
+        default: deploy
+
+permissions: {}
+
+concurrency:
+  group: cloudflare-preview-${{ github.event.pull_request.number || inputs.number }}
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      pull-requests: read
+    outputs:
+      action: ${{ steps.pr.outputs.action }}
+      sha: ${{ steps.pr.outputs.sha }}
+    steps:
+      - name: Look up the pull request
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number || inputs.number }}
+          WANTED: ${{ inputs.action }}
+        run: |
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER")
+          # Forks get no preview: their code would run in this company's Cloudflare account.
+          if [ "$(jq -r .head.repo.full_name <<<"$pr")" != "$GITHUB_REPOSITORY" ]; then
+            echo action=none >> "$GITHUB_OUTPUT"
+          elif [ "$(jq -r .state <<<"$pr")" != open ] || [ "$WANTED" = destroy ]; then
+            echo action=destroy >> "$GITHUB_OUTPUT"
+          elif [ "$(jq -r .base.ref <<<"$pr")" = main ]; then
+            echo action=deploy >> "$GITHUB_OUTPUT"
+            echo "sha=$(jq -r .head.sha <<<"$pr")" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: check
+    if: needs.check.outputs.action == 'deploy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: main
+          path: main
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.check.outputs.sha }}
+          path: pr
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 26.7.0
+          package-manager-cache: false
+      - name: Build the pull request with main's preview files
+        working-directory: pr
+        run: |
+          rm -rf preview
+          cp -r ../main/preview preview
+          npm ci --no-audit --no-fund
+          npm run build:web
+          node preview/build.mjs "$RUNNER_TEMP/preview"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: preview
+          path: ${{ runner.temp }}/preview
+          retention-days: 1
+          include-hidden-files: true
+
+  publish:
+    needs: [check, build]
+    if: >-
+      always() && needs.check.result == 'success' &&
+      (needs.check.outputs.action == 'destroy' ||
+      (needs.check.outputs.action == 'deploy' && needs.build.result == 'success'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # Holds the token. The environment admits only runs from main.
+    environment: cloudflare-preview
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      NUMBER: ${{ github.event.pull_request.number || inputs.number }}
+      ACTION: ${{ needs.check.outputs.action }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 26.7.0
+          package-manager-cache: false
+      - run: npm ci --no-audit --no-fund
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: env.ACTION == 'deploy'
+        with:
+          name: preview
+          path: ${{ runner.temp }}/preview
+      - name: Publish or remove the preview
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PREVIEW_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ "$ACTION" = deploy ]; then
+            node preview/cloudflare.mjs deploy "$NUMBER" "$RUNNER_TEMP/preview"
+          else
+            node preview/cloudflare.mjs destroy "$NUMBER"
+          fi
+      - name: Post the preview address
+        if: env.ACTION == 'deploy'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          marker='<!-- cloudflare-preview -->'
+          found=$(gh api "repos/$GITHUB_REPOSITORY/issues/$NUMBER/comments" --paginate \
+            --jq ".[] | select(.body | startswith(\"$marker\")) | .id" | head -1)
+          [ -n "$found" ] && exit 0
+          gh pr comment "$NUMBER" --repo "$GITHUB_REPOSITORY" --body "$marker
+          Preview on Cloudflare: https://crm-pr-$NUMBER.execution.associates/preview
+
+          Sign in there as the sample administrator and read the email it would have sent. It needs an Execution Associates login, updates after each push and is removed when this pull request closes."
