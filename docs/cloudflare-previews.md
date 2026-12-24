@@ -38,3 +38,4 @@ The files in `preview/` are always taken from `main`, so a pull request that cha
 ## Cost and limits
 
 The account is on Workers Paid, so previews add no fixed cost. Requests, D1 and R2 use draws on the plan's included amounts, and a handful of idle previews is far inside them. The limits that apply are per account: 500 Workers and 250 cron triggers.
+
