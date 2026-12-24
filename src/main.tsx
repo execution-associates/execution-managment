@@ -59,6 +59,11 @@ const Finance = lazy(() => import('./finance/Finance'))
 const Marketplace = lazy(() => import('./Marketplace'))
 const SupportDesk = lazy(() => import('./SupportDesk'))
 const OfficePage = lazy(() => import('./modules/OfficePage'))
+const Signatures = lazy(() => import('./modules/Signatures'))
+function signatureRoute() {
+  const match = /^#signatures(?:\/([\w-]{1,60}))?$/.exec(location.hash)
+  return match ? { id: match[1] } : undefined
+}
 function officeRoute() {
   const [path, query] = location.hash.split('?')
   const folderId = new URLSearchParams(query).get('folder') || undefined
@@ -68,6 +73,14 @@ function officeRoute() {
     : undefined
 }
 import { useDiagnostics } from './Diagnostics'
+import { useTeamChat } from './chat/useTeamChat'
+import { decodeMentions, type ChatMessage } from './team-chat'
+const ChatPage = lazy(() => import('./chat/ChatPage'))
+// Chat stays off the shared section list, which also drives the permission editor.
+function sectionFromHash(): Section {
+  const name = location.hash.slice(1).split('/')[0]
+  return name === 'Chat' ? 'Chat' : (sections.find((s) => s === location.hash.slice(1)) ?? 'Overview')
+}
 import { catalog, type ModuleTarget } from './module-catalog'
 import './studio.css'
 
@@ -163,9 +176,8 @@ function App() {
   const [loading, setLoading] = useState(true)
   const [demo, setDemo] = useState(false)
   const [office, openOffice] = useState(officeRoute)
-  const [section, setSection] = useState<Section>(
-    () => sections.find((s) => s === location.hash.slice(1)) ?? 'Overview',
-  )
+  const [signing, openSigning] = useState(signatureRoute)
+  const [section, setSection] = useState<Section>(sectionFromHash)
   const appearance = useAppearance(snapshot?.memberId, demo)
   const [overlay, setOverlay] = useState<Overlay>()
   const [choice, selectPage] = useState<PageChoice>({ slug: '' })
@@ -200,8 +212,10 @@ function App() {
     'execution-operations:v1:' + memberKey,
     notify,
   )
+  const chat = useTeamChat(demo || hostedDemo ? undefined : snapshot?.memberId, section === 'Chat' && !office)
   function launch(target: ModuleTarget) {
     if (target === 'finance') go('Payments', 'finance:home')
+    else if (target === 'chat') go('Chat')
     else if (target === 'reports') {
       toggleReports(true)
       setOverlay('reports')
@@ -242,7 +256,11 @@ function App() {
       active = false
     }
   }, [snapshot, demo])
-  const [found, setFound] = useState<{ contacts: ContactPage['contacts']; deals: DealPage['deals'] }>()
+  const [found, setFound] = useState<{
+    contacts: ContactPage['contacts']
+    deals: DealPage['deals']
+    chat: ChatMessage[]
+  }>()
   useEffect(() => {
     setFound(undefined)
     const q = search.trim()
@@ -261,8 +279,17 @@ function App() {
           canSearch('Pipeline')
             ? api<DealPage>('deals' + suffix, undefined, 'GET', controller.signal).catch(() => null)
             : null,
-        ]).then(([c, d]) => {
-          if (!controller.signal.aborted) setFound({ contacts: c?.contacts || [], deals: d?.deals || [] })
+          chat.enabled
+            ? api<{ messages: ChatMessage[] }>(
+                'chat/search?q=' + encodeURIComponent(q),
+                undefined,
+                'GET',
+                controller.signal,
+              ).catch(() => null)
+            : null,
+        ]).then(([c, d, m]) => {
+          if (!controller.signal.aborted)
+            setFound({ contacts: c?.contacts || [], deals: d?.deals || [], chat: m?.messages || [] })
         }),
       220,
     )
@@ -270,7 +297,7 @@ function App() {
       controller.abort()
       clearTimeout(timer)
     }
-  }, [demo, snapshot, overlay, search])
+  }, [demo, snapshot, overlay, search, chat.enabled])
   const saving = useRef(false)
   const close = () => {
     configureSiteAI(false)
@@ -285,8 +312,9 @@ function App() {
   }
   function go(s: Section, id?: string) {
     close()
-    if (office) {
+    if (office || signing) {
       openOffice(undefined)
+      openSigning(undefined)
       void refresh()
     }
     setSection(s)
@@ -339,7 +367,8 @@ function App() {
     const onPop = () => {
       if (!window.dispatchEvent(new Event('office-before-navigate', { cancelable: true }))) return
       openOffice(officeRoute())
-      setSection(sections.find((s) => s === location.hash.slice(1)) || 'Overview')
+      openSigning(signatureRoute())
+      setSection(sectionFromHash())
       focus(undefined)
       close()
     }
@@ -436,7 +465,7 @@ function App() {
             sessionStorage.removeItem('execution-sample')
             setDemo(false)
             setSnapshot(s)
-            if (!office) go(section==='Inbox'?'Inbox':'Overview')
+            if (!office && !signing) go(section==='Inbox'?'Inbox':'Overview')
           }}
           tryDemo={() => {
             explore()
@@ -511,7 +540,7 @@ function App() {
     }
   }
   const can = (s: Section) =>
-    me.role === 'admin' || (s !== 'Team' && s !== 'Settings' && (s === 'Overview' || me.access.includes(s)))
+    s === 'Chat' ? chat.enabled : me.role === 'admin' || (s !== 'Team' && s !== 'Settings' && (s === 'Overview' || me.access.includes(s)))
   const active = can(section) ? section : 'Overview'
   const withFiles = fileCatalog ? { ...data, files: fileCatalog.files } : data
   const props: PageProps = {
@@ -566,6 +595,13 @@ function App() {
         {status}
       </Suspense>
     )
+  if (signing && can('Files'))
+    return (
+      <Suspense fallback={<div className="loading">Opening signatures…</div>}>
+        <Signatures {...props} {...signing} section="Files" />
+        {status}
+      </Suspense>
+    )
   const unread = demo ? data.messages.filter((m) => !m.read).length : mailCount
   const matches =
     overlay === 'search'
@@ -579,10 +615,17 @@ function App() {
             : withFiles,
           search,
           can,
-          sections.map((section) => ({ section, label: title(section) })),
+          [...sections, 'Chat' as const].map((section) => ({ section, label: title(section) })),
           reportsEnabled,
           operationsEnabled,
           finance.active,
+        ).concat(
+          (found?.chat ?? []).slice(0, 6).map((m) => ({
+            section: 'Chat' as const,
+            id: m.conversationId + '/' + m.id,
+            label: decodeMentions(m.body, (id) => data.members.find((p) => p.id === id)?.name ?? 'teammate').slice(0, 90) || m.files[0]?.name || 'Message',
+            detail: 'Chat · ' + m.author.name,
+          })),
         )
       : []
   const pages: Record<Section, ReactNode> = {
@@ -644,6 +687,11 @@ function App() {
       <Payments {...props} openId={openId} />
     ),
     Team: <Team {...props} />,
+    Chat: (
+      <Suspense fallback={<div role="status">Opening Chat…</div>}>
+        <ChatPage {...props} chat={chat} openId={openId} />
+      </Suspense>
+    ),
     Settings: <Settings {...props} openId={openId} setup={() => setSetup(true)} openStudio={setOverlay} />,
   }
   return (
@@ -656,6 +704,7 @@ function App() {
             position={appearance.position}
             can={can}
             unread={unread}
+            chatUnread={chat.badge}
           />
           <div className="top-actions">
             {demo && (
@@ -747,6 +796,7 @@ function App() {
             {...props}
             onClose={close}
             finance={finance}
+            chat={chat}
             launch={launch}
             reportsEnabled={reportsEnabled}
             disableReports={() => toggleReports(false)}

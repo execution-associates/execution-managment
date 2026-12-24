@@ -47,6 +47,9 @@ export interface Env extends AutomationEnv {
   SUPPORT_TOKEN?: string
   SUPPORT_INBOX_EMAIL?: string
   SUPPORT_SMS_ENABLED?: string
+  // Live chat updates. Null addresses every connected browser. Absent on hosts without a live connection.
+  chatSignal?: (members: string[] | null) => Promise<void>
+  chatConnect?: (request: Request, memberId: string) => Promise<Response>
   readPublicPage?: (url: URL, signal: AbortSignal) => Promise<Response>
   COMPOSIO_SLACK_CONNECTED_ACCOUNT_ID?: string
   COMPOSIO_SLACK_CHANNEL_ID?: string

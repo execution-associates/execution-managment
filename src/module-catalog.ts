@@ -1,6 +1,7 @@
 import type { Rule } from './model'
 export type ModuleTarget =
   | 'finance'
+  | 'chat'
   | 'reports'
   | 'operations'
   | 'kit'
@@ -58,6 +59,15 @@ export const catalog: Listing[] = [
     summary: 'Optional accounting for invoices, expenses, receipts, bank matching and double-entry reports.',
     instruction:
       'Help me set up the optional Finance module. Ask first if I want to keep my accounting software, start fresh or bring over opening balances. Check that USD and one set of books fit. If I use QuickBooks, Xero or Zoho Books, help me export a trial balance and open invoices. Agree on a cutover date, avoid double-counting receivables or cash, and reconcile before switching. Never request credentials, move money or post entries. For analysis use only finance_summary with an explicit personal grant. See docs/finance.md.',
+  },
+  {
+    id: 'team-chat',
+    name: 'Chat',
+    category: 'Automation',
+    target: 'chat',
+    summary: 'Channels, direct messages, threads and files for your team, next to your CRM records.',
+    instruction:
+      'Help me move my team’s conversations into the optional Chat module. An administrator turns it on in Create > Module marketplace > Chat. Ask which channels we use today, which should be private and who belongs in each. Suggest a short trial beside our current chat app before switching. Chat has no guest access and does not import old messages. See docs/chat.md.',
   },
   {
     id: 'operations',

@@ -1,0 +1,26 @@
+name: Preview
+# isb builds and serves the preview from its own webhook. This only posts the address.
+# It never checks out or runs code from the pull request.
+on:
+  pull_request:
+    types: [opened, reopened]
+    branches: [main]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  link:
+    # Pull requests from forks get no preview, because it would run their code on our server.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Post the preview address
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          gh pr comment "$NUMBER" --repo "$GITHUB_REPOSITORY" --body "Preview: https://crm-pr-$NUMBER.execution.associates/preview
+
+          Sign in there as the sample administrator and read the email it would have sent. It needs an Execution Associates login, rebuilds a few minutes after each push and is removed when this pull request closes."
