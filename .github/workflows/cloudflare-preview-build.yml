@@ -1,0 +1,53 @@
+name: Cloudflare preview build
+# Runs the pull request's code, so it holds no secret and publishes nothing. When it finishes,
+# cloudflare-preview.yml takes over from main. See docs/cloudflare-previews.md.
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, closed]
+    branches: [main]
+  workflow_call:
+    inputs:
+      sha:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # Forks get no preview: their code would run in this company's Cloudflare account.
+    if: >-
+      inputs.sha != '' || (github.event.action != 'closed' &&
+      github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: main
+          path: main
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ inputs.sha || github.event.pull_request.head.sha }}
+          path: pr
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 26.7.0
+          package-manager-cache: false
+      - name: Build the pull request with main's preview files
+        working-directory: pr
+        run: |
+          rm -rf preview
+          cp -r ../main/preview preview
+          npm ci --no-audit --no-fund
+          npm run build:web
+          node preview/build.mjs "$RUNNER_TEMP/preview"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: preview
+          path: ${{ runner.temp }}/preview
+          retention-days: 1
+          include-hidden-files: true

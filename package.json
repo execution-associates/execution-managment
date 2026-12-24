@@ -16,7 +16,7 @@
     "support:cli": "node scripts/support-cli.mjs",
     "customize": "node scripts/customize.mjs",
     "check": "tsc --noEmit",
-    "test": "vitest run worker src/import-csv.test.ts --exclude \"test-results/**\"",
+    "test": "vitest run worker src/import-csv.test.ts preview --exclude \"test-results/**\"",
     "cf:dev": "npm run build:web && wrangler d1 migrations apply DB --local && wrangler dev",
     "cf:deploy": "npm run build:web && wrangler d1 migrations apply DB --remote && wrangler deploy",
     "setup": "node scripts/setup.mjs",
