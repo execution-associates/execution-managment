@@ -55,6 +55,7 @@ jobs:
             node scripts/pilot-mail.mjs
             node scripts/pilot-team.mjs
             node scripts/pilot-team-chat.mjs
+            node scripts/pilot-signatures.mjs
           fi
 
   acceptance:

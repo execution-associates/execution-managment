@@ -9,6 +9,7 @@
 - **Starred** lists the files you starred.
 - **Shared with me** lists files shared directly with you by another member.
 - **Shared** shows team folders and files shared with everyone who has Files access.
+- **Signatures** lists documents [sent for signature](signatures.md).
 - **Trash** holds your removed files for 30 days.
 
 Switch between the list and grid layouts with the buttons beside the search box. The layout is remembered in this browser. **Sort files** orders the list by newest first or by name.
@@ -51,7 +52,7 @@ For large uploads, leave Files open to see progress. The app retries temporary f
 
 To register files already held in storage, use the [administrator adoption guide](file-adoption.md). Adopted objects stay in storage after removal, Trash expiry and permanent deletion.
 
-Use the download button to save a copy. **Remove** moves your file to private Trash and immediately removes shared access. Files attached to sent or pending mail are protected.
+Use the download button to save a copy. **Remove** moves your file to private Trash and immediately removes shared access. Files attached to sent or pending mail are protected, and so are completed [signed documents](signatures.md).
 
 Open **Trash** to download, restore or permanently delete an item. Restoring makes a file private, even when it was previously shared. Deleting forever also removes that file's previous versions. Trash and [version history](office.md) count toward your storage until purged or expired. The scheduled cleanup job removes expired objects. Install migration `0023_drive_history.sql` before updating the app and keep the scheduler enabled.
 

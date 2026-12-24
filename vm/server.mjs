@@ -115,6 +115,7 @@ const server = createServer(async (req, res) => {
     const trustedForm =
       (url.pathname === '/support/chat' ||
         url.pathname === '/site/submit' ||
+        url.pathname === '/api/sign' ||
         /^\/landing\/[a-z0-9-]+\/submit$/.test(url.pathname)) &&
       peer &&
       peer === process.env.WEBSITE_PROXY_ADDRESS

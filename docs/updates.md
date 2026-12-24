@@ -14,6 +14,13 @@ Back up first. Apply `0045_team_chat.sql` on D1 before publishing the Worker. VM
 Behind a proxy other than Caddy, allow WebSocket upgrades on `/api/chat/live`. Without either change Chat checks for messages on a timer.
 
 To roll back, deploy the older version and keep the migration. Older versions ignore Chat. On Cloudflare, keep the `ChatHub` entries and class until you no longer need the newer version, because a Worker cannot drop a Durable Object class without its own migration.
+## v0.15.0 Signatures
+
+Back up the database and files. Apply `0044_signatures.sql` after `0043_file_shares.sql` on D1 before publishing. The VM applies it on startup. Deploy the server and web files together: the server reads its document fonts from the web files. Nothing is sent by the upgrade.
+
+[Signatures](signatures.md) adds **Request signatures** to PDF and Word files. Sending needs an HTTPS `PUBLIC_URL`, Cloudflare Email, and Files plus Inbox access. On a VM behind a proxy, set `WEBSITE_PROXY_ADDRESS` so the record holds each signer’s own IP address.
+
+Before rolling back, let open requests finish or cancel them. An older server does not answer signing links, and its cleanup and Files pages do not protect signed documents. Keep the migration and restore the newer version to reach the records again.
 
 ## v0.14.0 Project health and blockers
 
