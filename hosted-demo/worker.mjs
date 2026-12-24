@@ -276,6 +276,7 @@ export class DemoRoom extends DurableObject {
     const env = {
       DB: demoDB(storage),
       FILES: demoFiles(storage),
+      ASSETS: this.env.ASSETS,
       MCP_TOKEN: await sign(this.env, 'mcp', id),
       MCP_SCOPES: scopes,
       PUBLIC_URL: url.origin,

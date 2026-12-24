@@ -7,6 +7,7 @@ import {
   File,
   FileArchive,
   FileImage,
+  FileSignature,
   FileText,
   Film,
   Folder,
@@ -347,6 +348,22 @@ export default function Files({
     }
   }
 
+  async function requestSignatures(file: FileEntry) {
+    if (demo) return notify('Sending for signature works in your own workspace. Open Signatures to see a sample.')
+    if (working) return
+    setWorking(true)
+    setError('')
+    try {
+      const { id } = await api<{ id: string }>('signatures', { fileId: file.id })
+      location.hash = '#signatures/' + id
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Could not prepare this document.')
+      window.scrollTo({ top: 0 })
+    } finally {
+      setWorking(false)
+    }
+  }
+
   async function upload(selection: File[], visibility = shared) {
     if (!selection.length || working) return 'Wait until the current upload finishes.'
     setWorking(true)
@@ -543,6 +560,7 @@ export default function Files({
     const canLocate = folders && itemFor(drive, file.id).folderId && (searching || !folderView)
     const starred = itemFor(drive, file.id).starred
     const kind = officeKind(file.name)
+    const signable = /\.(pdf|docx)$/i.test(file.name)
     const menuId = 'file:' + file.id
     return (
       <div className="work-inline drive-actions">
@@ -602,7 +620,7 @@ export default function Files({
             <Trash2 size={15} />
           </button>
         )}
-        {(canMove || canLocate || (kind && !demo)) && (
+        {(canMove || canLocate || signable || (kind && !demo)) && (
           <div className="drive-menu-anchor" data-drive-menu>
             <button
               className="work-icon-button"
@@ -648,6 +666,18 @@ export default function Files({
                     }}
                   >
                     <Pencil size={14} /> Open here
+                  </button>
+                )}
+                {signable && (
+                  <button
+                    role="menuitem"
+                    disabled={working}
+                    onClick={() => {
+                      setMenu(undefined)
+                      void requestSignatures(file)
+                    }}
+                  >
+                    <FileSignature size={14} /> Request signatures
                   </button>
                 )}
                 {kind && !demo && file.ownerId === me.id && (
@@ -1018,6 +1048,10 @@ export default function Files({
                 <Icon size={15} aria-hidden="true" /> {label}
               </button>
             ))}
+          <button onClick={() => (location.hash = '#signatures')}>
+            <FileSignature size={15} aria-hidden="true" />
+            Signatures
+          </button>
           {!demo && (
             <button onClick={() => setRecovery('')}>
               <Trash2 size={15} />
