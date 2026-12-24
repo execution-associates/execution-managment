@@ -11,7 +11,8 @@ A preview has no provider keys. It refuses outside requests and writes email to 
 - `Dockerfile` has a `preview` stage that runs `scripts/preview.mjs` in front of the normal VM server. Ordinary builds use the last stage and leave it out.
 - The `crm` app in the `exa` org of isb builds that stage. Its `previews` settings watch `main`, keep up to five previews and give each its own storage. `isb --org exa app previews ls crm` lists them, and `isb --org exa app previews logs crm <number>` shows a build.
 - A repository webhook sends pull request events to isb. Pushes are not sent, so merging deploys nothing.
-- Cloudflare Access covers `crm-pr-*.execution.associates`. isb publishes a preview only while Access covers its address.
+- The Cloudflare Access application **CRM pull request previews** covers `crm-pr-*.execution.associates` and lists the names for pull requests 14 to 60. isb publishes a preview only when Access covers its exact name, and it does not read the `crm-pr-*` pattern. Add names to that application before pull request 61. Without one, the preview builds but its address does not open.
+- A second Access application lets GitHub reach only the webhook path for this app. isb checks GitHub's signature on each request.
 - `.github/workflows/preview.yml` posts the link. Pull requests from forks get no preview.
 
 ## Run it locally
