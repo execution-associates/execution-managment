@@ -26,7 +26,14 @@ A branch that adds another kind of binding, such as a queue or KV, fails to depl
 
 ## Setup
 
-`.github/workflows/cloudflare-preview.yml` runs from `main`. It needs the GitHub environment `cloudflare-preview`, limited to the `main` branch, with two secrets:
+Two workflows do the work:
+
+- `cloudflare-preview-build.yml` runs on the pull request, builds it with `main`'s preview files and holds no secret.
+- `cloudflare-preview.yml` runs from `main` when the build finishes, publishes or removes the preview, and sweeps hourly for previews of closed pull requests.
+
+GitHub blocks `pull_request_target` by default on public repositories, which is why they are two. A pull request that conflicts with `main` gets no build until the conflict is fixed.
+
+The publishing workflow needs the GitHub environment `cloudflare-preview`, limited to the `main` branch, with two secrets:
 
 - `CLOUDFLARE_ACCOUNT_ID`
 - `CLOUDFLARE_PREVIEW_TOKEN`: an account token with Workers Scripts, D1 and Workers R2 Storage edit, plus Workers Routes and DNS edit on the `execution.associates` zone. Cloudflare cannot limit it to preview names, so it can also change production. Keep it in the environment, away from jobs that run pull request code.
