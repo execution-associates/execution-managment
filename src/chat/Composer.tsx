@@ -71,9 +71,17 @@ export default function Composer({
   const [dismissed, dismiss] = useState(-1)
   const area = useRef<HTMLTextAreaElement>(null)
   const picker = useRef<HTMLInputElement>(null)
+  const placed = useRef<number>(undefined)
   const current = useRef(uploads)
   current.current = uploads
 
+  // Runs before the next keystroke, so fast typing after a mention stays in order.
+  useLayoutEffect(() => {
+    if (placed.current === undefined) return
+    area.current!.focus()
+    area.current!.setSelectionRange(placed.current, placed.current)
+    placed.current = undefined
+  }, [text])
   useLayoutEffect(() => {
     const el = area.current!
     el.style.height = 'auto'
@@ -169,11 +177,8 @@ export default function Composer({
   function insert(value: string, begin = area.current!.selectionStart, end = area.current!.selectionEnd) {
     change(text.slice(0, begin) + value + text.slice(end))
     const position = begin + value.length
-    requestAnimationFrame(() => {
-      area.current?.focus()
-      area.current?.setSelectionRange(position, position)
-      setCaret(position)
-    })
+    placed.current = position
+    setCaret(position)
   }
   const mention = (person: Person) => insert('@' + person.name + ' ', at, caret)
 
