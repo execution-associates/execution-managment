@@ -2,7 +2,7 @@ import ContactFilters from './ContactFilters'
 import CampaignButton from './CampaignButton'
 import { contactPasses, emptyFilters, usable, type Criteria } from './contact-filters'
 import { loadCheckpoint } from './import-csv'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDown,
   ArrowUp,
@@ -18,6 +18,8 @@ import {
 import { newId, type Contact, type Deal, type Stage } from './model'
 import { api, Avatar, Field, FormActions, Modal, PageHeader, Toggle, money } from './ui'
 import ContactActivity from './ContactActivity'
+const Discussion = lazy(() => import('./chat/records'))
+import SignatureLinks from './modules/SignatureLinks'
 import ContactSelect from './ContactSelect'
 import {
   contactsUrl,
@@ -153,6 +155,11 @@ export function ContactEditor({
   }
   return (
     <Modal title={item ? 'Edit contact' : 'New contact'} onClose={close}>
+      {item && !props.demo && (
+        <Suspense>
+          <Discussion kind="contact" id={item.id} />
+        </Suspense>
+      )}
       <form onSubmit={submit}>
         <div className="form-grid">
           {(['name', 'company', 'email', 'phone'] as const).map((key) => (
@@ -234,6 +241,9 @@ export function ContactEditor({
             onChange={(v) => set({ ...c, smsConsent: v })}
           />
         </div>
+        {item && (me.role === 'admin' || me.access.includes('Files')) && (
+          <SignatureLinks kind="contact" id={item.id} demo={demo} />
+        )}
         {item && (
           <ContactActivity
             detail={detail}
@@ -658,6 +668,11 @@ export function DealEditor({
   }
   return (
     <Modal title={item ? 'Deal details' : 'New deal'} onClose={close}>
+      {item && !demo && (
+        <Suspense>
+          <Discussion kind="deal" id={item.id} />
+        </Suspense>
+      )}
       <form onSubmit={submit}>
         <div className="form-grid">
           <Field wide label="Deal name">
@@ -716,6 +731,9 @@ export function DealEditor({
             <textarea rows={3} value={d.notes} onChange={(e) => set({ ...d, notes: e.target.value })} />
           </Field>
         </div>
+        {item && (me.role === 'admin' || me.access.includes('Files')) && (
+          <SignatureLinks kind="deal" id={item.id} demo={demo} />
+        )}
         {error && (
           <p className="request-error" role="alert">
             {error}

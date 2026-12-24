@@ -10,6 +10,7 @@ import {
   Kanban,
   LayoutDashboard,
   Menu,
+  MessageCircle,
   MessagesSquare,
   Settings,
   Users,
@@ -32,25 +33,31 @@ export const icons = {
   Payments: CircleDollarSign,
   Team: Users,
   Settings,
+  Chat: MessageCircle,
 }
 const groups: [string, Section[]][] = [
-  ['Workspace', ['Overview', 'Inbox', 'Calendar', 'Projects', 'Files']],
+  ['Workspace', ['Overview', 'Chat', 'Inbox', 'Calendar', 'Projects', 'Files']],
   ['Business', ['Pipeline', 'Contacts', 'Payments', 'Social', 'Workflows']],
   ['Administration', ['Team', 'Settings']],
 ]
-const primary: Section[] = ['Overview', 'Inbox', 'Calendar', 'Pipeline', 'Contacts', 'Projects']
+const roomy: Section[] = ['Overview', 'Chat', 'Inbox', 'Calendar', 'Pipeline', 'Contacts', 'Projects']
 const compact = matchMedia('(max-width: 1000px)')
+const narrow = matchMedia('(max-width: 1160px)')
 export const sectionTitle = (s: Section) => (s === 'Social' ? 'Social calendar' : s)
 type NavProps = Pick<PageProps, 'go' | 'section' | 'me' | 'data'> & {
   position: 'top' | 'side'
   finance?: boolean
   unread: number
+  chatUnread?: number
   can: (section: Section) => boolean
 }
 
-export function Navigation({ position, section, go, can, unread, data, me, finance }: NavProps) {
+export function Navigation({ position, section, go, can, unread, chatUnread = 0, data, me, finance }: NavProps) {
   const labelFor = (s: Section) => (finance && s === 'Payments' ? 'Finance' : sectionTitle(s))
   const small = useMedia(compact)
+  // Seven links do not fit beside the header actions on a narrow desktop.
+  const tight = useMedia(narrow) && can('Chat')
+  const primary = tight ? roomy.filter((s) => s !== 'Projects') : roomy
   const [more, setMore] = useState(false)
   const menu = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -104,6 +111,9 @@ export function Navigation({ position, section, go, can, unread, data, me, finan
         <Icon aria-hidden="true" />
         {rail && s === 'Social' ? 'Social' : labelFor(s)}
         {s === 'Inbox' && unread > 0 && <span className="unread">{unread > 99 ? '99+' : unread}</span>}
+        {s === 'Chat' && chatUnread > 0 && (
+          <span className="unread">{chatUnread > 99 ? '99+' : chatUnread}</span>
+        )}
       </button>
     )
   }

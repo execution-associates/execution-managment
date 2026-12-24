@@ -68,7 +68,7 @@ Create an incoming webhook in the team chat provider for the channel that should
 | Destination | Server configuration                                                                                                                                                                            |
 | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Slack       | Store the complete incoming URL as `AUTOMATION_SLACK_WEBHOOK_URL`.                                                                                                                              |
-| Mattermost  | Store the complete incoming URL as `AUTOMATION_MATTERMOST_WEBHOOK_URL` and set `AUTOMATION_MATTERMOST_ORIGIN` to the HTTPS origin of the Mattermost server, such as `https://chat.example.com`. |
+| Mattermost  | Store the complete incoming URL as `AUTOMATION_MATTERMOST_WEBHOOK_URL` and set `AUTOMATION_MATTERMOST_ORIGIN` to the HTTPS origin of the Mattermost server, such as `https://chat.example.com`. A [Chat posting address](chat.md#bots) from this CRM works here too. |
 
 Each provider has one configured channel. The URL is a secret. Use the Worker secret store or the VM's protected environment file. Choose a private channel whose members may see the metadata you include. Slack requires an official Slack webhook origin. Mattermost must match the configured HTTPS origin. The worker requires a direct response from the configured URL. [Slack incoming webhooks](https://api.slack.com/messaging/webhooks), [Mattermost incoming webhooks](https://docs.mattermost.com/developers/integrate/webhooks/incoming)
 

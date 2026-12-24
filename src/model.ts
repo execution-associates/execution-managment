@@ -12,6 +12,8 @@ export type Section =
   | 'Payments'
   | 'Team'
   | 'Settings'
+  // Available to the whole team while Chat is on. Never stored in a person's access list.
+  | 'Chat'
 export interface Member {
   customRoleId?: string
   id: string

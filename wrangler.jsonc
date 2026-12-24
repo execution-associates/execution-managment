@@ -17,5 +17,8 @@
     { "binding": "DB", "database_name": "execution-managment", "migrations_dir": "migrations" },
   ],
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "execution-managment-files" }],
+  // Live updates for Chat. Without this, browsers check for new messages every few seconds.
+  "durable_objects": { "bindings": [{ "name": "CHAT_HUB", "class_name": "ChatHub" }] },
+  "migrations": [{ "tag": "chat-hub", "new_sqlite_classes": ["ChatHub"] }],
   "triggers": { "crons": ["* * * * *"] },
 }

@@ -1,4 +1,5 @@
 import type { FinanceControl } from './finance/useFinance'
+import type { TeamChat } from './chat/useTeamChat'
 import { useState } from 'react'
 import {
   ChartColumn,
@@ -29,6 +30,7 @@ const badges = {
 }
 const buttons: Record<ModuleTarget, string> = {
   finance: 'Open Finance',
+  chat: 'Open Chat',
   reports: 'Open reporting studio',
   operations: 'Open operations center',
   support: 'Open customer support',
@@ -64,6 +66,7 @@ export default function Marketplace({
   data,
   demo,
   finance,
+  chat,
   save,
   onClose,
   launch,
@@ -75,6 +78,7 @@ export default function Marketplace({
 }: PageProps & {
   onClose: () => void
   finance: FinanceControl
+  chat: TeamChat
   reportsEnabled: boolean
   disableReports: () => void
   operationsEnabled: boolean
@@ -93,6 +97,8 @@ export default function Marketplace({
   const installed = (item: Listing) =>
     item.target === 'finance'
       ? finance.active
+      : item.target === 'chat'
+        ? chat.enabled
       : item.target === 'reports'
         ? reportsEnabled
         : item.target === 'operations'
@@ -110,6 +116,19 @@ export default function Marketplace({
     try {
       await finance.update({ action: enable ? 'enable' : 'disable' })
       if (enable) launch('finance')
+    } catch (e) {
+      fail((e as Error).message)
+    } finally {
+      working(false)
+    }
+  }
+  async function changeChat(enable: boolean) {
+    if (busy) return
+    working(true)
+    fail('')
+    try {
+      await chat.setEnabled(enable)
+      if (enable) launch('chat')
     } catch (e) {
       fail((e as Error).message)
     } finally {
@@ -324,7 +343,38 @@ export default function Marketplace({
                     {error && <p role="alert">{error}</p>}
                   </div>
                 )}
-                {active.target !== 'finance' && (
+                {active.target === 'chat' && (
+                  <div className="stack">
+                    <p>
+                      Off until you turn it on. Everyone on the team then gets Chat and a shared #general
+                      channel. Private channels and direct messages are readable only by the people in them,
+                      administrators included. Anyone with access to the database or its backups could still
+                      read them.
+                    </p>
+                    {demo ? (
+                      <p>Open a signed-in workspace to use Chat.</p>
+                    ) : chat.enabled ? (
+                      <>
+                        <button className="btn primary" onClick={() => launch('chat')}>
+                          Open Chat
+                        </button>
+                        <details>
+                          <summary>Turn off Chat</summary>
+                          <p>Hides Chat for everyone and keeps all messages and files.</p>
+                          <button className="btn" disabled={busy} onClick={() => void changeChat(false)}>
+                            Turn off and keep messages
+                          </button>
+                        </details>
+                      </>
+                    ) : (
+                      <button className="btn primary" disabled={busy} onClick={() => void changeChat(true)}>
+                        Turn on Chat
+                      </button>
+                    )}
+                    {error && <p role="alert">{error}</p>}
+                  </div>
+                )}
+                {active.target !== 'finance' && active.target !== 'chat' && (
                   <button className="btn primary" onClick={() => launch(active.target)}>
                     {active.target === 'reports' && !reportsEnabled
                       ? 'Enable reporting studio'
