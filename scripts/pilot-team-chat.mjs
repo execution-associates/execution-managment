@@ -60,8 +60,32 @@ try {
   const { data: snapshot } = await call(admin, 'workspace')
   const teammate = { role: 'member', access: ['Overview', 'Files'], quotaGB: 1, active: true }
   snapshot.workspace.members[0].name = 'Ada Admin'
+  snapshot.workspace.contacts.push({
+    id: 'rae',
+    name: 'Rae Harbor',
+    company: 'Harbor Light',
+    email: '',
+    phone: '',
+    smsConsent: false,
+    emailConsent: false,
+    notes: '',
+  })
+  snapshot.workspace.projects.push({
+    id: 'launch',
+    name: 'Website launch',
+    dealId: '',
+    ownerId: 'sam',
+    due: '',
+    description: '',
+  })
   snapshot.workspace.members.push(
-    { ...teammate, id: 'sam', name: 'Sam Rivers', email: 'sam@example.com' },
+    {
+      ...teammate,
+      access: ['Overview', 'Files', 'Contacts', 'Projects'],
+      id: 'sam',
+      name: 'Sam Rivers',
+      email: 'sam@example.com',
+    },
     { ...teammate, id: 'kim', name: 'Kim Stone', email: 'kim@example.com' },
   )
   assert.equal(
@@ -292,6 +316,78 @@ try {
   await sam.getByLabel('Search workspace', { exact: true }).last().fill('confidential')
   await sam.getByRole('button', { name: /confidential number 4417/ }).click()
   await row(sam, 'confidential number').waitFor()
+
+  // Record links show details only to people who may open the record.
+  await sam
+    .locator('.tc-side')
+    .getByRole('button', { name: /general/ })
+    .click()
+  await main(sam).press('/')
+  await sam.getByLabel('Find a record').fill('rae')
+  await sam.getByRole('button', { name: /Rae Harbor/ }).click()
+  await say(sam, 'Call them today')
+  await row(sam, 'Call them today')
+    .getByRole('button', { name: /Rae Harbor/ })
+    .waitFor()
+  await button(kim, 'Close thread').click()
+  await button(kim, 'Back to conversations').click()
+  await kim
+    .locator('.tc-side')
+    .getByRole('button', { name: /general/ })
+    .click()
+  await row(kim, 'Call them today').getByText('You don’t have access').waitFor()
+  await kim.waitForFunction(() => {
+    const el = document.querySelector('.tc-main .tc-scroll')
+    return el.scrollHeight - el.scrollTop - el.clientHeight < 3
+  })
+  assert.equal(await kim.getByText('Rae Harbor').count(), 0)
+
+  // A private file asks its owner before anyone else can open it.
+  const upload = await sam.evaluate(async () => {
+    const form = new FormData()
+    form.append('file', new File(['numbers'], 'Forecast.txt', { type: 'text/plain' }))
+    return (await fetch('/api/files', { method: 'POST', body: form })).status
+  })
+  assert.equal(upload, 201)
+  await button(sam, 'Link a record').click()
+  await sam.getByLabel('Find a record').fill('forecast')
+  await sam.getByRole('button', { name: /Forecast\.txt/ }).click()
+  await button(sam, 'Share with people here now').click()
+  await sam.getByLabel('Linked records').getByText('Forecast.txt').waitFor()
+  await say(sam, 'Numbers attached')
+  await row(kim, 'Numbers attached')
+    .getByRole('button', { name: /Forecast\.txt/ })
+    .waitFor()
+
+  // A message becomes a task, with a link back in its thread.
+  await tool(sam, row(sam, 'Call them today'), 'More actions')
+  await button(sam, 'Create task').click()
+  await sam.getByLabel('Task', { exact: true }).waitFor()
+  await sam.locator('dialog').getByRole('button', { name: 'Create task' }).click()
+  await row(sam, 'Call them today')
+    .getByRole('button', { name: /1 reply/ })
+    .click()
+  await sam
+    .locator('.tc-thread')
+    .getByRole('button', { name: /Call them today.*Website launch/ })
+    .waitFor()
+  await button(sam, 'Close thread').click()
+  await shoot(sam, 'records')
+
+  // A project carries its own discussion, listed in Chat for people who take part.
+  await navigateTo(sam, 'Projects')
+  await sam.getByRole('button', { name: 'Discussion', exact: true }).click()
+  await say(sam, 'Is the copy final? @Ada Admin', sam.locator('dialog .tc-composer textarea'))
+  await sam.locator('dialog .tc-message').getByText('Is the copy final?').waitFor()
+  await shoot(sam, 'discussion')
+  await admin.goto(url + '/#Chat')
+  await admin.reload()
+  await admin
+    .locator('.tc-side')
+    .getByRole('button', { name: /Website launch.*1/ })
+    .click()
+  await row(admin, 'Is the copy final?').waitFor()
+  assert.equal((await call(kim, 'chat/records', { kind: 'project', id: 'launch' })).status, 404)
 
   // Suspending someone ends their access immediately.
   const { data: now } = await call(admin, 'workspace')

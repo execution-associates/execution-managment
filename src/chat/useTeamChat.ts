@@ -1,9 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../ui'
 import type { ChatSync } from '../team-chat'
+import { renewAlerts } from './Alerts'
+import { forgetCards } from './context'
 
 type Listener = (changed: ChatSync['changed'], reset: boolean) => void
-const empty = { conversations: [], threadUnread: 0 } as Pick<ChatSync, 'conversations' | 'threadUnread'>
+const empty: Pick<ChatSync, 'conversations' | 'threadUnread' | 'revision'> = {
+  conversations: [],
+  threadUnread: 0,
+  revision: 0,
+}
 
 // Lives in the app shell so the unread badge works on every page.
 // The socket only says "something changed". Content always comes from the permission-checked sync route.
@@ -42,7 +48,8 @@ export function useTeamChat(memberId: string | undefined, onPage: boolean) {
         const next = await api<ChatSync>('chat/sync' + (since === null ? '' : '?since=' + since))
         cursor.current = next.cursor
         setState((old) => {
-          const value = { conversations: next.conversations, threadUnread: next.threadUnread }
+          const { conversations, threadUnread, revision } = next
+          const value = { conversations, threadUnread, revision }
           return JSON.stringify(old) === JSON.stringify(value) ? old : value
         })
         setOnline(true)
@@ -59,7 +66,9 @@ export function useTeamChat(memberId: string | undefined, onPage: boolean) {
   useEffect(() => {
     cursor.current = null
     setState(empty)
-    if (!enabled) return
+    forgetCards()
+    if (!enabled || !memberId) return
+    renewAlerts(memberId)
     let closed = false
     let socket: WebSocket | undefined
     let retry: ReturnType<typeof setTimeout>
@@ -156,6 +165,10 @@ export function useTeamChat(memberId: string | undefined, onPage: boolean) {
       ),
     [state],
   )
+  useEffect(() => {
+    const title = document.title.replace(/^\(\d+\) /, '')
+    document.title = badge ? '(' + badge + ') ' + title : title
+  }, [badge])
   return { ready: loaded?.id === memberId, enabled, online, badge, sync, subscribe, setEnabled, ...state }
 }
 export type TeamChat = ReturnType<typeof useTeamChat>

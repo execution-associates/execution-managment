@@ -17,6 +17,8 @@ import { initializeWorkspace, type AuthContext, type Env, readWorkspace, fullSna
 
 const sessionCookie = 'execution_session'
 const sessionLifetime = 7 * 24 * 60 * 60
+// Use extends a session, up to this long after sign-in. Seven idle days still end it.
+const longestSession = 30 * 24 * 60 * 60
 const inviteLifetime = 72 * 60 * 60
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/
 
@@ -48,18 +50,32 @@ export async function authenticate(request: Request, env: Env): Promise<AuthCont
   const now = new Date().toISOString()
   const [session, state] = await Promise.all([
     env.DB.prepare(
-      `SELECT member_id, member_email FROM member_sessions
+      `SELECT member_id, member_email, created_at, expires_at FROM member_sessions
       WHERE token_hash = ? AND expires_at > ? AND revoked_at IS NULL`,
     )
       .bind(sessionHash, now)
-      .first<{ member_id: string; member_email: string }>(),
+      .first<{ member_id: string; member_email: string; created_at: string; expires_at: string }>(),
     readWorkspace(env),
   ])
   const member = state?.workspace.members.find(
     (row) => row.id === session?.member_id && row.active && memberEmail(row) === session.member_email,
   )
   if (!state || !member) throw new HttpError(401, 'Your session has expired. Sign in again.')
+  await extendSession(env, sessionHash, session!)
   return { member, state, sessionHash }
+}
+async function extendSession(env: Env, hash: string, session: { created_at: string; expires_at: string }) {
+  const until = Math.min(
+    Date.now() + sessionLifetime * 1000,
+    Date.parse(session.created_at) + longestSession * 1000,
+  )
+  // Once a day is enough, and keeps ordinary requests free of writes.
+  if (!(until - Date.parse(session.expires_at) > 24 * 3600_000)) return
+  await env.DB.prepare(
+    'UPDATE member_sessions SET expires_at=? WHERE token_hash=? AND expires_at=? AND revoked_at IS NULL',
+  )
+    .bind(new Date(until).toISOString(), hash, session.expires_at)
+    .run()
 }
 
 export function requireAdmin(auth: AuthContext) {
@@ -115,7 +131,7 @@ export async function sessionResponse(
   token: string,
 ) {
   return json(await fullSnapshot(env, state, member), 200, {
-    'Set-Cookie': cookie(request, env, token, sessionLifetime),
+    'Set-Cookie': cookie(request, env, token, longestSession),
   })
 }
 export async function login(request: Request, env: Env) {
@@ -156,7 +172,7 @@ export async function login(request: Request, env: Env) {
       .bind(sessionHash, member.id, memberEmail(member), now, expires)
       .run()
     return json(await fullSnapshot(env, state, member), 200, {
-      'Set-Cookie': cookie(request, env, sessionToken, sessionLifetime),
+      'Set-Cookie': cookie(request, env, sessionToken, longestSession),
     })
   }
 
@@ -253,7 +269,7 @@ export async function login(request: Request, env: Env) {
     const [result] = await env.DB.batch(statements)
     if (result.meta.changes !== 1) throw invalid()
     return json(await fullSnapshot(env, state, member), 200, {
-      'Set-Cookie': cookie(request, env, sessionToken, sessionLifetime),
+      'Set-Cookie': cookie(request, env, sessionToken, longestSession),
     })
   }
 
@@ -276,7 +292,7 @@ export async function login(request: Request, env: Env) {
     .run()
   if (inserted.meta.changes !== 1) throw invalid()
   return json(await fullSnapshot(env, state, member), 200, {
-    'Set-Cookie': cookie(request, env, sessionToken, sessionLifetime),
+    'Set-Cookie': cookie(request, env, sessionToken, longestSession),
   })
 }
 

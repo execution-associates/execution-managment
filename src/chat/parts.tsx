@@ -2,6 +2,7 @@ import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Download, FileText, FolderPlus, SmilePlus } from 'lucide-react'
 import type { Member } from '../model'
 import { Modal, sessionFetch } from '../ui'
+import { RecordChip } from './context'
 import { parseBody, quickEmoji, type ChatFile, type Conversation, type Inline } from '../team-chat'
 
 export type Names = (id: string, fallback?: string) => string
@@ -66,6 +67,8 @@ function Text({ parts, me, names }: { parts: Inline[]; me: string; names: Names 
             @{names(part.id)}
           </span>
         )
+      case 'record':
+        return <RecordChip key={i} reference={part.ref} />
       case 'everyone':
         return (
           <span key={i} className="tc-mention me">

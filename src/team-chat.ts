@@ -1,7 +1,14 @@
 // Shared chat types and text rules. Nothing here may depend on a host, the DOM or React.
 export type ConversationKind = 'channel' | 'private' | 'dm' | 'record'
 export type NotifyLevel = 'default' | 'all' | 'mentions' | 'none'
+export const recordKinds = ['contact', 'deal', 'project', 'task', 'file'] as const
+export type RecordKind = (typeof recordKinds)[number]
+export interface Card {
+  title: string
+  detail: string
+}
 export interface Conversation {
+  record?: { kind: RecordKind; id: string }
   id: string
   kind: ConversationKind
   name: string
@@ -44,6 +51,8 @@ export interface ThreadSummary {
   unread: number
 }
 export interface ChatSync {
+  // The workspace revision. A browser with an older copy reloads names, projects and tasks.
+  revision: number
   cursor: number
   conversations: Conversation[]
   threadUnread: number
@@ -94,6 +103,19 @@ function withoutCode(body: string) {
   return body.replace(/```[\s\S]*?(?:```|$)|`[^`\n]+`/g, ' ')
 }
 
+// Messages carry only a record's kind and ID, so quoting one never reveals its name to someone without access.
+const reference = /<((?:contact|deal|project|task|file):[\w.-]{1,100})>/g
+export function parseRef(ref: string) {
+  const match = /^(contact|deal|project|task|file):([\w.-]{1,100})$/.exec(ref)
+  return match ? { kind: match[1] as RecordKind, id: match[2] } : null
+}
+export function splitRefs(body: string) {
+  const refs = [...body.matchAll(reference)].map((m) => m[1])
+  return { text: body.replace(reference, '').trim(), refs }
+}
+export const joinRefs = (text: string, refs: string[]) =>
+  [text, refs.map((ref) => '<' + ref + '>').join(' ')].filter(Boolean).join('\n')
+
 type Person = { id: string; name: string }
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 // People type names. Messages store IDs, so renaming a person never breaks an old mention.
@@ -125,13 +147,14 @@ export type Inline =
   | { type: 'link'; text: string; href: string }
   | { type: 'mention'; id: string }
   | { type: 'everyone' }
+  | { type: 'record'; ref: string }
 export type Block =
   | { type: 'code'; text: string }
   | { type: 'quote' | 'text'; lines: Inline[][] }
   | { type: 'list'; ordered: boolean; items: Inline[][] }
 
 const inline =
-  /`([^`\n]+)`|<@([\w.-]{1,100})>|(<!channel>)|(https?:\/\/[^\s<>"`]+)|\*\*([^*\n]+)\*\*|(?<![\w*])\*([^\s*](?:[^*\n]*[^\s*])?)\*(?![\w*])|(?<!\w)_([^\s_](?:[^_\n]*[^\s_])?)_(?!\w)|~~?([^~\n]+)~~?/g
+  /`([^`\n]+)`|<@([\w.-]{1,100})>|(<!channel>)|<((?:contact|deal|project|task|file):[\w.-]{1,100})>|(https?:\/\/[^\s<>"`]+)|\*\*([^*\n]+)\*\*|(?<![\w*])\*([^\s*](?:[^*\n]*[^\s*])?)\*(?![\w*])|(?<!\w)_([^\s_](?:[^_\n]*[^\s_])?)_(?!\w)|~~?([^~\n]+)~~?/g
 export function parseInline(text: string): Inline[] {
   const out: Inline[] = []
   const plain = (value: string) => {
@@ -143,10 +166,11 @@ export function parseInline(text: string): Inline[] {
   for (const match of text.matchAll(inline)) {
     plain(text.slice(at, match.index))
     at = match.index + match[0].length
-    const [, code, person, everyone, url, bold, single, italic, strike] = match
+    const [, code, person, everyone, record, url, bold, single, italic, strike] = match
     if (code) out.push({ type: 'code', text: code })
     else if (person) out.push({ type: 'mention', id: person })
     else if (everyone) out.push({ type: 'everyone' })
+    else if (record) out.push({ type: 'record', ref: record })
     else if (url) {
       // Leave punctuation that ends the sentence outside the link.
       let href = url.replace(/[.,!?;:'")\]]+$/, '')

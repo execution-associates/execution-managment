@@ -777,3 +777,59 @@
     background: var(--accent-bg);
   }
 }
+
+.tc-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  margin: 3px 4px 3px 0;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--canvas);
+  color: var(--muted);
+  font-size: 13px;
+  text-align: left;
+}
+.tc-chip b {
+  overflow: hidden;
+  color: var(--ink);
+  font-weight: 550;
+  text-overflow: ellipsis;
+}
+button.tc-chip:hover {
+  border-color: var(--accent-line);
+}
+.tc-alerts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 13px;
+}
+.tc-alerts:hover {
+  color: var(--ink);
+}
+.tc-discuss {
+  margin-bottom: 14px;
+}
+.tc.tc-embed {
+  display: flex;
+  height: min(68dvh, 720px);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.tc-embed > section {
+  flex: 1;
+  border: 0;
+}
+.tc.tc-embed .tc-main {
+  display: flex;
+}
+.tc-composer textarea:focus-visible {
+  outline: none !important;
+}

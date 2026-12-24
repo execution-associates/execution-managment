@@ -24,13 +24,30 @@ Paste a screenshot into the message box, drop files on the conversation, or use 
 
 Chat files can be opened by whoever can read the conversation. They do not appear in Drive. **Save to Files** makes a separate copy in your own Drive. Files count toward the storage of the person who sent them. An upload that is never sent is deleted after a day.
 
+## Contacts, deals and projects
+
+- **Discussion** on a saved contact, deal or project opens a conversation that belongs to that record. Whoever can open the record can read it, checked every time. Reassigning a deal moves access to its discussion too. Discussions you post in, follow or are mentioned in appear in Chat.
+- **Link a record** with the link button, or type `/` in an empty message. Each reader sees the name and details only if they can open that record. Others see "You don't have access".
+- Linking your own private file asks whether to share it with the people in the conversation now. People who join later need access separately.
+- **Create task** in a message's menu adds a task to a project and posts its link in the thread. It needs Projects access and at least one project.
+
+## Alerts
+
+Choose **Turn on alerts** at the bottom of the conversation list on each device. You are alerted about direct messages, mentions and replies in threads you follow. Alerts show who wrote and where, never the message. If you read the message within five seconds, no alert is sent.
+
+In a conversation's details, choose **Every message**, **Only mentions** or **Mute**. Muting also stops emails.
+
+Direct messages and mentions that stay unread for about 15 minutes are emailed, unless an alert was accepted for one of your devices. The email has links and no message text.
+
+On iPhone or iPad, open the CRM in Safari, choose **Share → Add to Home Screen**, and turn on alerts from that icon. Alerts need the same [Web Push keys](mail-setup.md) as Mail, and emails need the workspace sender used for invitations.
+
 ## Who can read what
 
-| | Public channel | Private channel or direct message |
-|---|---|---|
-| People in it | Yes | Yes |
-| Other teammates | Yes | No |
-| Administrators outside it | Yes | No |
+| | Public channel | Private channel or direct message | Record discussion |
+|---|---|---|---|
+| People in it | Yes | Yes | While they can open the record |
+| Other teammates | Yes | No | If they can open the record |
+| Administrators outside it | Yes | No | Yes |
 
 Administrators can delete any message they can read. The CRM gives them no way into a private conversation. **Anyone who can open the database, its backups or the file storage could still read everything.** Treat that access accordingly.
 

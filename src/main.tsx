@@ -75,6 +75,7 @@ function officeRoute() {
 import { useDiagnostics } from './Diagnostics'
 import { useTeamChat } from './chat/useTeamChat'
 import { decodeMentions, type ChatMessage } from './team-chat'
+import { ChatContext } from './chat/context'
 const ChatPage = lazy(() => import('./chat/ChatPage'))
 // Chat stays off the shared section list, which also drives the permission editor.
 function sectionFromHash(): Section {
@@ -372,6 +373,11 @@ function App() {
       focus(undefined)
       close()
     }
+    // An alert opened from the phone or desktop names the message to show.
+    const onAlert = (e: MessageEvent) => {
+      if (typeof e.data?.open === 'string' && /^\/#Chat\/[\w/-]+$/.test(e.data.open)) location.hash = e.data.open.slice(1)
+    }
+    navigator.serviceWorker?.addEventListener('message', onAlert)
     const onKey = (e: KeyboardEvent) => {
       if (
         (e.metaKey || e.ctrlKey) &&
@@ -388,6 +394,7 @@ function App() {
     window.addEventListener('popstate', onPop)
     window.addEventListener('hashchange', onPop)
     return () => {
+      navigator.serviceWorker?.removeEventListener('message', onAlert)
       window.removeEventListener('keydown', onKey)
       window.removeEventListener('popstate', onPop)
       window.removeEventListener('hashchange', onPop)
@@ -689,12 +696,13 @@ function App() {
     Team: <Team {...props} />,
     Chat: (
       <Suspense fallback={<div role="status">Opening Chat…</div>}>
-        <ChatPage {...props} chat={chat} openId={openId} />
+        <ChatPage {...props} chat={chat} openId={openId} revision={snapshot.revision} />
       </Suspense>
     ),
     Settings: <Settings {...props} openId={openId} setup={() => setSetup(true)} openStudio={setOverlay} />,
   }
   return (
+    <ChatContext.Provider value={{ chat, page: props }}>
     <div className={'shell' + (active === 'Overview' ? ' home' : '')} data-menu={appearance.position}>
       <div className="surface">
         <header className="topbar">
@@ -1028,6 +1036,7 @@ function App() {
       {overlay === 'deal' && <DealEditor props={props} close={close} />}
       {status}
     </div>
+    </ChatContext.Provider>
   )
 }
 createRoot(document.getElementById('root')!).render(<App />)

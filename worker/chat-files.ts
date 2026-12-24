@@ -4,7 +4,7 @@ import { fileRange, inlineTypes, readUpload } from './files'
 import { HttpError, json } from './http'
 import type { AuthContext, Env } from './platform'
 import { quotaArgs, quotaSql } from './storage-quota'
-import { active, activeArgs, conversationFor, visible } from './chat-access'
+import { active, activeArgs, conversationFor, scopeOf, visible } from './chat-access'
 
 const unsentLifetime = 24 * 3600_000
 const sendWindow = unsentLifetime - 3600_000
@@ -89,7 +89,7 @@ export async function chatFile(request: Request, env: Env, auth: AuthContext, id
     `SELECT f.name,f.media_type,f.size FROM chat_files f JOIN chat_conversations c ON c.id=f.conversation_id
      WHERE f.id=? AND ${visible} AND (f.message_id IS NOT NULL OR f.owner_id=?)`,
   )
-    .bind(id, member.id, member.id)
+    .bind(id, scopeOf(auth), member.id)
     .first<{ name: string; media_type: string; size: number }>()
   if (!file) throw new HttpError(404, 'File not found.')
   const range = fileRange(request.headers.get('Range'), file.size)
@@ -171,5 +171,9 @@ export async function pruneChat(env: Env) {
     env.DB.prepare('DELETE FROM chat_changes WHERE at<? AND seq<(SELECT max(seq) FROM chat_changes)').bind(
       now - 30 * 86400_000,
     ),
+    env.DB.prepare(
+      `DELETE FROM chat_devices WHERE NOT EXISTS(SELECT 1 FROM member_sessions
+       WHERE token_hash=chat_devices.session_hash AND revoked_at IS NULL AND expires_at>?)`,
+    ).bind(new Date(now).toISOString()),
   ])
 }

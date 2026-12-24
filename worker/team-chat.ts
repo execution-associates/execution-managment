@@ -6,13 +6,27 @@ import {
   type ChatSync,
   type Conversation,
   type NotifyLevel,
+  type RecordKind,
 } from '../src/team-chat'
 import { requireAdmin } from './auth'
 import { HttpError, json, readJsonObject, requiredText } from './http'
 import type { AuthContext, Env } from './platform'
-import { active, activeArgs, chatEnabled, conversationFor, missing, signal, visible } from './chat-access'
+import {
+  active,
+  activeArgs,
+  chatEnabled,
+  conversationFor,
+  missing,
+  scopeOf,
+  signal,
+  visible,
+  visibleTo,
+} from './chat-access'
 import { attachFiles, chatFile, readyFiles, removeFiles, uploadChatFile } from './chat-files'
 import { liveRoute } from './chat-live'
+import { announce } from './chat-notify'
+import { cards, openDiscussion, pickRecords } from './chat-records'
+import { deviceRoute } from './mail-push'
 
 interface MessageRow {
   seq: number
@@ -93,6 +107,10 @@ async function hydrate(env: Env, rows: MessageRow[]): Promise<ChatMessage[]> {
   return [...messages.values()]
 }
 
+const recordTitle = `CASE c.record_kind WHEN 'contact' THEN (SELECT name FROM crm_contacts WHERE id=c.record_id)
+  WHEN 'deal' THEN (SELECT json_extract(data,'$.title') FROM crm_deals WHERE id=c.record_id) END`
+const projectName = (auth: AuthContext, id: string) =>
+  auth.state.workspace.projects.find((p) => p.id === id)?.name ?? 'Record'
 const joinEveryone = (env: Env, memberId: string) =>
   env.DB.prepare(
     `INSERT INTO chat_members(conversation_id,member_id,joined_at,read_seq)
@@ -109,7 +127,7 @@ async function sync(env: Env, auth: AuthContext, since: number | null) {
   const batch = await env.DB.batch<Record<string, number & string>>([
     joinEveryone(env, me),
     env.DB.prepare(
-      `SELECT c.*,j.read_seq,j.notify,
+      `SELECT c.*,j.read_seq,j.notify,${recordTitle} AS record_title,
         (SELECT json_group_array(member_id) FROM chat_members WHERE conversation_id=c.id) AS people,
         coalesce((SELECT max(seq) FROM chat_messages WHERE conversation_id=c.id AND in_channel=1),0) AS last_seq,
         (SELECT count(*) FROM (SELECT 1 FROM chat_messages m WHERE m.conversation_id=c.id AND m.in_channel=1
@@ -119,27 +137,29 @@ async function sync(env: Env, auth: AuthContext, since: number | null) {
           AND m.in_channel=1 AND m.author_id<>j.member_id) AS mentions
        FROM chat_members j JOIN chat_conversations c ON c.id=j.conversation_id
        WHERE j.member_id=? AND c.archived_at IS NULL AND ${visible} ORDER BY c.name COLLATE NOCASE,c.id`,
-    ).bind(me, me),
+    ).bind(me, scopeOf(auth)),
     env.DB.prepare(
       `SELECT coalesce(sum(${threadUnread}),0) AS n FROM chat_threads t JOIN chat_messages m ON m.id=t.root_id
        JOIN chat_conversations c ON c.id=m.conversation_id WHERE t.member_id=? AND t.following=1 AND ${visible}`,
-    ).bind(me, me),
+    ).bind(me, scopeOf(auth)),
     env.DB.prepare('SELECT coalesce(max(seq),0) AS cursor,coalesce(min(seq),0) AS oldest FROM chat_changes'),
     env.DB.prepare(
       `SELECT DISTINCT ${messageFields} FROM chat_changes h JOIN chat_messages m ON m.id=h.message_id
        JOIN chat_conversations c ON c.id=m.conversation_id WHERE h.seq>? AND ${visible} ORDER BY m.seq LIMIT 201`,
-    ).bind(since ?? Number.MAX_SAFE_INTEGER, me),
+    ).bind(since ?? Number.MAX_SAFE_INTEGER, scopeOf(auth)),
   ])
   const [, list, threads, range, changed] = batch.map((b) => b.results)
   const { cursor, oldest } = range[0] as unknown as { cursor: number; oldest: number }
   const reset =
     since !== null && (changed.length > 200 || since > cursor || (oldest > 0 && since + 1 < oldest))
   const result: ChatSync = {
+    revision: auth.state.revision,
     cursor,
     conversations: list.map((row): Conversation => ({
       id: row.id,
       kind: row.kind as Conversation['kind'],
-      name: row.name,
+      name: row.kind === 'record' ? row.record_title || projectName(auth, row.record_id) : row.name,
+      ...(row.record_kind ? { record: { kind: row.record_kind as RecordKind, id: row.record_id } } : {}),
       topic: row.topic,
       everyone: !!row.everyone,
       archived: false,
@@ -256,10 +276,10 @@ async function changeConversation(request: Request, env: Env, auth: AuthContext,
       `INSERT OR IGNORE INTO chat_members(conversation_id,member_id,joined_at,read_seq)
        SELECT ?,value,?,coalesce((SELECT max(seq) FROM chat_messages),0) FROM json_each(?)
        WHERE ${active} AND EXISTS(SELECT 1 FROM chat_conversations c WHERE c.id=? AND c.archived_at IS NULL AND ${visible})`,
-    ).bind(id, Date.now(), JSON.stringify(people), ...args, id, me)
+    ).bind(id, Date.now(), JSON.stringify(people), ...args, id, scopeOf(auth))
   switch (body.action) {
     case 'join':
-      if (c.kind !== 'channel') throw refuse()
+      if (c.kind !== 'channel' && c.kind !== 'record') throw refuse()
       await join([me]).run()
       break
     case 'invite':
@@ -269,7 +289,8 @@ async function changeConversation(request: Request, env: Env, auth: AuthContext,
     case 'leave':
     case 'remove': {
       const target = body.action === 'leave' ? me : body.member
-      if (!channel || c.everyone || !identifier(target)) throw refuse()
+      if ((!channel && (c.kind !== 'record' || target !== me)) || c.everyone || !identifier(target))
+        throw refuse()
       if (target !== me && !manager)
         throw new HttpError(403, 'Only the channel creator, managers and administrators can remove people.')
       // A private channel that nobody can open could never be reached again.
@@ -364,7 +385,7 @@ async function listMessages(env: Env, auth: AuthContext, id: string, query: URLS
       `SELECT ${messageFields} ${from} WHERE m.conversation_id=? AND m.in_channel=1 AND ${visible} ${condition}
        ORDER BY m.seq ${order} LIMIT ${limits.page + 1}`,
     )
-      .bind(id, auth.member.id, ...args)
+      .bind(id, scopeOf(auth), ...args)
       .all<MessageRow>()
     const more = results.length > limits.page
     const rows = results.slice(0, limits.page)
@@ -393,11 +414,18 @@ async function listMessages(env: Env, auth: AuthContext, id: string, query: URLS
     rows = past.rows
     older = past.more
   }
+  const title =
+    c.kind === 'record'
+      ? await env.DB.prepare(`SELECT ${recordTitle} AS title FROM chat_conversations c WHERE c.id=?`)
+          .bind(c.id)
+          .first<string>('title')
+      : ''
   return json({
     conversation: {
       id: c.id,
       kind: c.kind,
-      name: c.name,
+      name: c.kind === 'record' ? title || projectName(auth, c.record_id!) : c.name,
+      ...(c.record_kind ? { record: { kind: c.record_kind, id: c.record_id } } : {}),
       topic: c.topic,
       joined: !!c.joined,
       archived: c.archived_at !== null,
@@ -412,13 +440,19 @@ async function messageRow(env: Env, auth: AuthContext, id: string) {
   const row = await env.DB.prepare(
     `SELECT ${messageFields},c.kind,c.archived_at ${from} WHERE m.id=? AND ${visible}`,
   )
-    .bind(id, auth.member.id)
+    .bind(id, scopeOf(auth))
     .first<MessageRow & { kind: string; archived_at: number | null }>()
   if (!row) throw new HttpError(404, 'This message is unavailable.')
   return row
 }
 
-async function send(request: Request, env: Env, auth: AuthContext, conversationId: string) {
+async function send(
+  request: Request,
+  env: Env,
+  auth: AuthContext,
+  conversationId: string,
+  later?: (work: Promise<unknown>) => void,
+) {
   const input = await readJsonObject(request, 64_000)
   const { member } = auth
   const body = typeof input.body === 'string' ? input.body.replace(/\r\n?/g, '\n').trim() : ''
@@ -445,8 +479,10 @@ async function send(request: Request, env: Env, auth: AuthContext, conversationI
   const written = 'EXISTS(SELECT 1 FROM chat_messages WHERE id=? AND write_id=?)'
   const mark = [id, writeId]
   const mentioned = mentionsIn(body)
-  const people = mentioned.people.filter((p) =>
-    auth.state.workspace.members.some((m) => m.id === p && m.active),
+  const named = auth.state.workspace.members.filter((m) => m.active && mentioned.people.includes(m.id))
+  // A record discussion only ever reaches people who can open the record.
+  const people = (c.kind === 'record' ? await visibleTo(env, auth.state.workspace, c.id, named) : named).map(
+    (m) => m.id,
   )
   const [saved] = await env.DB.batch([
     env.DB.prepare(
@@ -467,7 +503,7 @@ async function send(request: Request, env: Env, auth: AuthContext, conversationI
       now,
       ...activeArgs(auth),
       conversationId,
-      member.id,
+      scopeOf(auth),
       parent ?? null,
       parent ?? null,
       conversationId,
@@ -478,7 +514,7 @@ async function send(request: Request, env: Env, auth: AuthContext, conversationI
     env.DB.prepare(
       `INSERT OR IGNORE INTO chat_members(conversation_id,member_id,joined_at,read_seq)
        SELECT ?,value,?,(SELECT seq-1 FROM chat_messages WHERE id=?) FROM json_each(?)
-       WHERE ${written} AND EXISTS(SELECT 1 FROM chat_conversations WHERE id=? AND kind='channel')`,
+       WHERE ${written} AND EXISTS(SELECT 1 FROM chat_conversations WHERE id=? AND kind IN ('channel','record'))`,
     ).bind(conversationId, now, id, JSON.stringify([member.id, ...people]), ...mark, conversationId),
     // Only people who can read the conversation are mentioned.
     env.DB.prepare(
@@ -520,8 +556,26 @@ async function send(request: Request, env: Env, auth: AuthContext, conversationI
         files.length ? 'An attachment expired. Remove it and add it again.' : 'Try sending again.',
       )
     }
-  } else await signal(env, c)
+  }
   const [message] = await hydrate(env, [await messageRow(env, auth, id)])
+  if (saved.meta.changes === 1) {
+    await signal(env, c)
+    // The message is saved. A failed alert must not make the sender think otherwise.
+    await announce(
+      env,
+      auth.state.workspace,
+      {
+        id,
+        seq: message.seq,
+        conversation: c,
+        ...(parent ? { parentId: parent } : {}),
+        inChannel,
+        authorId: member.id,
+        authorName: member.name,
+      },
+      later,
+    ).catch(() => console.error('Chat alert failed.'))
+  }
   return json({ message }, 201)
 }
 function changes(
@@ -617,7 +671,7 @@ async function thread(env: Env, auth: AuthContext, id: string) {
   const [replies, state] = await env.DB.batch<Record<string, unknown>>([
     env.DB.prepare(
       `SELECT ${messageFields} ${from} WHERE m.parent_id=? AND ${visible} ORDER BY m.seq DESC LIMIT 1000`,
-    ).bind(root.id, auth.member.id),
+    ).bind(root.id, scopeOf(auth)),
     env.DB.prepare('SELECT following,read_seq FROM chat_threads WHERE root_id=? AND member_id=?').bind(
       root.id,
       auth.member.id,
@@ -639,7 +693,7 @@ async function listThreads(env: Env, auth: AuthContext) {
      WHERE t.member_id=? AND t.following=1 AND ${visible} AND latest IS NOT NULL
      ORDER BY unread>0 DESC,latest DESC LIMIT 100`,
   )
-    .bind(me, me)
+    .bind(me, scopeOf(auth))
     .all<MessageRow & { unread: number }>()
   const roots = await hydrate(env, results)
   return json({ threads: roots.map((root, i) => ({ root, unread: results[i].unread })) })
@@ -694,7 +748,7 @@ async function search(env: Env, auth: AuthContext, query: URLSearchParams) {
      ORDER BY m.seq DESC LIMIT 31`,
   )
     .bind(
-      auth.member.id,
+      scopeOf(auth),
       ...terms.flatMap((t) => [t, t]),
       ...(author ? [author] : []),
       ...(inside ? [inside] : []),
@@ -725,7 +779,13 @@ async function settings(request: Request, env: Env, auth: AuthContext) {
   return json({ enabled: await chatEnabled(env) })
 }
 
-export async function chatRoute(request: Request, env: Env, auth: AuthContext, pathname: string) {
+export async function chatRoute(
+  request: Request,
+  env: Env,
+  auth: AuthContext,
+  pathname: string,
+  ctx?: ExecutionContext,
+) {
   const path = pathname.slice('/api/chat/'.length)
   const query = new URL(request.url).searchParams
   if (path === 'settings') return settings(request, env, auth)
@@ -753,6 +813,15 @@ export async function chatRoute(request: Request, env: Env, auth: AuthContext, p
     only('GET')
     return search(env, auth, query)
   }
+  if (path === 'device') return deviceRoute(request, env, auth, 'chat_devices')
+  if (path === 'cards') {
+    only('POST')
+    return cards(request, env, auth)
+  }
+  if (path === 'records') {
+    only('GET', 'POST')
+    return method === 'GET' ? pickRecords(env, auth, query) : openDiscussion(request, env, auth)
+  }
   if (path === 'conversations') {
     only('POST')
     return createConversation(request, env, auth)
@@ -767,7 +836,9 @@ export async function chatRoute(request: Request, env: Env, auth: AuthContext, p
     }
     if (part === 'messages') {
       only('GET', 'POST')
-      return method === 'GET' ? listMessages(env, auth, id, query) : send(request, env, auth, id)
+      return method === 'GET'
+        ? listMessages(env, auth, id, query)
+        : send(request, env, auth, id, ctx && ((work) => ctx.waitUntil(work)))
     }
     if (part === 'files') {
       only('POST')

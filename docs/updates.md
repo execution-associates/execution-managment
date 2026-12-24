@@ -2,7 +2,7 @@
 
 ## v0.16.0 Team chat
 
-Back up first. Apply `0045_team_chat.sql` on D1 before publishing the Worker. VM startup applies it automatically. The migration only adds tables. [Chat](chat.md) stays off until an administrator turns it on in **Create → Module marketplace**.
+Back up first. Apply `0045_team_chat.sql` and `0047_chat_alerts.sql` on D1 before publishing the Worker. VM startup applies them automatically. They only add tables. [Chat](chat.md) stays off until an administrator turns it on in **Create → Module marketplace**.
 
 **Cloudflare needs one configuration change for live messages.** The automatic updater pauses because `wrangler.jsonc` changed. Keep your own IDs, routes and secrets, and add these top-level entries.
 
@@ -13,7 +13,9 @@ Back up first. Apply `0045_team_chat.sql` on D1 before publishing the Worker. VM
 
 Behind a proxy other than Caddy, allow WebSocket upgrades on `/api/chat/live`. Without either change Chat checks for messages on a timer.
 
-To roll back, deploy the older version and keep the migration. Older versions ignore Chat. On Cloudflare, keep the `ChatHub` entries and class until you no longer need the newer version, because a Worker cannot drop a Durable Object class without its own migration.
+**Sign-in change for everyone.** Using the CRM now keeps you signed in for up to 30 days after signing in. Seven days without use still signs you out. Suspending someone or signing them out in Team still takes effect at once.
+
+To roll back, deploy the older version and keep the migrations. Older versions ignore Chat. On Cloudflare, keep the `ChatHub` entries and class until you no longer need the newer version, because a Worker cannot drop a Durable Object class without its own migration.
 ## v0.15.0 Signatures
 
 Back up the database and files. Apply `0044_signatures.sql` after `0043_file_shares.sql` on D1 before publishing. The VM applies it on startup. Deploy the server and web files together: the server reads its document fonts from the web files. Nothing is sent by the upgrade.

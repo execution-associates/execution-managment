@@ -3,10 +3,12 @@ import { ArrowLeft, Hash, Lock, MessageSquareText, Plus, Search, WifiOff } from 
 import type { PageProps } from '../model'
 import { api, Avatar } from '../ui'
 import type { ChatMessage, Conversation, ThreadSummary } from '../team-chat'
-import { ConversationView, ThreadPanel, type Meta, type Shared } from './Conversation'
+import { ConversationView, sharedFrom, ThreadPanel, type Meta, type Shared } from './Conversation'
 import { BrowseDialog, CreateDialog, DetailsDialog } from './dialogs'
 import { Attachments, Body, conversationTitle, dayOf, namesFor, timeOf } from './parts'
 import type { TeamChat } from './useTeamChat'
+import { AlertsButton } from './Alerts'
+import { recordIcons } from './context'
 import './chat.css'
 
 // #Chat, #Chat/threads, #Chat/search or #Chat/<conversation>[/<message>]
@@ -246,11 +248,15 @@ function ThreadsView({
 
 export default function ChatPage({
   chat,
-  data,
-  me,
-  notify,
   openId,
-}: PageProps & { chat: TeamChat; openId?: string }) {
+  revision,
+  ...page
+}: PageProps & { chat: TeamChat; openId?: string; revision: number }) {
+  const { data, me } = page
+  const behind = chat.revision > revision
+  useEffect(() => {
+    if (behind) void page.refresh()
+  }, [behind, chat.revision])
   const [route, setRoute] = useState<Route>(() => {
     if (openId) history.replaceState(null, '', '#Chat/' + openId)
     return readRoute()
@@ -258,14 +264,7 @@ export default function ChatPage({
   const [thread, setThread] = useState<{ id: string; conversation: string }>()
   const [dialog, setDialog] = useState<'channel' | 'dm' | 'browse' | Meta>()
   const names = useMemo(() => namesFor(data.members), [data.members])
-  const shared: Shared = {
-    chat,
-    me,
-    members: data.members.filter((m) => m.active),
-    names,
-    canSave: me.role === 'admin' || me.access.includes('Files'),
-    notify,
-  }
+  const shared: Shared = sharedFrom(chat, page)
   const go = useCallback((path: string) => {
     const hash = '#Chat' + (path && '/' + path)
     if (location.hash !== hash) history.pushState(null, '', hash)
@@ -294,7 +293,9 @@ export default function ChatPage({
   const titles = useCallback(
     (id: string) => {
       const c = chat.conversations.find((x) => x.id === id)
-      return c ? (c.kind === 'dm' ? '' : '#') + conversationTitle(c, me.id, names) : 'Channel'
+      return c
+        ? (c.kind === 'dm' || c.kind === 'record' ? '' : '#') + conversationTitle(c, me.id, names)
+        : 'Channel'
     },
     [chat.conversations, me.id, names],
   )
@@ -306,10 +307,15 @@ export default function ChatPage({
     setThread(undefined)
     go('')
   }
-  const channels = chat.conversations.filter((c) => c.kind !== 'dm')
+  const channels = chat.conversations.filter((c) => c.kind === 'channel' || c.kind === 'private')
+  const records = chat.conversations.filter((c) => c.kind === 'record').sort((a, b) => b.lastSeq - a.lastSeq)
   const direct = chat.conversations.filter((c) => c.kind === 'dm').sort((a, b) => b.lastSeq - a.lastSeq)
   const current = route.view === 'conversation' ? route.id : undefined
   const summary = chat.conversations.find((c) => c.id === current)
+  const mark = (c: Conversation) => {
+    const Icon = c.record ? recordIcons[c.record.kind] : Hash
+    return <Icon size={15} aria-hidden="true" />
+  }
   const row = (c: Conversation) => (
     <button
       key={c.id}
@@ -322,7 +328,7 @@ export default function ChatPage({
       ) : c.kind === 'private' ? (
         <Lock size={15} aria-label="Private" />
       ) : (
-        <Hash size={15} aria-hidden="true" />
+        mark(c)
       )}
       <span>{conversationTitle(c, me.id, names)}</span>
       <Badge c={c} />
@@ -377,7 +383,14 @@ export default function ChatPage({
           </h2>
           {direct.map(row)}
           {!direct.length && <p>Start a private conversation with a teammate.</p>}
+          {records.length > 0 && (
+            <>
+              <h2>Record discussions</h2>
+              {records.map(row)}
+            </>
+          )}
         </nav>
+        <AlertsButton memberId={me.id} />
         {!chat.online && (
           <p className="tc-offline" role="status">
             <WifiOff size={14} /> Offline. Trying to reconnect.

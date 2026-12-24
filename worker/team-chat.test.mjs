@@ -1,7 +1,7 @@
 import { mkdtempDisposableSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { localFiles, openDatabase } from '../vm/storage.mjs'
 import { emptyWorkspace } from '../src/model'
 import { decodeMentions, encodeMentions, mentionsIn, parseBody, parseInline } from '../src/team-chat'
@@ -9,6 +9,8 @@ import app from './index'
 import { digest } from './http'
 import { pruneFiles } from './files'
 import { pruneChat } from './chat-files'
+import { emailMissedChat, recipients } from './chat-notify'
+import { requireWorkspace } from './platform'
 
 const origin = 'https://crm.example'
 const person = (id, role = 'member') => ({
@@ -195,17 +197,108 @@ describe('who can see what', () => {
     await expect(make('alice', 'dm', undefined, ['stranger'])).rejects.toMatchObject({ status: 400 })
     expect(await status('carol', `conversations/${dm}/messages`)).toBe(404)
   })
-  it('never serves record discussions through a member row', async () => {
-    const id = crypto.randomUUID()
-    await env.DB.prepare(
-      "INSERT INTO chat_conversations(id,kind,created_by,created_at) VALUES(?,'record','alice',1)",
+  it('ties a record discussion to the record, on every read', async () => {
+    const deal = {
+      id: 'd1',
+      title: 'Harbor lease',
+      contactId: 'c1',
+      stageId: 's1',
+      value: 500,
+      ownerId: 'alice',
+      updatedAt: '',
+      notes: '',
+    }
+    const contact = {
+      id: 'c1',
+      name: 'Rae Harbor',
+      company: 'Harbor',
+      email: '',
+      phone: '',
+      smsConsent: false,
+      emailConsent: false,
+      notes: '',
+    }
+    await env.DB.prepare("INSERT INTO crm_contacts(id,data,updated) VALUES('c1',?,'')")
+      .bind(JSON.stringify(contact))
+      .run()
+    await env.DB.prepare("INSERT INTO crm_deals(id,data,updated) VALUES('d1',?,'')")
+      .bind(JSON.stringify(deal))
+      .run()
+    const sales = ['alice', 'bob']
+    const members = people.map((m) => (sales.includes(m.id) ? { ...m, access: ['Pipeline', 'Contacts'] } : m))
+    const projects = [
+      { id: 'p1', name: 'Dock works', dealId: '', ownerId: 'alice', due: '', description: '' },
+    ]
+    const store = (list) =>
+      env.DB.prepare('UPDATE workspace_state SET document=?')
+        .bind(JSON.stringify({ ...emptyWorkspace(), members: list, projects }))
+        .run()
+    await store(members)
+    const open = (who, kind, id) => as(who, 'records', { kind, id })
+    const { id } = await open('alice', 'deal', 'd1')
+    expect((await open('administrator', 'deal', 'd1')).id).toBe(id)
+    for (const who of ['bob', 'carol', 'mia'])
+      await expect(open(who, 'deal', 'd1')).rejects.toMatchObject({ status: 404 })
+    await expect(open('alice', 'deal', 'nope')).rejects.toMatchObject({ status: 404 })
+    await expect(open('alice', 'project', 'p1')).rejects.toMatchObject({ status: 404 })
+    // Mentioning someone who cannot open the record neither adds nor alerts them.
+    const message = await say('alice', id, 'price floor <@bob> <@administrator>')
+    const { results } = await env.DB.prepare(
+      'SELECT member_id FROM chat_members WHERE conversation_id=? ORDER BY 1',
     )
       .bind(id)
-      .run()
-    await env.DB.prepare("INSERT INTO chat_members(conversation_id,member_id,joined_at) VALUES(?,'alice',1)")
+      .all()
+    expect(results.map((r) => r.member_id)).toEqual(['administrator', 'alice'])
+    expect(await listed('administrator', id)).toMatchObject({
+      name: 'Harbor lease',
+      mentions: 1,
+      record: { kind: 'deal', id: 'd1' },
+    })
+    // A leftover member row gives nothing.
+    await env.DB.prepare("INSERT INTO chat_members(conversation_id,member_id,joined_at) VALUES(?,'bob',1)")
       .bind(id)
       .run()
+    for (const path of [`conversations/${id}/messages`, `messages/${message.id}/thread`])
+      expect(await status('bob', path)).toBe(404)
+    expect((await as('bob', 'search?q=floor')).messages).toEqual([])
+    expect(await listed('bob', id)).toBeUndefined()
+    // Reassigning the deal moves access with it.
+    await env.DB.prepare("UPDATE crm_deals SET data=? WHERE id='d1'")
+      .bind(JSON.stringify({ ...deal, ownerId: 'bob' }))
+      .run()
+    expect(await status('bob', `conversations/${id}/messages`)).toBe(200)
     expect(await status('alice', `conversations/${id}/messages`)).toBe(404)
+    await env.DB.prepare("DELETE FROM crm_deals WHERE id='d1'").run()
+    expect(await status('administrator', `conversations/${id}/messages`)).toBe(404)
+  })
+  it('shows record cards only to people who may open the record', async () => {
+    const contact = {
+      id: 'c1',
+      name: 'Rae Harbor',
+      company: 'Harbor',
+      email: '',
+      phone: '',
+      smsConsent: false,
+      emailConsent: false,
+      notes: '',
+    }
+    await env.DB.prepare("INSERT INTO crm_contacts(id,data,updated) VALUES('c1',?,'')")
+      .bind(JSON.stringify(contact))
+      .run()
+    const refs = ['contact:c1', 'deal:gone', 'file:secret']
+    expect((await as('administrator', 'cards', { refs })).cards).toEqual({
+      'contact:c1': { title: 'Rae Harbor', detail: 'Harbor' },
+      'deal:gone': null,
+      'file:secret': null,
+    })
+    expect((await as('alice', 'cards', { refs })).cards).toEqual({
+      'contact:c1': null,
+      'deal:gone': null,
+      'file:secret': null,
+    })
+    expect((await as('alice', 'records?q=rae')).records).toEqual([])
+    expect((await as('administrator', 'records?q=rae')).records).toMatchObject([{ ref: 'contact:c1' }])
+    await expect(as('alice', 'cards', { refs: ['member:alice'] })).rejects.toMatchObject({ status: 400 })
   })
 })
 
@@ -467,6 +560,106 @@ describe('catching up', () => {
     expect(member).toBeUndefined()
     expect(await status('alice', 'live', { headers: upgrade })).toBe(204)
     expect(member).toBe('alice')
+  })
+})
+
+describe('alerts', () => {
+  const reasons = async (conversation, message, extra = {}) => {
+    const { workspace } = await requireWorkspace(env)
+    const row = await env.DB.prepare('SELECT * FROM chat_conversations WHERE id=?').bind(conversation).first()
+    const sent = {
+      id: message.id,
+      seq: message.seq,
+      conversation: row,
+      inChannel: message.inChannel,
+      authorId: message.author.id,
+      authorName: '',
+      ...extra,
+    }
+    return Object.fromEntries((await recipients(env, workspace, sent)).map((r) => [r.member.id, r.reason]))
+  }
+  it('reaches the right people and respects their settings', async () => {
+    const id = await make('alice', 'channel', 'ops', ['bob', 'carol', 'mia'])
+    expect(await reasons(id, await say('alice', id, 'plain'))).toEqual({})
+    await as('mia', 'conversations/' + id, { action: 'notify', level: 'all' })
+    await as('carol', 'conversations/' + id, { action: 'notify', level: 'none' })
+    const root = await say('alice', id, 'hey <@bob> <@carol>')
+    expect(await reasons(id, root)).toEqual({ bob: 'mention', mia: 'all' })
+    const reply = await say('bob', id, 'sure', { parentId: root.id })
+    expect(await reasons(id, reply, { parentId: root.id })).toEqual({ alice: 'thread' })
+    const dm = await make('alice', 'dm', undefined, ['bob'])
+    const hello = await say('alice', dm, 'hi')
+    expect(await reasons(dm, hello)).toEqual({ bob: 'dm' })
+    await suspend('bob')
+    expect(await reasons(dm, hello)).toEqual({})
+  })
+  it('emails once about direct messages and mentions that stay unread, without their text', async () => {
+    const posts = []
+    vi.stubGlobal('fetch', async (_url, init) => {
+      posts.push(String(init.body))
+      return Response.json({
+        success: true,
+        errors: [],
+        result: { delivered: [], queued: [], permanent_bounces: [], message_id: 'm' },
+      })
+    })
+    try {
+      Object.assign(env, {
+        PUBLIC_URL: origin,
+        EMAIL_FROM: 'crm@example.com',
+        EMAIL: { send: async (m) => (posts.push(JSON.stringify(m)), { messageId: 'x' }) },
+      })
+      const id = await make('alice', 'channel', 'ops', ['bob', 'carol'])
+      await say('alice', id, 'secret plan <@bob>')
+      const seen = await say('alice', id, 'secret other <@carol>')
+      await as('carol', 'conversations/' + id, { action: 'read', seq: seen.seq })
+      const { workspace } = await requireWorkspace(env)
+      await emailMissedChat(env, workspace)
+      expect(posts).toEqual([])
+      await env.DB.prepare('UPDATE chat_notices SET due=0').run()
+      await emailMissedChat(env, workspace)
+      await emailMissedChat(env, workspace)
+      expect(posts).toHaveLength(1)
+      expect(posts[0]).toContain('bob@example.com')
+      expect(posts[0]).toContain('Alice mentioned you in #ops')
+      expect(posts[0]).not.toContain('secret')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+})
+
+describe('signing in', () => {
+  it('extends a session in use, stops 30 days after sign-in, and still ends after idle days', async () => {
+    const day = 86400_000
+    const set = (created, expires) =>
+      env.DB.prepare("UPDATE member_sessions SET created_at=?,expires_at=? WHERE member_id='alice'")
+        .bind(
+          new Date(Date.now() + created * day).toISOString(),
+          new Date(Date.now() + expires * day).toISOString(),
+        )
+        .run()
+    const left = async () =>
+      Math.round(
+        (Date.parse(
+          await env.DB.prepare("SELECT expires_at FROM member_sessions WHERE member_id='alice'").first(
+            'expires_at',
+          ),
+        ) -
+          Date.now()) /
+          day,
+      )
+    await set(-3, 4)
+    await sync('alice')
+    expect(await left()).toBe(7)
+    await set(-27, 1)
+    await sync('alice')
+    expect(await left()).toBe(3)
+    await set(-31, -1)
+    expect(await status('alice', 'sync')).toBe(401)
+    await set(-8, -1)
+    expect(await status('alice', 'sync')).toBe(401)
+    expect(await left()).toBe(-1)
   })
 })
 

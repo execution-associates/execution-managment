@@ -38,6 +38,7 @@ import m38 from '../migrations/0042_invite_delivery.sql'
 import m39 from '../migrations/0043_file_shares.sql'
 import m40 from '../migrations/0044_signatures.sql'
 import m41 from '../migrations/0045_team_chat.sql'
+import m42 from '../migrations/0047_chat_alerts.sql'
 import m33 from '../migrations/0036_mail_import.sql'
 import m32 from '../migrations/0035_mail_tools.sql'
 export default [
@@ -83,4 +84,5 @@ export default [
   m39,
   m40,
   m41,
+  m42,
 ]

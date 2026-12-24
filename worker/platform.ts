@@ -288,7 +288,7 @@ function memberChanges(
   const retainedHash = retained && retainedMember?.active ? retained.hash : ''
   const writes = [
     ...resetAI,
-    ...['recovery_grants', 'recovery_addresses', 'mail_devices'].map((table) =>
+    ...['recovery_grants', 'recovery_addresses', 'mail_devices', 'chat_devices'].map((table) =>
       env.DB.prepare(
         'DELETE FROM ' + table + ' WHERE member_id IN (SELECT value FROM json_each(?)) ' + guarded,
       ).bind(revoked, writeId),

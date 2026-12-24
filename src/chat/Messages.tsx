@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { CornerDownRight, EllipsisVertical, MessageSquareText, RotateCcw } from 'lucide-react'
 import { api, Avatar } from '../ui'
-import { decodeMentions, encodeMentions, type ChatMessage } from '../team-chat'
+import { decodeMentions, encodeMentions, joinRefs, splitRefs, type ChatMessage } from '../team-chat'
 import { Attachments, Body, dayOf, EmojiButton, timeOf, type Names } from './parts'
 import type { Person } from './Composer'
 
@@ -16,6 +16,7 @@ export interface MessageTools {
   notify: (message: string) => void
   update: (message: ChatMessage) => void
   openThread?: (id: string) => void
+  createTask?: (message: ChatMessage) => void
   markUnread?: (message: ChatMessage) => void
   retry: (message: Pending) => void
   discard: (message: Pending) => void
@@ -29,13 +30,14 @@ function EditBox({
   tools: MessageTools
   close: () => void
 }) {
-  const [text, setText] = useState(() => decodeMentions(message.body, (id) => tools.names(id)))
+  const { text: words, refs } = splitRefs(message.body)
+  const [text, setText] = useState(() => decodeMentions(words, (id) => tools.names(id)))
   const [busy, setBusy] = useState(false)
   async function save() {
     if (!text.trim() || busy) return
     setBusy(true)
     try {
-      const body = encodeMentions(text.trim(), tools.people)
+      const body = joinRefs(encodeMentions(text.trim(), tools.people), refs)
       tools.update(
         (await api<{ message: ChatMessage }>('chat/messages/' + message.id, { body }, 'PATCH')).message,
       )
@@ -286,6 +288,16 @@ function Row({
                       }}
                     >
                       Mark unread from here
+                    </button>
+                  )}
+                  {tools.createTask && (
+                    <button
+                      onClick={() => {
+                        tools.createTask!(message)
+                        setMenu(false)
+                      }}
+                    >
+                      Create task
                     </button>
                   )}
                   {own && message.body && (

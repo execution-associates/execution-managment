@@ -8,7 +8,7 @@ import { twilioPath } from './sms-inbound'
 
 type Runtime = Env & GmailEnv & { CREDENTIALS_KEY?: string }
 export default {
-  async fetch(request: Request, env: Runtime, _ctx: ExecutionContext) {
+  async fetch(request: Request, env: Runtime, ctx: ExecutionContext) {
     const { pathname: path, origin } = new URL(request.url)
     try {
       // Separate public requests before credentials, OAuth, static assets or MCP.
@@ -52,7 +52,7 @@ export default {
         ) ||
         (path === twilioPath && env.TWILIO_AUTH_TOKEN && env.TWILIO_INBOX_EMAIL)
       const runtime = needsProviders ? await withCredentials(env) : env
-      return await worker.fetch(request, runtime)
+      return await worker.fetch(request, runtime, ctx)
     } catch {
       return json(
         { error: 'Cannot load the workspace. Check the deployment, migrations and credential key.' },

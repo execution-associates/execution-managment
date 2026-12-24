@@ -46,6 +46,7 @@ import { publicSign } from './sign'
 import { uploadRoute } from './file-uploads'
 import { chatRoute } from './team-chat'
 import { pruneChat } from './chat-files'
+import { emailMissedChat } from './chat-notify'
 import { adoptFiles } from './file-adopt'
 import { driveRoute } from './drive'
 import { HttpError, json, readJsonObject, requireSameOrigin } from './http'
@@ -270,7 +271,7 @@ async function api(request: Request, env: Env, pathname: string, ctx?: Execution
     return sendMail(request, env, auth)
   }
   if (pathname === '/api/workspace') return workspaceRoute(request, env, auth)
-  if (pathname.startsWith('/api/chat/')) return chatRoute(request, env, auth, pathname)
+  if (pathname.startsWith('/api/chat/')) return chatRoute(request, env, auth, pathname, ctx)
   if (pathname.startsWith('/api/providers/')) return credentialsRoute(request, env, auth)
   if (pathname === '/api/social/media') {
     if (request.method !== 'POST') throw new HttpError(405, 'Use POST.')
@@ -322,6 +323,7 @@ export async function runScheduled(env: Env) {
     jobs.push(
       prepareMonthlyDrafts(env),
       dispatchCampaigns(env),
+      emailMissedChat(env, state.workspace),
       signatureJobs(env),
       pruneVoice(env),
       dispatchSupport(env),

@@ -323,6 +323,15 @@ export function DetailsDialog({
             </button>
           ))}
         {error && <p role="alert">{error}</p>}
+        {meta.kind === 'record' && (
+          <button
+            className="btn"
+            disabled={busy}
+            onClick={() => void act({ action: summary ? 'leave' : 'join' }, summary ? left : undefined)}
+          >
+            {summary ? 'Stop following' : 'Follow this discussion'}
+          </button>
+        )}
         {channel && !summary?.everyone && (
           <div className="actions">
             {meta.archived ? (

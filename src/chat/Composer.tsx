@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react'
-import { ArrowUp, FileText, Paperclip, RotateCcw, X } from 'lucide-react'
+import { ArrowUp, FileText, Link2, Paperclip, RotateCcw, X } from 'lucide-react'
 import { Avatar } from '../ui'
-import { encodeMentions, limits, type ChatFile } from '../team-chat'
+import { encodeMentions, joinRefs, limits, type ChatFile } from '../team-chat'
 import { EmojiButton, sizeOf } from './parts'
+import { RecordPicker } from './records'
 
 export type Person = { id: string; name: string }
 export type Outgoing = { body: string; files: ChatFile[]; inChannel: boolean }
@@ -48,6 +49,7 @@ export default function Composer({
   draftKey,
   placeholder,
   people,
+  members,
   send,
   shareLabel,
   dropped,
@@ -57,6 +59,7 @@ export default function Composer({
   draftKey: string
   placeholder: string
   people: Person[]
+  members: string[]
   send: (message: Outgoing) => void
   shareLabel?: string
   dropped?: { files: File[]; at: number }
@@ -65,6 +68,8 @@ export default function Composer({
   const [text, setText] = useState(() => stored(draftKey))
   const [uploads, setUploads] = useState<Upload[]>([])
   const [share, setShare] = useState(false)
+  const [records, setRecords] = useState<{ ref: string; title: string }[]>([])
+  const [picking, pick] = useState(false)
   const [problem, setProblem] = useState('')
   const [caret, setCaret] = useState(0)
   const [choice, setChoice] = useState(0)
@@ -159,8 +164,10 @@ export default function Composer({
 
   const query = /(?:^|[\s(])@([^\s@][^@\n]{0,40}|)$/.exec(text.slice(0, caret))
   const at = query ? caret - query[1].length - 1 : -1
+  // A name typed in full needs no suggestion, so Enter sends.
+  const complete = !!query && people.some((p) => p.name.toLowerCase() === query[1].trim().toLowerCase())
   const options =
-    query && at !== dismissed
+    query && !complete && at !== dismissed
       ? [...people, { id: '*', name: 'channel' }]
           .filter((p) => (' ' + p.name.toLowerCase()).includes(' ' + query[1].toLowerCase()))
           .slice(0, 6)
@@ -179,7 +186,7 @@ export default function Composer({
 
   const busy = uploads.some((u) => !u.file)
   const files = uploads.flatMap((u) => u.file ?? [])
-  const ready = !busy && (!!text.trim() || files.length > 0)
+  const ready = !busy && (!!text.trim() || files.length > 0 || records.length > 0)
   function submit() {
     if (!ready) {
       if (busy)
@@ -190,7 +197,10 @@ export default function Composer({
         )
       return
     }
-    const body = encodeMentions(text.trim(), people)
+    const body = joinRefs(
+      encodeMentions(text.trim(), people),
+      records.map((r) => r.ref),
+    )
     if (body.length > limits.body) {
       setProblem('Messages can have up to 12,000 characters.')
       return
@@ -201,6 +211,7 @@ export default function Composer({
     current.current = []
     setProblem('')
     setShare(false)
+    setRecords([])
     change('')
   }
   function keys(e: KeyboardEvent) {
@@ -223,6 +234,11 @@ export default function Composer({
         return
       }
     }
+    if (e.key === '/' && !text) {
+      e.preventDefault()
+      pick(true)
+      return
+    }
     if (e.key === 'Enter' && !e.shiftKey && !touch.matches) {
       e.preventDefault()
       submit()
@@ -230,126 +246,165 @@ export default function Composer({
   }
   const listId = 'people-' + draftKey
   return (
-    <form
-      className="tc-composer"
-      onSubmit={(e) => {
-        e.preventDefault()
-        submit()
-      }}
-    >
-      {options.length > 0 && (
-        <div className="tc-suggest" id={listId} role="listbox" aria-label="People to mention">
-          {options.map((p, i) => (
-            <button
-              type="button"
-              role="option"
-              id={listId + i}
-              key={p.id}
-              aria-selected={i === selected}
-              onPointerDown={(e) => e.preventDefault()}
-              onClick={() => mention(p)}
-            >
-              {p.id === '*' ? <b>@channel</b> : <Avatar name={p.name} />}
-              {p.id === '*' ? <small>Everyone here</small> : p.name}
-            </button>
-          ))}
-        </div>
-      )}
-      {uploads.length > 0 && (
-        <ul className="tc-uploads" aria-label="Attached files">
-          {uploads.map((u) => (
-            <li key={u.key} className={u.error ? 'failed' : ''}>
-              {u.preview ? <img src={u.preview} alt="" /> : <FileText size={22} aria-hidden="true" />}
-              <span>
-                <b>{u.source.name}</b>
-                <small role={u.error ? 'alert' : undefined}>
-                  {u.error ??
-                    (u.file ? sizeOf(u.source.size) : 'Uploading ' + Math.round(u.progress * 100) + '%')}
-                </small>
-                {!u.file && !u.error && (
-                  <progress max={1} value={u.progress} aria-label={'Uploading ' + u.source.name} />
+    <>
+      <form
+        className="tc-composer"
+        onSubmit={(e) => {
+          e.preventDefault()
+          submit()
+        }}
+      >
+        {options.length > 0 && (
+          <div className="tc-suggest" id={listId} role="listbox" aria-label="People to mention">
+            {options.map((p, i) => (
+              <button
+                type="button"
+                role="option"
+                id={listId + i}
+                key={p.id}
+                aria-selected={i === selected}
+                onPointerDown={(e) => e.preventDefault()}
+                onClick={() => mention(p)}
+              >
+                {p.id === '*' ? <b>@channel</b> : <Avatar name={p.name} />}
+                {p.id === '*' ? <small>Everyone here</small> : p.name}
+              </button>
+            ))}
+          </div>
+        )}
+        {uploads.length > 0 && (
+          <ul className="tc-uploads" aria-label="Attached files">
+            {uploads.map((u) => (
+              <li key={u.key} className={u.error ? 'failed' : ''}>
+                {u.preview ? <img src={u.preview} alt="" /> : <FileText size={22} aria-hidden="true" />}
+                <span>
+                  <b>{u.source.name}</b>
+                  <small role={u.error ? 'alert' : undefined}>
+                    {u.error ??
+                      (u.file ? sizeOf(u.source.size) : 'Uploading ' + Math.round(u.progress * 100) + '%')}
+                  </small>
+                  {!u.file && !u.error && (
+                    <progress max={1} value={u.progress} aria-label={'Uploading ' + u.source.name} />
+                  )}
+                </span>
+                {u.error && (
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    aria-label={'Retry ' + u.source.name}
+                    title="Retry"
+                    onClick={() => start(u)}
+                  >
+                    <RotateCcw size={15} />
+                  </button>
                 )}
-              </span>
-              {u.error && (
                 <button
                   type="button"
                   className="icon-btn"
-                  aria-label={'Retry ' + u.source.name}
-                  title="Retry"
-                  onClick={() => start(u)}
+                  aria-label={'Remove ' + u.source.name}
+                  title="Remove"
+                  onClick={() => remove(u)}
                 >
-                  <RotateCcw size={15} />
+                  <X size={15} />
                 </button>
-              )}
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label={'Remove ' + u.source.name}
-                title="Remove"
-                onClick={() => remove(u)}
-              >
-                <X size={15} />
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      <textarea
-        ref={area}
-        rows={1}
-        value={text}
-        placeholder={placeholder}
-        aria-label={placeholder}
-        aria-autocomplete="list"
-        aria-controls={options.length ? listId : undefined}
-        aria-activedescendant={options.length ? listId + selected : undefined}
-        onChange={(e) => {
-          change(e.target.value)
-          setCaret(e.target.selectionStart)
-          setChoice(0)
-          dismiss(-1)
-        }}
-        onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
-        onKeyDown={keys}
-        onPaste={paste}
-      />
-      <div className="tc-composer-bar">
-        <input
-          ref={picker}
-          type="file"
-          multiple
-          hidden
-          aria-label="Choose files to attach"
+              </li>
+            ))}
+          </ul>
+        )}
+        {records.length > 0 && (
+          <ul className="tc-uploads" aria-label="Linked records">
+            {records.map((r) => (
+              <li key={r.ref}>
+                <b>{r.title}</b>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label={'Remove link to ' + r.title}
+                  onClick={() => setRecords(records.filter((x) => x.ref !== r.ref))}
+                >
+                  <X size={15} />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <textarea
+          ref={area}
+          rows={1}
+          value={text}
+          placeholder={placeholder}
+          aria-label={placeholder}
+          aria-autocomplete="list"
+          aria-controls={options.length ? listId : undefined}
+          aria-activedescendant={options.length ? listId + selected : undefined}
           onChange={(e) => {
-            add([...(e.target.files ?? [])])
-            e.target.value = ''
+            change(e.target.value)
+            setCaret(e.target.selectionStart)
+            setChoice(0)
+            dismiss(-1)
+          }}
+          onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
+          onKeyDown={keys}
+          onPaste={paste}
+        />
+        <div className="tc-composer-bar">
+          <input
+            ref={picker}
+            type="file"
+            multiple
+            hidden
+            aria-label="Choose files to attach"
+            onChange={(e) => {
+              add([...(e.target.files ?? [])])
+              e.target.value = ''
+            }}
+          />
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="Attach files"
+            title="Attach files"
+            onClick={() => picker.current?.click()}
+          >
+            <Paperclip size={17} />
+          </button>
+          <EmojiButton label="Add emoji" pick={(emoji) => insert(emoji)} />
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="Link a record"
+            title="Link a contact, deal, project or file"
+            onClick={() => pick(true)}
+          >
+            <Link2 size={17} />
+          </button>
+          {shareLabel && (
+            <label className="tc-share">
+              <input type="checkbox" checked={share} onChange={(e) => setShare(e.target.checked)} />
+              {shareLabel}
+            </label>
+          )}
+          {problem && (
+            <small className="tc-problem" role="alert">
+              {problem}
+            </small>
+          )}
+          <button className="tc-send" aria-label="Send message" title="Send" disabled={!ready}>
+            <ArrowUp size={18} />
+          </button>
+        </div>
+      </form>
+      {picking && (
+        <RecordPicker
+          people={members}
+          close={() => pick(false)}
+          choose={(r) => {
+            setRecords((list) => (list.some((x) => x.ref === r.ref) || list.length > 9 ? list : [...list, r]))
+            pick(false)
+            requestAnimationFrame(() => area.current?.focus())
           }}
         />
-        <button
-          type="button"
-          className="icon-btn"
-          aria-label="Attach files"
-          title="Attach files"
-          onClick={() => picker.current?.click()}
-        >
-          <Paperclip size={17} />
-        </button>
-        <EmojiButton label="Add emoji" pick={(emoji) => insert(emoji)} />
-        {shareLabel && (
-          <label className="tc-share">
-            <input type="checkbox" checked={share} onChange={(e) => setShare(e.target.checked)} />
-            {shareLabel}
-          </label>
-        )}
-        {problem && (
-          <small className="tc-problem" role="alert">
-            {problem}
-          </small>
-        )}
-        <button className="tc-send" aria-label="Send message" title="Send" disabled={!ready}>
-          <ArrowUp size={18} />
-        </button>
-      </div>
-    </form>
+      )}
+    </>
   )
 }

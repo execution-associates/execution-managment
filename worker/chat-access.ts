@@ -1,10 +1,40 @@
+import type { Member, Workspace } from '../src/model'
+import { canAccess, scopeWorkspace } from './access'
 import type { AuthContext, Env } from './platform'
 import { HttpError } from './http'
 
-// Every query that returns chat content must use this rule. Bind the member ID once.
-// Record discussions are absent on purpose: their access follows the record, not a member row.
-export const visible = `(c.kind='channel' OR (c.kind IN ('private','dm') AND EXISTS(
-  SELECT 1 FROM chat_members v WHERE v.conversation_id=c.id AND v.member_id=?)))`
+// Every query that returns chat content must use this rule with one bound scopeOf() value.
+// Record discussions follow the record itself, checked on every read. A member row there means "following".
+export const visible = `EXISTS(SELECT 1 FROM (SELECT ? AS who) WHERE c.kind='channel'
+  OR (c.kind IN ('private','dm') AND EXISTS(SELECT 1 FROM chat_members v
+    WHERE v.conversation_id=c.id AND v.member_id=json_extract(who,'$.me')))
+  OR (c.kind='record' AND CASE c.record_kind
+    WHEN 'contact' THEN json_extract(who,'$.contacts') AND EXISTS(SELECT 1 FROM crm_contacts WHERE id=c.record_id)
+    WHEN 'deal' THEN EXISTS(SELECT 1 FROM crm_deals WHERE id=c.record_id AND (json_extract(who,'$.deals')='all'
+      OR (json_extract(who,'$.deals')='own' AND owner_id=json_extract(who,'$.me'))))
+    WHEN 'project' THEN c.record_id IN (SELECT value FROM json_each(who,'$.projects'))
+    ELSE 0 END))`
+function scope(member: Member, workspace: Workspace) {
+  return JSON.stringify({
+    me: member.id,
+    contacts: canAccess(member, 'Contacts'),
+    deals: !canAccess(member, 'Pipeline') ? 'none' : member.role === 'member' ? 'own' : 'all',
+    projects: scopeWorkspace(workspace, member).projects.map((p) => p.id),
+  })
+}
+export const scopeOf = (auth: AuthContext) => scope(auth.member, auth.state.workspace)
+export async function visibleTo(env: Env, workspace: Workspace, conversationId: string, people: Member[]) {
+  if (!people.length) return []
+  const rows = await env.DB.batch(
+    people.map((m) =>
+      env.DB.prepare(`SELECT 1 FROM chat_conversations c WHERE c.id=? AND ${visible}`).bind(
+        conversationId,
+        scope(m, workspace),
+      ),
+    ),
+  )
+  return people.filter((_, i) => rows[i].results.length > 0)
+}
 
 // Repeated inside every write, so signing out, turning chat off or removing a person wins any race.
 export const active = `EXISTS(SELECT 1 FROM chat_settings WHERE id=1 AND enabled=1) AND EXISTS(
@@ -19,6 +49,8 @@ export interface ConversationRow {
   everyone: number
   created_by: string
   archived_at: number | null
+  record_kind: string | null
+  record_id: string | null
   joined: number
 }
 export const missing = () => new HttpError(404, 'This conversation is unavailable.')
@@ -32,7 +64,7 @@ export async function conversationFor(env: Env, auth: AuthContext, id: string) {
     `SELECT c.*, EXISTS(SELECT 1 FROM chat_members j WHERE j.conversation_id=c.id AND j.member_id=?) AS joined
      FROM chat_conversations c WHERE c.id=? AND ${visible}`,
   )
-    .bind(auth.member.id, id, auth.member.id)
+    .bind(auth.member.id, id, scopeOf(auth))
     .first<ConversationRow>()
   if (!row) throw missing()
   return row
@@ -45,7 +77,7 @@ export async function signal(
 ) {
   if (!env.chatSignal) return
   try {
-    if (!conversation || conversation.kind === 'channel') return await env.chatSignal(null)
+    if (!conversation || ['channel', 'record'].includes(conversation.kind)) return await env.chatSignal(null)
     const { results } = await env.DB.prepare('SELECT member_id FROM chat_members WHERE conversation_id=?')
       .bind(conversation.id)
       .all<{ member_id: string }>()

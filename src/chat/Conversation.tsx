@@ -6,15 +6,17 @@ import {
   useRef,
   useState,
   type DragEvent,
+  type RefObject,
   type ReactNode,
 } from 'react'
-import { ArrowDown, ArrowLeft, Bell, BellOff, Hash, Lock, Users, X } from 'lucide-react'
-import type { Member } from '../model'
+import { ArrowDown, ArrowLeft, Bell, BellOff, Hash, Lock, MessagesSquare, Users, X } from 'lucide-react'
+import type { Member, PageProps } from '../model'
 import { api } from '../ui'
 import type { ChatFile, ChatMessage, Conversation as Summary } from '../team-chat'
 import Composer, { type Outgoing, type Person } from './Composer'
 import { MessageList, type Item, type MessageTools, type Pending } from './Messages'
-import { conversationTitle, type Names } from './parts'
+import { conversationTitle, namesFor, type Names } from './parts'
+import { TaskDialog } from './records'
 import type { TeamChat } from './useTeamChat'
 
 export interface Meta {
@@ -32,6 +34,7 @@ interface Page {
   newer: boolean
 }
 export interface Shared {
+  page: PageProps
   chat: TeamChat
   me: Member
   members: Member[]
@@ -39,6 +42,20 @@ export interface Shared {
   canSave: boolean
   notify: (message: string) => void
 }
+export function sharedFrom(chat: TeamChat, page: PageProps): Shared {
+  const { me, data, notify } = page
+  return {
+    page,
+    chat,
+    me,
+    members: data.members.filter((m) => m.active),
+    names: namesFor(data.members),
+    canSave: me.role === 'admin' || me.access.includes('Files'),
+    notify,
+  }
+}
+const canPlan = ({ me, page }: Shared) =>
+  (me.role === 'admin' || me.access.includes('Projects')) && page.data.projects.length > 0
 export const mentionable = (members: Member[], me: string): Person[] =>
   members.filter((m) => m.active && m.id !== me).map(({ id, name }) => ({ id, name }))
 
@@ -147,6 +164,24 @@ function DropZone({
   )
 }
 
+// Images and record cards arrive after their message. Keep the newest one in view as the list grows.
+function useStayAtEnd(
+  scroller: RefObject<HTMLDivElement | null>,
+  pinned: RefObject<boolean>,
+  ready: boolean,
+) {
+  useEffect(() => {
+    const el = scroller.current
+    if (!el) return
+    const observer = new ResizeObserver(() => {
+      if (pinned.current) el.scrollTop = el.scrollHeight
+    })
+    observer.observe(el)
+    for (const child of el.children) observer.observe(child)
+    return () => observer.disconnect()
+  }, [ready])
+}
+
 export function ConversationView({
   id,
   summary,
@@ -161,12 +196,13 @@ export function ConversationView({
   focusId?: string
   shared: Shared
   openThread: (id: string) => void
-  openDetails: (meta: Meta) => void
-  back: () => void
+  openDetails?: (meta: Meta) => void
+  back?: () => void
 }) {
   const { chat, me, members, names, notify } = shared
   const [page, setPage] = useState<Page>()
   const [error, setError] = useState('')
+  const [planning, plan] = useState<ChatMessage>()
   const [dropped, setDropped] = useState<{ files: File[]; at: number }>()
   const [atEnd, setAtEnd] = useState(true)
   const [unreadAfter, setUnreadAfter] = useState<number>()
@@ -264,15 +300,7 @@ export function ConversationView({
       }
     } else if (pinned.current) el.scrollTop = el.scrollHeight
   }, [items, page])
-  useEffect(() => {
-    const el = scroller.current
-    if (!el) return
-    const observer = new ResizeObserver(() => {
-      if (pinned.current) el.scrollTop = el.scrollHeight
-    })
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [!!page])
+  useStayAtEnd(scroller, pinned, !!page)
 
   async function older() {
     const first = page?.messages[0]
@@ -329,6 +357,7 @@ export function ConversationView({
     notify,
     update,
     openThread,
+    createTask: canPlan(shared) ? plan : undefined,
     markUnread: summary
       ? (m) => {
           held.current = true
@@ -344,7 +373,7 @@ export function ConversationView({
   const meta = page?.conversation
   const info = summary ?? meta
   const title = summary ? conversationTitle(summary, me.id, names) : (meta?.name ?? '')
-  const Icon = info?.kind === 'private' ? Lock : Hash
+  const Icon = info?.kind === 'private' ? Lock : info?.kind === 'record' ? MessagesSquare : Hash
   async function join() {
     try {
       await api(path, { action: 'join' })
@@ -361,9 +390,11 @@ export function ConversationView({
       drop={(files) => setDropped({ files, at: Date.now() })}
     >
       <header className="tc-head">
-        <button className="icon-btn tc-back" aria-label="Back to conversations" onClick={back}>
-          <ArrowLeft size={18} />
-        </button>
+        {back && (
+          <button className="icon-btn tc-back" aria-label="Back to conversations" onClick={back}>
+            <ArrowLeft size={18} />
+          </button>
+        )}
         <div>
           <h1>
             {info && info.kind !== 'dm' && <Icon size={17} aria-hidden="true" />}
@@ -373,7 +404,7 @@ export function ConversationView({
         </div>
         {summary?.notify === 'none' && <BellOff size={16} aria-label="Muted" />}
         {summary?.notify === 'all' && <Bell size={16} aria-label="Alerts for every message" />}
-        {meta && (
+        {meta && openDetails && (
           <button className="btn small" onClick={() => openDetails(meta)} aria-label="Conversation details">
             <Users size={15} />
             {summary ? summary.members.length : 'Details'}
@@ -399,17 +430,21 @@ export function ConversationView({
         )}
         {page && !page.older && (
           <div className="tc-start">
-            <h2>{info?.kind === 'dm' ? title : '# ' + title}</h2>
+            <h2>{info?.kind === 'dm' ? title : (info?.kind === 'record' ? '' : '# ') + title}</h2>
             <p>
               {info?.kind === 'dm'
                 ? 'Only the people in this conversation can read it.'
                 : info?.kind === 'private'
                   ? 'This is the start of a private channel. Only its members can read it.'
-                  : 'This is the start of the channel. Everyone on the team can read it.'}
+                  : info?.kind === 'record'
+                    ? 'Anyone who can open this record can read its discussion.'
+                    : 'This is the start of the channel. Everyone on the team can read it.'}
             </p>
           </div>
         )}
-        <MessageList items={items} tools={tools} unreadAfter={unreadAfter} />
+        <div>
+          <MessageList items={items} tools={tools} unreadAfter={unreadAfter} />
+        </div>
       </div>
       {!atEnd && (
         <button
@@ -427,7 +462,7 @@ export function ConversationView({
         <p className="tc-notice">This channel is archived. You can read it, but not post.</p>
       ) : (
         <>
-          {meta && !meta.joined && !summary && (
+          {meta && !meta.joined && !summary && meta.kind === 'channel' && (
             <p className="tc-notice">
               You are looking at a channel you haven’t joined.{' '}
               <button className="btn small" onClick={() => void join()}>
@@ -439,8 +474,12 @@ export function ConversationView({
             <Composer
               conversationId={id}
               draftKey={'crm-chat-draft:' + me.id + ':' + id}
-              placeholder={'Message ' + (info?.kind === 'dm' ? title : '#' + title)}
+              placeholder={
+                'Message ' +
+                (info?.kind === 'dm' ? title : info?.kind === 'record' ? 'the team' : '#' + title)
+              }
               people={people}
+              members={summary?.members ?? []}
               send={(message) => {
                 pinned.current = true
                 held.current = false
@@ -453,6 +492,7 @@ export function ConversationView({
           )}
         </>
       )}
+      {planning && <TaskDialog message={planning} shared={shared} close={() => plan(undefined)} />}
     </DropZone>
   )
 }
@@ -477,6 +517,7 @@ export function ThreadPanel({
   const { chat, me, members, names, notify } = shared
   const [page, setPage] = useState<ThreadPage>()
   const [error, setError] = useState('')
+  const [planning, plan] = useState<ChatMessage>()
   const [dropped, setDropped] = useState<{ files: File[]; at: number }>()
   const scroller = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
@@ -529,6 +570,7 @@ export function ThreadPanel({
   useLayoutEffect(() => {
     if (pinned.current && scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight
   }, [items])
+  useStayAtEnd(scroller, pinned, !!page)
   const lastSeq = page?.replies.at(-1)?.seq ?? 0
   const following = page?.following
   useEffect(() => {
@@ -555,6 +597,7 @@ export function ThreadPanel({
     people,
     notify,
     update,
+    createTask: canPlan(shared) ? plan : undefined,
     retry: sending.retry,
     discard: sending.discard,
   }
@@ -610,7 +653,9 @@ export function ThreadPanel({
                   : 'No replies yet'}
               </span>
             </div>
-            <MessageList items={items} tools={tools} inThread />
+            <div>
+              <MessageList items={items} tools={tools} inThread />
+            </div>
           </>
         )}
       </div>
@@ -620,6 +665,7 @@ export function ThreadPanel({
           draftKey={'crm-chat-draft:' + me.id + ':thread:' + page.root.id}
           placeholder="Reply in thread"
           people={people}
+          members={chat.conversations.find((c) => c.id === page.root.conversationId)?.members ?? []}
           shareLabel={'Also send to ' + (title.startsWith('#') ? 'channel' : 'conversation')}
           send={(message) => {
             pinned.current = true
@@ -629,6 +675,7 @@ export function ThreadPanel({
           autoFocus
         />
       )}
+      {planning && <TaskDialog message={planning} shared={shared} close={() => plan(undefined)} />}
     </DropZone>
   )
 }
