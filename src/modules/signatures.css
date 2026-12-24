@@ -1,0 +1,217 @@
+.sign-page {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 24px clamp(12px, 3vw, 36px) 60px;
+}
+.sign-page > * + * {
+  margin-top: 16px;
+}
+.sign-page .page-heading h1 {
+  overflow-wrap: anywhere;
+}
+.sign-page > .work-badge {
+  justify-self: start;
+}
+.sign-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sign-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 14px 18px;
+  border-top: 1px solid var(--line);
+}
+.sign-list li:first-child {
+  border-top: 0;
+}
+.sign-list li > :first-child {
+  flex: 1 1 260px;
+  min-width: 0;
+  text-decoration: none;
+}
+.sign-list strong,
+.sign-list li > :first-child small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.sign-list a:hover strong {
+  text-decoration: underline;
+}
+.sign-when {
+  color: var(--muted);
+}
+.sign-hashes {
+  margin: 0 0 18px;
+}
+.sign-hashes dt {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.sign-hashes dd {
+  margin: 0 0 10px;
+  font: 0.78rem var(--mono);
+  overflow-wrap: anywhere;
+}
+.sign-events {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sign-events li {
+  display: grid;
+  grid-template-columns: 170px minmax(0, 1fr);
+  gap: 4px 14px;
+}
+.sign-events time {
+  color: var(--muted);
+}
+.sign-events small {
+  display: block;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.sign-notice {
+  padding: 12px 16px;
+  background: var(--accent-bg);
+  border-radius: 10px;
+}
+.sign-prepare {
+  display: grid;
+  grid-template-columns: 320px minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.sign-prepare > aside {
+  /* Full height, so the field tools stay in reach beside every page. */
+  align-self: stretch;
+  min-width: 0;
+}
+.sign-prepare > aside > * + * {
+  margin-top: 16px;
+}
+.sign-canvas {
+  padding: 18px;
+  background: var(--wash);
+  border-radius: 12px;
+  min-width: 0;
+}
+.sign-person {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-left: 5px solid var(--hue);
+  border-radius: 10px;
+}
+.sign-person[data-active] {
+  background: var(--wash);
+}
+.sign-person legend {
+  padding: 0 4px;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+[data-color='0'] {
+  --hue: #b0701a;
+}
+[data-color='1'] {
+  --hue: #1f6f7a;
+}
+[data-color='2'] {
+  --hue: #8a3f79;
+}
+[data-color='3'] {
+  --hue: #48733a;
+}
+[data-color='4'] {
+  --hue: #4656a8;
+}
+.sign-kinds {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.sign-kinds [aria-pressed='true'] {
+  background: var(--accent-bg);
+  border-color: var(--accent-line);
+}
+.sign-tools {
+  position: sticky;
+  top: 12px;
+  z-index: 3;
+}
+.sign-layer {
+  position: absolute;
+  inset: 0;
+}
+[data-placing] .sign-layer {
+  cursor: crosshair;
+}
+.sign-place {
+  overflow: visible;
+  background: color-mix(in srgb, var(--hue) 22%, #fffd);
+  outline: 1.5px solid var(--hue);
+}
+.sign-place[data-selected] {
+  outline-width: 2.5px;
+  z-index: 2;
+}
+.sign-grab {
+  width: 100%;
+  height: 100%;
+  padding: 0 4px;
+  overflow: hidden;
+  color: #221a10;
+  font-size: clamp(8px, 1vw, 12px);
+  line-height: 1.1;
+  text-align: left;
+  white-space: nowrap;
+  cursor: move;
+  touch-action: none;
+}
+.sign-remove {
+  position: absolute;
+  right: -11px;
+  top: -11px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #913b31;
+  color: #fff;
+}
+.sign-size {
+  position: absolute;
+  right: -7px;
+  bottom: -7px;
+  width: 14px;
+  height: 14px;
+  background: #fff;
+  border: 2px solid var(--hue);
+  border-radius: 3px;
+  cursor: nwse-resize;
+  touch-action: none;
+}
+@media (max-width: 860px) {
+  .sign-tools {
+    position: static;
+  }
+  .sign-prepare {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sign-canvas {
+    padding: 6px;
+  }
+  .sign-events li {
+    grid-template-columns: 1fr;
+  }
+}

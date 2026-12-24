@@ -1,0 +1,190 @@
+html {
+  scroll-padding: 80px 0 110px;
+}
+body {
+  min-height: 100dvh;
+  font-size: 16px;
+}
+.sign-head {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px max(16px, env(safe-area-inset-left));
+  background: var(--paper);
+  border-bottom: 1px solid var(--line);
+}
+.sign-head img {
+  filter: brightness(0) opacity(0.8);
+}
+.sign-head div {
+  min-width: 0;
+}
+.sign-head strong,
+.sign-head small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sign-card {
+  display: grid;
+  gap: 18px;
+  width: min(620px, 100% - 24px);
+  margin: clamp(12px, 6vh, 64px) auto;
+  padding: clamp(20px, 5vw, 40px);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+.sign-card h1 {
+  font: 500 clamp(1.5rem, 5vw, 2rem) / 1.2 var(--serif);
+  overflow-wrap: anywhere;
+}
+.sign-card blockquote {
+  margin: 0;
+  padding: 12px 16px;
+  background: var(--wash);
+  border-radius: 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.sign-card details p {
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: 0.92rem;
+}
+.sign-card summary {
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.sign-card .check {
+  align-items: flex-start;
+  font-size: 1rem;
+  line-height: 1.45;
+}
+.sign-card .check input {
+  width: 22px;
+  height: 22px;
+}
+.sign-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.sign-quiet {
+  color: var(--muted);
+  font-size: 0.92rem;
+  overflow-wrap: anywhere;
+}
+.sign-error {
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 12px 16px;
+  border-radius: 10px;
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+.sign-document {
+  display: grid;
+  gap: 14px;
+  padding: 14px clamp(8px, 3vw, 32px) 120px;
+}
+.sign-document .sign-card {
+  margin: 8px auto;
+}
+.sign-document [role='status'] {
+  text-align: center;
+  padding: 40px;
+}
+.sign-download {
+  justify-self: center;
+}
+.sign-field {
+  background: #ffe9a8cc;
+  outline: 2px solid #b97a17;
+  border-radius: 2px;
+  color: #4d3000;
+  overflow: visible;
+}
+.sign-field span {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: clamp(9px, 1.6vw, 14px);
+  font-weight: 650;
+  line-height: 1;
+}
+/* A larger touch target than the printed line. */
+.sign-field::after {
+  content: '';
+  position: absolute;
+  inset: -12px -6px;
+}
+.sign-field[data-done] {
+  background: #e4efe3b3;
+  outline: 1px solid #365d43;
+}
+.sign-field:disabled {
+  opacity: 1;
+}
+.sign-field:focus-visible {
+  outline: 3px solid #1c5fb8;
+}
+.sign-bar {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+  background: var(--paper);
+  border-top: 1px solid var(--line);
+}
+.sign-bar span {
+  color: var(--muted);
+  font-size: 0.92rem;
+}
+.sign-bar .btn {
+  white-space: nowrap;
+}
+.sign-modes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.sign-modes [aria-pressed='true'] {
+  background: var(--accent-bg);
+  border-color: var(--accent-line);
+}
+.sign-preview {
+  height: 96px;
+  padding: 12px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.sign-pad {
+  width: 100%;
+  background: #fff;
+  border: 1px solid var(--field-line);
+  border-radius: 10px;
+  touch-action: none;
+  cursor: crosshair;
+}
+.sign-pad line {
+  stroke: #c9bfae;
+  stroke-width: 2;
+}
+.sign-pad polyline {
+  fill: none;
+  stroke: #16264f;
+  stroke-width: 7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}

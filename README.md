@@ -82,6 +82,8 @@ For optional dashboards, enable [Reporting studio](docs/reports.md) in **Create 
 
 The [Operations center](docs/reports.md#operations-center) is a separate opt-in under **Create → Module marketplace**. Enable it to compare paid checkouts, review quiet deals or prepare team reminders. Both modules work independently.
 
+Use **Files → More actions → Request signatures** to [send a PDF or Word contract for signature](docs/signatures.md). Signers need no account, and everyone gets the completed copy with a signing record.
+
 Use **Files → New document** or **New spreadsheet** to open a [full-page editor](docs/office.md) in a new tab. Save in place, bookmark a file, or share it with the team. [Personal folders, stars and search](docs/files.md) organize R2 or VM storage.
 
 In **Settings → Integrations → Voice setup**, [enable website voice controls or connect an inbound number](docs/voice-agents.md) with Twilio or Vonage. Choose **Guide me with AI** for a walkthrough. Phone calls require an API model and provider service.

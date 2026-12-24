@@ -86,7 +86,7 @@ crm.example.com, example.com {
 }
 ```
 
-For a direct Caddy proxy on the same machine, set `WEBSITE_PROXY_ADDRESS=127.0.0.1` to use the overwritten header for visitor rate limits. For Docker use the actual direct proxy peer address seen by the container. Only enable this setting if that peer always overwrites X-Real-IP and visitors cannot reach the app port directly. Otherwise the form uses the socket address and visitors behind one proxy share its allowance.
+For a direct Caddy proxy on the same machine, set `WEBSITE_PROXY_ADDRESS=127.0.0.1` to use the overwritten header for visitor rate limits. For Docker use the actual direct proxy peer address seen by the container. The same setting records signers’ IP addresses for [Signatures](signatures.md). Only enable this setting if that peer always overwrites X-Real-IP and visitors cannot reach the app port directly. Otherwise the form uses the socket address and visitors behind one proxy share its allowance.
 
 Restart or rebuild the existing service using its release procedure. SQLite migrations apply at startup. Keep port 8787 private. If you are moving the CRM to a new subdomain, update provider callbacks or webhooks that still use its previous origin before switching traffic.
 

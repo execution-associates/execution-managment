@@ -41,6 +41,8 @@ import { credentialsRoute } from './credentials'
 import { deleteFile, downloadFile, pruneFiles, receiveEmail, replaceFile, uploadFile } from './files'
 import { listFiles } from './file-catalog'
 import { fileSharing } from './file-sharing'
+import { signatures, signatureJobs } from './signatures'
+import { publicSign } from './sign'
 import { uploadRoute } from './file-uploads'
 import { adoptFiles } from './file-adopt'
 import { driveRoute } from './drive'
@@ -217,6 +219,7 @@ async function api(request: Request, env: Env, pathname: string, ctx?: Execution
     return json({ ok: true })
   }
   if (pathname === '/api/recovery') return recovery(request, env, ctx)
+  if (pathname === '/api/sign') return publicSign(request, env)
   if (pathname === '/api/login') {
     if (request.method !== 'POST') throw new HttpError(405, 'Use POST.')
     return login(request, env)
@@ -276,6 +279,8 @@ async function api(request: Request, env: Env, pathname: string, ctx?: Execution
   if (pathname === '/api/files/uploads' || pathname.startsWith('/api/files/uploads/'))
     return uploadRoute(request, env, auth)
   if (pathname === '/api/drive') return driveRoute(request, env, auth)
+  if (pathname === '/api/signatures' || pathname.startsWith('/api/signatures/'))
+    return signatures(request, env, auth, pathname)
   const sharing = pathname.match(/^\/api\/files\/([\w.-]{1,100})\/sharing$/)
   if (sharing) return fileSharing(request,env,auth,sharing[1])
   const replace = pathname.match(/^\/api\/files\/([\w.-]{1,100})\/replace$/)
@@ -314,6 +319,7 @@ export async function runScheduled(env: Env) {
     jobs.push(
       prepareMonthlyDrafts(env),
       dispatchCampaigns(env),
+      signatureJobs(env),
       pruneVoice(env),
       dispatchSupport(env),
       dispatchAutomation(env, state.workspace, {
