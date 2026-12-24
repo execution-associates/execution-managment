@@ -14,6 +14,7 @@ import { operationsData, operationQuestion } from './operations'
 import { writeWorkspace, type Env } from './platform'
 import { addRecords, contactForEmail, dealPage } from './records'
 import { agentReport } from './reports'
+import { runSignatureTool, signatureTools } from './signature-tools'
 import { draftLandingPage, websiteCopy } from './site'
 
 const missing = () => new HttpError(404, 'Record unavailable.')
@@ -37,9 +38,11 @@ export async function runPersonalTool(
   name: PersonalTool,
   args: Record<string, unknown>,
   origin?: string,
+  request?: Request,
 ) {
   const { member, state } = grant
   if (!grant.grants.includes(name)) throw missing()
+  if (request && signatureTools[name]) return runSignatureTool(env, grant, name, args, request)
   const ws = state.workspace
   const key = keyGuard(grant)
   const guard = {

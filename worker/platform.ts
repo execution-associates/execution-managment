@@ -73,6 +73,8 @@ export interface AuthContext {
   member: Member
   state: WorkspaceState
   sessionHash: string
+  // Set instead of a session when a personal MCP key makes the request.
+  key?: { sql: string; params: string[] }
 }
 
 export async function readWorkspace(env: Env): Promise<WorkspaceState | null> {

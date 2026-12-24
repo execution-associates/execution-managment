@@ -68,7 +68,13 @@ Signed-in members use `/api/signatures`:
 - `GET /api/signatures/<id>` returns one request. Add `/document` for the fixed copy or `/signed` for the finished one.
 - `POST /api/signatures/<id>` takes an `action` of `save`, `send`, `remind`, `cancel`, `discard` or `verify`. `save` and `send` need the current `revision`.
 
-The public page uses `POST /api/sign` with the private link’s token. Personal MCP keys have no signature tools.
+The public page uses `POST /api/sign` with the private link’s token.
+
+## Use an AI app
+
+[Personal MCP](personal-mcp.md) keys can do everything on this page that a signed-in member can: list, read, prepare, edit, discard, send, remind, cancel and check. The tools call the same server code, so the same access rules and limits apply. The record notes when a connected AI app sent or cancelled a request.
+
+Sending, reminding and cancelling take effect at once, without a second approval in the CRM. Administrators’ keys include those three tools. For everyone else, an administrator selects them under **Team → MCP access** or in a custom role. An AI app can never sign for someone or see a signing link.
 
 ## Check locally
 

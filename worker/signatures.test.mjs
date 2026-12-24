@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { Miniflare } from 'miniflare'
 import { degrees, PDFDocument, StandardFonts } from 'pdf-lib'
 import { localFiles, openDatabase } from '../vm/storage.mjs'
+import { permissions, personalTools } from '../src/mcp-policy'
 import { officeFile } from '../src/modules/office-format'
 import runtime from './runtime'
 import { digest } from './http'
@@ -277,6 +278,111 @@ describe.each(['VM SQLite', 'Cloudflare D1 and R2'])('Signing on %s', (adapter) 
     expect((await post('signatures/' + d.id, { action: 'discard' })).status).toBe(409)
     expect((await post('signatures/' + d.id, { action: 'verify' })).ok).toBe(true)
   }, 20_000)
+
+  describe('through a personal MCP key', () => {
+    async function connect(who, grants) {
+      const access = () => call('mcp-access', who).then((r) => r.json())
+      if (grants) {
+        const path = 'mcp-access?member=' + who
+        const { version } = await get(path, 'administrator')
+        expect((await post(path, { action: 'grant', version, grants }, 'administrator')).ok).toBe(true)
+      }
+      const issued = await post('mcp-access', { action: 'issue', version: (await access()).version }, who)
+      return issued.token
+    }
+    const rpc = async (key, method, params) => {
+      const response = await runtime.fetch(
+        new Request(origin + '/mcp', {
+          method: 'POST',
+          headers: {
+            Authorization: 'Bearer ' + key,
+            'content-type': 'application/json',
+            'cf-connecting-ip': '203.0.113.20',
+            'user-agent': 'Test agent',
+          },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+        }),
+        env,
+        {},
+      )
+      return response.json()
+    }
+    const use = async (key, name, args = {}) => {
+      const { result, error } = await rpc(key, 'tools/call', { name, arguments: args })
+      if (error) return { rpcError: error.message }
+      const [content] = result.content
+      return content.type === 'resource' ? content.resource : JSON.parse(content.text)
+    }
+    const all = personalTools.filter((k) => permissions[k].group === 'Signatures')
+
+    it('does everything the web page does, with the same rules', async () => {
+      const key = await connect('alex', [...all, 'list_files'])
+      const { result } = await rpc(key, 'tools/list')
+      expect(result.tools.map((t) => t.name).sort()).toEqual([...all, 'list_files'].sort())
+      const fileId = await upload(await contract(), 'By agent.pdf')
+      expect((await use(key, 'list_files')).map((f) => f.id)).toContain(fileId)
+      const { id } = await use(key, 'prepare_signature_request', { fileId })
+      let d = await use(key, 'get_signature_request', { id })
+      const pdf = await use(key, 'read_signature_document', { id })
+      expect(await sha256(new Uint8Array(Buffer.from(pdf.blob, 'base64')))).toBe(d.hash)
+      const save = {
+        id,
+        title: 'Agent agreement',
+        days: 14,
+        signers: [{ id: 'a', name: 'Juniper Mills', email: 'juniper@client.test' }],
+        fields: [field('a', 'signature', 0.5, 1)],
+      }
+      expect((await use(key, 'save_signature_draft', { ...save, revision: 'old' })).error).toMatch(/changed/)
+      d = await use(key, 'save_signature_draft', { ...save, revision: d.revision })
+      expect(d).toMatchObject({ title: 'Agent agreement', status: 'draft' })
+      expect(mail).toEqual([])
+      const sent = await use(key, 'send_signature_request', { id, revision: d.revision })
+      expect(sent).toMatchObject({ status: 'sent', signers: [{ mail: 'accepted' }] })
+      expect(sent.events.find((e) => e.kind === 'sent')).toMatchObject({
+        detail: 'By Alex, through a connected AI app',
+        ip: '203.0.113.20',
+        agent: 'Test agent',
+      })
+      const seen = JSON.stringify([sent, await use(key, 'get_signature_request', { id })])
+      expect(seen).not.toContain(link('juniper@client.test'))
+      const signerId = sent.signers[0].id
+      expect((await use(key, 'remind_signer', { id, signerId })).error).toMatch(/10 minutes/)
+      await env.DB.prepare('UPDATE sign_mail SET created_at=0').run()
+      expect((await use(key, 'remind_signer', { id, signerId })).status).toBe('sent')
+      expect(mail.map((m) => m.to)).toEqual(['juniper@client.test', 'juniper@client.test'])
+      expect((await signAs('juniper@client.test')).state).toBe('completed')
+      const signed = await use(key, 'read_signature_document', { id, copy: 'signed' })
+      const done = await use(key, 'get_signature_request', { id })
+      expect(await sha256(new Uint8Array(Buffer.from(signed.blob, 'base64')))).toBe(done.finalHash)
+      expect((await use(key, 'check_signature_copies', { id })).ok).toBe(true)
+      expect((await use(key, 'list_signature_requests')).requests.map((r) => r.id)).toContain(id)
+
+      const other = await draft()
+      await sendDraft(other)
+      expect((await use(key, 'cancel_signature_request', { id: other.id })).status).toBe('cancelled')
+      const spare = await draft()
+      expect((await use(key, 'discard_signature_draft', { id: spare.id })).discarded).toBe(true)
+    }, 20_000)
+
+    it('stops at the member’s own access and at a revoked key', async () => {
+      const d = await draft()
+      const sam = await connect('sam', all)
+      expect((await use(sam, 'get_signature_request', { id: d.id })).error).toMatch(/not found/)
+      const fileId = await upload(await contract(), 'Sam.pdf', false, 'sam')
+      const { id } = await use(sam, 'prepare_signature_request', { fileId })
+      const { revision } = await use(sam, 'get_signature_request', { id })
+      expect((await use(sam, 'send_signature_request', { id, revision })).error).toMatch(/Inbox/)
+      // Sending is not part of a manager's automatic tools.
+      const { defaults } = await get('mcp-access')
+      expect(defaults).toContain('save_signature_draft')
+      for (const name of ['send_signature_request', 'remind_signer', 'cancel_signature_request'])
+        expect(defaults).not.toContain(name)
+      const { version } = await get('mcp-access', 'sam')
+      expect((await post('mcp-access', { action: 'revoke', version }, 'sam')).ok).toBe(true)
+      expect((await rpc(sam, 'tools/list')).error).toMatch(/authentication/)
+      expect(mail).toEqual([])
+    }, 20_000)
+  })
 
   it('emails the next signer only after the previous one signs', async () => {
     const d = await draft({ save: { ordered: true } })
