@@ -5,6 +5,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { extname, join } from 'node:path'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
+import { WebSocketServer } from 'ws'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 export async function cloudPilot(env) {
@@ -30,7 +31,13 @@ export async function cloudPilot(env) {
             mainModule: 'worker.js',
             modules: { 'worker.js': { type: 'esm', contents: result.outputFiles[0].text } },
           },
-          env: { ...bindings, DB: { type: 'd1', id: 'crm-pilot' }, FILES: { type: 'r2', name: 'crm-pilot' } },
+          env: {
+            ...bindings,
+            DB: { type: 'd1', id: 'crm-pilot' },
+            FILES: { type: 'r2', name: 'crm-pilot' },
+            CHAT_HUB: { type: 'durable-object', worker: 'crm-pilot', exportName: 'ChatHub' },
+          },
+          exports: { ChatHub: { type: 'durable-object', storage: 'sqlite' } },
         },
       },
     ],
@@ -88,9 +95,28 @@ export async function cloudPilot(env) {
       }
     }
   })
+  // Carry browser WebSockets into workerd, so live chat runs against the real Durable Object.
+  const sockets = new WebSocketServer({ noServer: true })
+  server.on('upgrade', async (req, socket, head) => {
+    socket.on('error', () => socket.destroy())
+    const response = await mf.dispatchFetch(new URL(req.url, env.PUBLIC_URL).href, { headers: req.headers })
+    const upstream = response.webSocket
+    if (!upstream) {
+      socket.end('HTTP/1.1 ' + response.status + ' Unavailable\r\nConnection: close\r\n\r\n')
+      return
+    }
+    sockets.handleUpgrade(req, socket, head, (browser) => {
+      upstream.accept()
+      upstream.addEventListener('message', (e) => browser.send(e.data))
+      upstream.addEventListener('close', () => browser.close())
+      browser.on('message', (data) => upstream.send(String(data)))
+      browser.on('close', () => upstream.close())
+    })
+  })
   server.listen(+env.PORT, '127.0.0.1')
   await once(server, 'listening')
   return async () => {
+    for (const browser of sockets.clients) browser.terminate()
     server.closeAllConnections()
     await new Promise((resolve) => server.close(resolve))
     await mf.dispose()

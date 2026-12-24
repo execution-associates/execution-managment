@@ -61,7 +61,7 @@ export async function pruneFiles(env: Env) {
   await Promise.all(due.results.map(({ id }) => cleanFile(env, id)))
 }
 
-async function readUpload(request: Request, limit = maxUpload) {
+export async function readUpload(request: Request, limit = maxUpload) {
   const type = request.headers.get('Content-Type')
   if (!type?.toLowerCase().startsWith('multipart/form-data;'))
     throw new HttpError(415, 'Expected a multipart file upload.')
@@ -279,7 +279,7 @@ export function fileRange(value: string | null, size: number) {
   return { offset, length: end - offset + 1 }
 }
 
-const inlineTypes = new Set([
+export const inlineTypes = new Set([
   'image/png',
   'image/jpeg',
   'image/gif',

@@ -54,6 +54,7 @@ jobs:
             node scripts/pilot-first-access.mjs
             node scripts/pilot-mail.mjs
             node scripts/pilot-team.mjs
+            node scripts/pilot-team-chat.mjs
           fi
 
   acceptance:

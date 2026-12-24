@@ -42,6 +42,8 @@ import { deleteFile, downloadFile, pruneFiles, receiveEmail, replaceFile, upload
 import { listFiles } from './file-catalog'
 import { fileSharing } from './file-sharing'
 import { uploadRoute } from './file-uploads'
+import { chatRoute } from './team-chat'
+import { pruneChat } from './chat-files'
 import { adoptFiles } from './file-adopt'
 import { driveRoute } from './drive'
 import { HttpError, json, readJsonObject, requireSameOrigin } from './http'
@@ -265,6 +267,7 @@ async function api(request: Request, env: Env, pathname: string, ctx?: Execution
     return sendMail(request, env, auth)
   }
   if (pathname === '/api/workspace') return workspaceRoute(request, env, auth)
+  if (pathname.startsWith('/api/chat/')) return chatRoute(request, env, auth, pathname)
   if (pathname.startsWith('/api/providers/')) return credentialsRoute(request, env, auth)
   if (pathname === '/api/social/media') {
     if (request.method !== 'POST') throw new HttpError(405, 'Use POST.')
@@ -309,7 +312,7 @@ async function api(request: Request, env: Env, pathname: string, ctx?: Execution
 
 export async function runScheduled(env: Env) {
   const state = await readWorkspace(env)
-  const jobs: Promise<unknown>[] = [pruneAuth(env), pruneFiles(env), pruneStudio(env), pruneDiagnostics(env)]
+  const jobs: Promise<unknown>[] = [pruneAuth(env), pruneFiles(env), pruneStudio(env), pruneDiagnostics(env), pruneChat(env)]
   if (state)
     jobs.push(
       prepareMonthlyDrafts(env),

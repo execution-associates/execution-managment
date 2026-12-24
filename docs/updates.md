@@ -1,5 +1,20 @@
 ﻿# Updating an existing CRM
 
+## v0.16.0 Team chat
+
+Back up first. Apply `0045_team_chat.sql` on D1 before publishing the Worker. VM startup applies it automatically. The migration only adds tables. [Chat](chat.md) stays off until an administrator turns it on in **Create → Module marketplace**.
+
+**Cloudflare needs one configuration change for live messages.** The automatic updater pauses because `wrangler.jsonc` changed. Keep your own IDs, routes and secrets, and add these top-level entries.
+
+```json
+"durable_objects": { "bindings": [{ "name": "CHAT_HUB", "class_name": "ChatHub" }] },
+"migrations": [{ "tag": "chat-hub", "new_sqlite_classes": ["ChatHub"] }]
+```
+
+Behind a proxy other than Caddy, allow WebSocket upgrades on `/api/chat/live`. Without either change Chat checks for messages on a timer.
+
+To roll back, deploy the older version and keep the migration. Older versions ignore Chat. On Cloudflare, keep the `ChatHub` entries and class until you no longer need the newer version, because a Worker cannot drop a Durable Object class without its own migration.
+
 ## v0.14.0 Project health and blockers
 
 Update the server and web app together. No new migration or credentials are needed after v0.13.1. Existing tasks and milestones keep their dates and completion state. [Projects](projects.md) calculates schedule health immediately. Personal MCP clients can request health with project and task read access.
