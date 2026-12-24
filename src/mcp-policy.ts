@@ -67,6 +67,15 @@ export const permissions = {
   read_website: define('Website', 'Read', 'Read page drafts and revisions'),
   draft_landing_page: define('Website', 'Write', 'Create unpublished landing pages'),
   edit_website_draft: define('Website', 'Write', 'Edit page text and colors in drafts'),
+  list_calendar_sync: define('Calendar', 'Read', 'Connected calendars and how they sync', 'Calendar'),
+  sync_calendars_now: define('Calendar', 'Write', 'Run your calendar sync now', 'Calendar'),
+  // No section, so a non-admin gets these only when someone selects them. The server still needs Calendar.
+  set_calendar_sync: define('Calendar', 'Write', 'Choose what syncs to your calendars. Needs Calendar.'),
+  disconnect_calendar_account: define(
+    'Calendar',
+    'Write',
+    'Remove a calendar account and its copies. Needs Calendar.',
+  ),
   list_team: define('Team', 'Read', 'Active teammate names and IDs'),
   request_onboarding: define('Team', 'Review', 'Request a basic member invitation'),
   request_offboarding: define('Team', 'Review', 'Request a member suspension'),

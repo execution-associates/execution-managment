@@ -20,6 +20,11 @@ const covered = {
   'signatures.ts discard': ['discard_signature_draft'],
   'signatures.ts verify': ['check_signature_copies'],
   '/api/finance/summary': ['finance_summary'],
+  '/api/calendar-sync': ['list_calendar_sync'],
+  'calendar-sync.ts POST': ['set_calendar_sync', 'sync_calendars_now', 'disconnect_calendar_account'],
+  'calendar-sync.ts set': ['set_calendar_sync'],
+  'calendar-sync.ts sync': ['sync_calendars_now'],
+  'calendar-sync.ts disconnect': ['disconnect_calendar_account'],
 }
 // Called by other servers, visitors or machines, or used to sign in, which a personal key replaces.
 const outside = {
@@ -39,10 +44,13 @@ const outside = {
     '/api/diagnostics/event',
     '/api/zoom/callback',
     '/api/providers/google/callback',
+    '/api/calendar-sync/google/callback',
     '/api/calendar-feed/',
     '/api/website/releases',
     '/api/website/releases/',
   ],
+  // Connecting takes a password or a Google sign-in, which the member gives in their own browser.
+  actions: ['calendar-sync.ts caldav', 'calendar-sync.ts google'],
   patterns: /^\/\^\\\/api\\\/(voice\\\/|calendar-feed|report-data)/,
   files: [
     'diagnostics-receiver.ts',
@@ -96,6 +104,7 @@ function webActions() {
     ts.forEachChild(node, visit)
   }
   visit(parse('worker/access.ts'))
+  for (const action of outside.actions) found.delete(action)
   return found
 }
 

@@ -4,9 +4,11 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { testDatabase } from './mail-fixture'
 import { calendarSyncRoute, syncAccount } from './calendar-sync'
 import { calendarRoute, owner } from './calendar-links'
+import { digest } from './http'
 import { syncedConflict } from './calendar-sync-store'
 import { google, parseXml } from './calendar-providers'
 import { plan } from './calendar-sync-engine'
+import worker from './index'
 import { fakeCalDav, fakeEvent, fakeOrigin } from '../scripts/fake-caldav.mjs'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -269,4 +271,64 @@ it('concludes nothing from an unread calendar and reads XML with prefixes and CD
   const calendar = (id) => ({ id, reads: true, writes: true, detail: 'busy', removing: false })
   const result = plan([calendar('a'), calendar('b')], new Map([['a', events]]), [], Date.now())
   expect(result.creates).toEqual([])
+})
+
+it('lets an agent run the sync through /mcp but not connect an account', async () => {
+  const t = setup()
+  t.work['a.ics'] = fakeEvent('a', 'Work thing', at(24), at(25))
+  await t.connect()
+  const origin = 'https://crm.example.com'
+  const call = async (path, body, headers) =>
+    (
+      await worker.fetch(
+        new Request(origin + path, {
+          method: body ? 'POST' : 'GET',
+          headers: { 'Content-Type': 'application/json', origin, ...headers },
+          body: body && JSON.stringify(body),
+        }),
+        t.env,
+        {},
+      )
+    ).json()
+  const session = 's'.repeat(43)
+  t.db
+    .prepare(
+      'INSERT INTO member_sessions (token_hash,member_id,member_email,created_at,expires_at) VALUES (?,?,?,?,?)',
+    )
+    .run(await digest(session), t.member.id, t.member.email, at(0), at(2))
+  const cookie = { cookie: 'execution_session=' + session }
+  // A member gets the list tool by default. Choosing and removing are selected by someone.
+  const { defaults } = await call('/api/mcp-access', null, cookie)
+  expect(defaults).toContain('list_calendar_sync')
+  expect(defaults).not.toContain('set_calendar_sync')
+  const admin = JSON.parse(t.db.prepare('SELECT document FROM workspace_state').get().document)
+  admin.members[0].role = 'admin'
+  t.db.prepare('UPDATE workspace_state SET document=?').run(JSON.stringify(admin))
+  const { version } = await call('/api/mcp-access', null, cookie)
+  const issued = await call('/api/mcp-access', { action: 'issue', version }, cookie)
+  const rpc = async (method, params) =>
+    call('/mcp', { jsonrpc: '2.0', id: 1, method, params }, { Authorization: 'Bearer ' + issued.token })
+  const use = async (name, args = {}) => {
+    const reply = await rpc('tools/call', { name, arguments: args })
+    if (!reply.result) throw Error(name + ': ' + JSON.stringify(reply))
+    return JSON.parse(reply.result.content[0].text)
+  }
+
+  const work = (await use('list_calendar_sync')).calendars.find((c) => c.name === 'Work')
+  const home = (await use('list_calendar_sync')).calendars.find((c) => c.name === 'Home')
+  const choose = ({ connection, kind, remote }, mode) =>
+    use('set_calendar_sync', { connection, kind, remote, mode, detail: 'busy' })
+  await choose(work, 'from')
+  await choose(home, 'to')
+  expect(mirrors(t.home)).toHaveLength(1)
+  t.work['b.ics'] = fakeEvent('b', 'Later', at(48), at(49))
+  // An extra argument cannot turn one tool into another.
+  const extra = await rpc('tools/call', { name: 'sync_calendars_now', arguments: { action: 'caldav' } })
+  expect(extra.error.message).toBe('Unexpected tool argument.')
+  await use('sync_calendars_now')
+  expect(mirrors(t.home)).toHaveLength(2)
+  const [connection] = (await use('list_calendar_sync')).connections
+  expect(JSON.stringify(await use('list_calendar_sync'))).not.toContain('sample-password')
+  await use('disconnect_calendar_account', { connection: connection.id })
+  expect(mirrors(t.home)).toHaveLength(0)
 })
