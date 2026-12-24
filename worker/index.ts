@@ -57,7 +57,7 @@ import { fileSharing } from './file-sharing'
 import { uploadRoute } from './file-uploads'
 import { adoptFiles } from './file-adopt'
 import { driveRoute } from './drive'
-import { HttpError, json, readJsonObject, requireSameOrigin } from './http'
+import { HttpError, isWebsiteOrigin, json, readJsonObject, requireSameOrigin } from './http'
 import { inboundRoute } from './inbound'
 import { receivesSms, twilioInbound, twilioPath } from './sms-inbound'
 import { dispatchSocialPosts, handleIntegrations, type IntegrationDependencies } from './integrations'
@@ -372,7 +372,7 @@ export default {
   async fetch(request: Request, env: Env, _context?: ExecutionContext) {
     const { pathname, origin } = new URL(request.url)
     try {
-      const publicHost = Boolean(env.WEBSITE_ORIGIN && new URL(env.WEBSITE_ORIGIN).origin === origin)
+      const publicHost = isWebsiteOrigin(env, origin)
       if (publicHost) {
         const asset = await serveRelease(request, env)
         if (asset) return asset

@@ -49,6 +49,7 @@ export interface Env extends AutomationEnv {
   PUBLIC_URL?: string
   CALENDAR_FEED_ORIGINS?: string
   WEBSITE_ORIGIN?: string
+  WEBSITE_ALIAS_ORIGINS?: string
   WEBSITE_BUNDLES?: string
   WEBSITE_PAGE_ORIGINS?: string
   WEBSITE_PREVIEW_ORIGIN?: string

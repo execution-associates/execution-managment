@@ -9,6 +9,7 @@ import type { Env } from './platform'
 
 const crmOrigin = 'https://crm.example.org'
 const siteOrigin = 'https://example.org'
+const aliasOrigin = 'https://alias.example.net'
 const adminToken = 'website-tests-local-administrator-token'
 let runtime: Miniflare
 
@@ -37,6 +38,7 @@ beforeAll(async () => {
             FILES: { type: 'r2', name: 'website-test' },
             PUBLIC_URL: { type: 'text', value: crmOrigin },
             WEBSITE_ORIGIN: { type: 'text', value: siteOrigin },
+            WEBSITE_ALIAS_ORIGINS: { type: 'text', value: aliasOrigin },
             ADMIN_TOKEN: { type: 'text', value: adminToken },
             WEBSITE_BUNDLES: { type: 'text', value: 'true' },
             WEBSITE_PUBLISH_TOKEN: { type: 'text', value: 'publish-test-only-'.repeat(3) },
@@ -233,6 +235,27 @@ describe('CRM website', () => {
     expect((await post('?error=/contact/?failed=1')).headers.get('Location')).toBe(
       siteOrigin + '/contact/?failed=1',
     )
+    const aliasHome = await (await runtime.dispatchFetch(aliasOrigin + '/')).text()
+    expect(aliasHome).toContain('href="' + siteOrigin + '/"')
+    const aliasToken = await runtime.dispatchFetch(aliasOrigin + '/site/token')
+    const aliasSubmit = (origin: string) =>
+      aliasToken
+        .clone()
+        .json()
+        .then((body) =>
+          runtime.dispatchFetch(aliasOrigin + '/site/submit?success=/thank-you/', {
+            method: 'POST',
+            redirect: 'manual',
+            headers: { Origin: origin, 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({
+              token: (body as { token: string }).token,
+              name: 'Alias Visitor',
+              companyWebsite: 'spam',
+            }).toString(),
+          }),
+        )
+    expect((await aliasSubmit(aliasOrigin)).headers.get('Location')).toBe(aliasOrigin + '/thank-you/')
+    expect((await aliasSubmit(siteOrigin)).status).toBe(403)
     const bookingFields = { date, time, company: 'Example Fixtures' }
     const first = await submitForm(token, bookingFields)
     expect(first.status).toBe(303)

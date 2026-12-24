@@ -83,6 +83,20 @@ it('publishes and rolls back a 99-page site through the VM handler and CLI', asy
       expect(resp.headers.get('Content-Security-Policy')).toContain("script-src 'self'")
       await resp.body.cancel()
     }
+    // An alias serves the same release and keeps its visitors on its own address.
+    const alias = 'https://www.example.net'
+    expect((await fetchLocal(alias + '/')).status).toBe(421)
+    env.WEBSITE_ALIAS_ORIGINS = 'https://other.example.net, ' + alias + ', ' + crm + ', not a url'
+    const home = await fetchLocal(alias + '/')
+    expect(home.status).toBe(200)
+    expect(await home.text()).toContain('Original')
+    expect((await fetchLocal(alias + '/old?ref=1')).headers.get('Location')).toBe(alias + '/page-1/?ref=1')
+    expect((await fetchLocal(alias + '/page-2')).headers.get('Location')).toBe(alias + '/page-2/')
+    expect((await fetchLocal(alias + '/api/workspace')).status).toBe(404)
+    expect((await fetchLocal(alias + '/api/website/releases')).status).toBe(404)
+    expect((await fetchLocal('https://unknown.example.net/')).status).toBe(421)
+    expect((await fetchLocal('http://www.example.net/')).status).toBe(421)
+    expect(await (await fetchLocal(crm + '/')).text()).not.toContain('Original')
     writeFileSync(join(out, 'public/index.html'), '<title>Next</title>')
     const upstream = []
     env.WEBSITE_PAGE_ORIGINS = JSON.stringify({ '/events': 'https://directory.example.net' })
