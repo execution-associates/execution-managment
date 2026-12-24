@@ -122,7 +122,7 @@ Optional `MCP_SCOPES` grants workspace-wide permissions, comma-separated. Enable
 | `social:draft` | draft_social_post, without scheduling |
 | `slack:read` | read_slack_channel for one configured channel through Composio |
 
-The MCP client has no direct mail, payment, publish or credential tools. Keep the bootstrap token and provider secrets out of prompts. No model is bundled.
+To let an agent do everything you can, [sign it in as yourself](docs/personal-mcp.md#sign-in-with-your-agent). The shared token has no direct mail, payment, publish or credential tools. Keep the bootstrap token and provider secrets out of prompts. No model is bundled.
 
 ## Run and extend
 

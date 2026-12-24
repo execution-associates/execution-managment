@@ -72,6 +72,8 @@ export interface AuthContext {
   member: Member
   state: WorkspaceState
   sessionHash: string
+  // An agent signed in through OAuth. It has the member's own access. Records can name it.
+  agent?: boolean
   // Set instead of a session when a personal MCP key makes the request.
   key?: { sql: string; params: string[] }
 }

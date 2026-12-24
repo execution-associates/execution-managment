@@ -142,7 +142,7 @@ export function pdfResponse(bytes: Uint8Array, name?: string) {
 }
 // The record says when an AI app acted for someone.
 const actor = (auth: AuthContext) =>
-  'By ' + auth.member.name + (auth.key ? ', through a connected AI app' : '')
+  'By ' + auth.member.name + (auth.key || auth.agent ? ', through a connected AI app' : '')
 export const signedName = (title: string) =>
   fileName(Array.from(title).slice(0, 180).join('') + ' (signed).pdf')
 

@@ -45,6 +45,10 @@ function presentedSession(request: Request) {
 export async function authenticate(request: Request, env: Env): Promise<AuthContext> {
   const sessionHash = await presentedSession(request)
   if (!sessionHash) throw new HttpError(401, 'Sign in to continue.')
+  return authenticateSession(env, sessionHash)
+}
+
+export async function authenticateSession(env: Env, sessionHash: string): Promise<AuthContext> {
   const now = new Date().toISOString()
   const [session, state] = await Promise.all([
     env.DB.prepare(

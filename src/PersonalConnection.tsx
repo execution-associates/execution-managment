@@ -123,8 +123,8 @@ export function PersonalConnection({
         <summary>Connect in an app without a desktop agent</summary>
         <p>
           Open the app’s MCP connections, add a Streamable HTTP server at <code>{endpoint}</code>, choose
-          Bearer and enter your personal key in its secure field. Refresh tools. If the app only supports
-          OAuth, use a compatible client or contact your admin.
+          Bearer and enter your personal key in its secure field. Refresh tools. If the app supports
+          OAuth, use Connect your agent above instead.
         </p>
       </details>
     </section>

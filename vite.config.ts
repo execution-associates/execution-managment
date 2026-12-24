@@ -35,6 +35,13 @@ function pdfAssets(): Plugin {
 
 export default defineConfig({
   plugins: [react(), pdfAssets()],
-  build: { rollupOptions: { input: ['index.html', 'sign.html'] } },
-  server: { proxy: { '/api': 'http://127.0.0.1:8787', '/mcp': 'http://127.0.0.1:8787' } },
+  build: { rollupOptions: { input: ['index.html', 'sign.html', 'connect.html'] } },
+  server: {
+    proxy: {
+      '/api': 'http://127.0.0.1:8787',
+      '/mcp': 'http://127.0.0.1:8787',
+      '/oauth': 'http://127.0.0.1:8787',
+      '/.well-known': 'http://127.0.0.1:8787',
+    },
+  },
 })

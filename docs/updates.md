@@ -1,5 +1,11 @@
 ﻿# Updating an existing CRM
 
+## v0.16.0 Agents sign in as you
+
+Back up the database and deploy the server and web app together. Apply `0050_agent_connections.sql` on Cloudflare. The VM applies it on startup. No agent is connected by the upgrade.
+
+**Access change** — any active member can now [connect an agent through OAuth](personal-mcp.md#sign-in-with-your-agent) that has all of their own access, including sending email. Tool choices under **Team → MCP access** still limit personal keys, but not these connections. Requests to `/mcp` without a credential now return 401 with sign-in details, even when no shared token is set.
+
 ## v0.15.0 Signatures
 
 Back up the database and files. Apply `0044_signatures.sql` after `0043_file_shares.sql` on D1 before publishing. The VM applies it on startup. Deploy the server and web files together: the server reads its document fonts from the web files. Nothing is sent by the upgrade.

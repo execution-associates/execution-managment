@@ -72,7 +72,7 @@ export async function cloudPilot(env) {
         res.end()
         return
       }
-      if (url.pathname.startsWith('/api/') || url.pathname === '/mcp') {
+      if (/^\/(?:api\/|mcp$|oauth\/|\.well-known\/)/.test(url.pathname)) {
         const response = await mf.dispatchFetch(url.href, {
           method: req.method,
           headers: req.headers['x-real-ip']

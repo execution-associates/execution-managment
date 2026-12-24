@@ -2,9 +2,9 @@
 
 ## Anything a person can do, an agent can do
 
-Every action a signed-in person can take in the web interface must also be possible through the CRM's MCP endpoint (`/mcp`), with that person's own access. A feature is not finished until its tools ship with it.
+Every action a signed-in person can take in the web interface must also be possible through the CRM's MCP endpoint (`/mcp`). An agent signs in through OAuth as a person and has exactly that person's access, no more and no less. A feature is not finished until agents can use it.
 
-- Add the tool to `src/mcp-policy.ts`, define it in `worker/mcp.ts`, and run it through the same handler the web page uses, so access checks and limits stay the same. `worker/signature-tools.ts` is an example.
-- `worker/mcp-parity.test.mjs` enforces this. It reads the server's routes, actions and workspace collections and fails when one has no tool. Record the new tool there.
-- `worker/mcp-gaps.json` lists actions from before this rule that still have no complete tool. Remove entries as tools are added. Never add one.
-- Test each tool through `/mcp`, not only its handler.
+- Describe each new route or action in `worker/agent-actions.ts`, including its inputs. Agents then reach it through `run_action`, which calls the same handler as the web page. Never write a second permission check for agents.
+- Describe new record fields and workspace settings in the same file. Agents edit them with `change_records`.
+- `worker/mcp-parity.test.mjs` compares that file with the server's routes, actions and record shapes, and fails when something is missing. `worker/oauth.test.mjs` calls every listed action through `/mcp`.
+- Mark an action `confirm` when it reaches people outside the CRM, spends money or cannot be undone.
