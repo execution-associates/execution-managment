@@ -39,6 +39,17 @@ export const permissions = {
   list_events: define('Calendar', 'Read', 'Your events and shared events', 'Calendar'),
   create_event: define('Calendar', 'Write', 'Create private events on your calendar', 'Calendar'),
   list_files: define('Files', 'Read', 'File names, sizes and dates only', 'Files'),
+  list_signature_requests: define('Signatures', 'Read', 'List signature requests', 'Files'),
+  get_signature_request: define('Signatures', 'Read', 'Signers, fields, progress and record', 'Files'),
+  read_signature_document: define('Signatures', 'Read', 'Open the PDF or its signed copy', 'Files'),
+  check_signature_copies: define('Signatures', 'Read', 'Check stored copies against fingerprints', 'Files'),
+  prepare_signature_request: define('Signatures', 'Write', 'Prepare a file for signature', 'Files'),
+  save_signature_draft: define('Signatures', 'Write', 'Edit signers and fields in drafts', 'Files'),
+  discard_signature_draft: define('Signatures', 'Write', 'Discard your drafts', 'Files'),
+  // No section, so a non-admin gets these only when someone selects them. The server still needs Files and Inbox.
+  send_signature_request: define('Signatures', 'Write', 'Email documents to signers. Needs Files and Inbox.'),
+  remind_signer: define('Signatures', 'Write', 'Email a reminder to a signer. Needs Files.'),
+  cancel_signature_request: define('Signatures', 'Write', 'Cancel sent requests. Needs Files.'),
   list_mail: define('Inbox', 'Read', 'Your message senders and subjects', 'Inbox'),
   read_mail: define('Inbox', 'Read', 'Your message body by ID', 'Inbox'),
   finance_summary: define(
@@ -56,6 +67,15 @@ export const permissions = {
   read_website: define('Website', 'Read', 'Read page drafts and revisions'),
   draft_landing_page: define('Website', 'Write', 'Create unpublished landing pages'),
   edit_website_draft: define('Website', 'Write', 'Edit page text and colors in drafts'),
+  list_calendar_sync: define('Calendar', 'Read', 'Connected calendars and how they sync', 'Calendar'),
+  sync_calendars_now: define('Calendar', 'Write', 'Run your calendar sync now', 'Calendar'),
+  // No section, so a non-admin gets these only when someone selects them. The server still needs Calendar.
+  set_calendar_sync: define('Calendar', 'Write', 'Choose what syncs to your calendars. Needs Calendar.'),
+  disconnect_calendar_account: define(
+    'Calendar',
+    'Write',
+    'Remove a calendar account and its copies. Needs Calendar.',
+  ),
   list_team: define('Team', 'Read', 'Active teammate names and IDs'),
   request_onboarding: define('Team', 'Review', 'Request a basic member invitation'),
   request_offboarding: define('Team', 'Review', 'Request a member suspension'),

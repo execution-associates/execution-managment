@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback } from 'react'
 import { api, Modal, Field } from './ui'
+import { CalendarSync } from './CalendarSync'
 import type { CalendarEvent } from './model'
 
 export type VisibleEvent = CalendarEvent & { source?: string; allDay?: boolean; busy?: boolean }
@@ -213,6 +214,8 @@ export function CalendarLinks({
         </form>
         {status && <p role="status">{status}</p>}
         {error && <p role="alert">{error}</p>}
+        <hr style={{ border: 0, borderTop: '1px solid var(--line)', width: '100%' }} />
+        <CalendarSync changed={links.refresh} />
         <hr style={{ border: 0, borderTop: '1px solid var(--line)', width: '100%' }} />
         <strong>Show my CRM events in another calendar</strong>
         <small>

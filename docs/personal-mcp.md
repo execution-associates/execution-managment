@@ -26,7 +26,7 @@ Personal tools follow each person's assigned role. This works for new teammates 
 | Role | Automatic personal MCP access |
 | --- | --- |
 | Member | Read tools for assigned modules, including personal mail when Inbox is enabled |
-| Manager | Member tools plus module writes such as creating contacts and moving deals |
+| Manager | Member tools plus module writes such as creating contacts and moving deals. Sending, reminding and cancelling signature requests, choosing what syncs between calendars and removing a calendar account need explicit selection. |
 | Administrator | All personal tools, subject to feature availability and review requirements |
 | Custom | Exactly the selected tools, within the base role's eligibility and enabled modules |
 
@@ -51,6 +51,8 @@ Keep built-in API chat and CLI permissions off in **Team → Edit member** for m
 | Prepare email automations | Workflows module and paused email drafts. Add pipeline names to use stage filters. Another step in the CRM enables automation. |
 | Manage assigned tasks | Project names, list tasks, create tasks and complete their own tasks. Each is independent. |
 | Triage email | List message senders and subjects. Body access requires a second grant. Neither permits sending or downloading attachments. |
+| Send contracts for signature | Signatures tools. Reading and preparing drafts follow Files access. Sending, reminding and cancelling email or affect outside people at once, so select them separately for non-administrators. |
+| Manage calendar sync | Calendar sync tools. Choosing what syncs writes to real calendars, so select it and account removal separately for non-administrators. Connecting an account stays in the browser. |
 | Work on the website | Read drafts, create unpublished landing pages or edit draft text and colors. Editing requires the current revision. Publishing, lead routing, form submissions and site code stay outside MCP. |
 | Help hire staff | Request invitations. A pending request appears under the requesting member's **Profile → Personal MCP**. They confirm there and privately deliver the invitation. New accounts start with Overview and Calendar. |
 | Handle departures | Request suspensions. The requesting member must confirm the exact ordinary member in their profile. The tool cannot suspend the requester, managers, admins or people with built-in agent access. |

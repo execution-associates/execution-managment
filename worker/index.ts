@@ -1,4 +1,5 @@
 import { calendarRoute, serveCalendar } from './calendar-links'
+import { calendarOAuthCallback, calendarSyncRoute, syncCalendars } from './calendar-sync'
 import { zoomCallback, zoomRoute } from './zoom'
 import { drafts } from './mail-drafts'
 import { recovery, recoveryAdmin } from './recovery'
@@ -41,6 +42,8 @@ import { credentialsRoute } from './credentials'
 import { deleteFile, downloadFile, pruneFiles, receiveEmail, replaceFile, uploadFile } from './files'
 import { listFiles } from './file-catalog'
 import { fileSharing } from './file-sharing'
+import { signatures, signatureJobs } from './signatures'
+import { publicSign } from './sign'
 import { uploadRoute } from './file-uploads'
 import { adoptFiles } from './file-adopt'
 import { driveRoute } from './drive'
@@ -204,6 +207,9 @@ async function api(request: Request, env: Env, pathname: string, ctx?: Execution
   }
   const agenda = pathname.match(/^\/api\/calendar-feed\/([a-f0-9]{64})\/([\w-]{43})\.ics$/)
   if (agenda) return serveCalendar(request, env, agenda[1], agenda[2])
+  // Google returns here from its own site.
+  if (pathname === '/api/calendar-sync/google/callback' && request.method === 'GET')
+    return calendarOAuthCallback(request, env)
   requireSameOrigin(request)
   if (pathname === '/api/website/releases' || pathname.startsWith('/api/website/releases/'))
     return releaseApi(request, env)
@@ -217,6 +223,7 @@ async function api(request: Request, env: Env, pathname: string, ctx?: Execution
     return json({ ok: true })
   }
   if (pathname === '/api/recovery') return recovery(request, env, ctx)
+  if (pathname === '/api/sign') return publicSign(request, env)
   if (pathname === '/api/login') {
     if (request.method !== 'POST') throw new HttpError(405, 'Use POST.')
     return login(request, env)
@@ -228,6 +235,7 @@ async function api(request: Request, env: Env, pathname: string, ctx?: Execution
 
   const auth = await authenticate(request, env)
   if (pathname === '/api/calendar-links') return calendarRoute(request, env, auth)
+  if (pathname === '/api/calendar-sync') return calendarSyncRoute(request, env, auth)
   if (pathname === '/api/zoom') return zoomRoute(request, env, auth)
   if (pathname === '/api/mail/drafts') return drafts(request, env, auth)
   if (pathname === '/api/mail/recovery') return recoveryAdmin(request, env, auth)
@@ -276,6 +284,8 @@ async function api(request: Request, env: Env, pathname: string, ctx?: Execution
   if (pathname === '/api/files/uploads' || pathname.startsWith('/api/files/uploads/'))
     return uploadRoute(request, env, auth)
   if (pathname === '/api/drive') return driveRoute(request, env, auth)
+  if (pathname === '/api/signatures' || pathname.startsWith('/api/signatures/'))
+    return signatures(request, env, auth, pathname)
   const sharing = pathname.match(/^\/api\/files\/([\w.-]{1,100})\/sharing$/)
   if (sharing) return fileSharing(request,env,auth,sharing[1])
   const replace = pathname.match(/^\/api\/files\/([\w.-]{1,100})\/replace$/)
@@ -314,6 +324,8 @@ export async function runScheduled(env: Env) {
     jobs.push(
       prepareMonthlyDrafts(env),
       dispatchCampaigns(env),
+      syncCalendars(env),
+      signatureJobs(env),
       pruneVoice(env),
       dispatchSupport(env),
       dispatchAutomation(env, state.workspace, {

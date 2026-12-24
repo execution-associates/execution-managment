@@ -16,6 +16,8 @@ import { draftRules, workflowSpec } from '../src/assistant'
 import { socialPlatforms, type SocialPlatform } from '../src/social'
 import { readSlackChannel } from './slack'
 import { pairedTool } from './paired'
+import { signatureTools } from './signature-tools'
+import { calendarSyncTools } from './calendar-sync-tools'
 import { draftLandingPage } from './site'
 import { agentBrief, catalog, operationsGuide, reportGuide } from '../src/module-catalog'
 import { voiceGuide, voiceOptions } from '../src/voice'
@@ -284,6 +286,8 @@ function personalDefinition(name: PersonalTool) {
     (name === 'draft_workflows'
       ? '. Use email only. Example rule {"name":"Welcome","trigger":"contact.created","channel":"email","provider":"cloudflare","subject":"Welcome","body":"Hello","delayMinutes":0}. Stage filters require list_pipeline.'
       : '')
+  const handled = signatureTools[name] || calendarSyncTools[name]
+  if (handled) return tool(name, label + '. ' + handled.help, handled.properties, handled.required)
   const integer = { type: 'integer', minimum: 0 }
   const id = { id: string }
   switch (name) {
@@ -717,16 +721,18 @@ export async function handleMcp(request: Request, env: Env) {
           if (chosen.inputSchema.required.some((k) => !Object.hasOwn(args, k)))
             return rpcError(id, -32602, 'Missing required tool argument.')
           await recordCall(env, personal, chosen.name)
+          const result = await runPersonalTool(
+            env,
+            personal,
+            chosen.name as PersonalTool,
+            args,
+            new URL(request.url).origin,
+            request,
+          )
           return respond(
-            callResult(
-              await runPersonalTool(
-                env,
-                personal,
-                chosen.name as PersonalTool,
-                args,
-                new URL(request.url).origin,
-              ),
-            ),
+            chosen.name === 'read_signature_document'
+              ? { content: [{ type: 'resource', resource: result }] }
+              : callResult(result),
           )
         }
         return respond(await runTool(env, chosen.name, args, new URL(request.url).origin))

@@ -34,6 +34,7 @@ export interface Env extends AutomationEnv {
   INBOX_SEND_DOMAIN?: string
   PUBLIC_URL?: string
   CALENDAR_FEED_ORIGINS?: string
+  CALDAV_ORIGINS?: string
   WEBSITE_ORIGIN?: string
   WEBSITE_BUNDLES?: string
   WEBSITE_PAGE_ORIGINS?: string
@@ -72,6 +73,8 @@ export interface AuthContext {
   member: Member
   state: WorkspaceState
   sessionHash: string
+  // Set instead of a session when a personal MCP key makes the request.
+  key?: { sql: string; params: string[] }
 }
 
 export async function readWorkspace(env: Env): Promise<WorkspaceState | null> {

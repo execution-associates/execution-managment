@@ -59,6 +59,11 @@ const Finance = lazy(() => import('./finance/Finance'))
 const Marketplace = lazy(() => import('./Marketplace'))
 const SupportDesk = lazy(() => import('./SupportDesk'))
 const OfficePage = lazy(() => import('./modules/OfficePage'))
+const Signatures = lazy(() => import('./modules/Signatures'))
+function signatureRoute() {
+  const match = /^#signatures(?:\/([\w-]{1,60}))?$/.exec(location.hash)
+  return match ? { id: match[1] } : undefined
+}
 function officeRoute() {
   const [path, query] = location.hash.split('?')
   const folderId = new URLSearchParams(query).get('folder') || undefined
@@ -163,6 +168,7 @@ function App() {
   const [loading, setLoading] = useState(true)
   const [demo, setDemo] = useState(false)
   const [office, openOffice] = useState(officeRoute)
+  const [signing, openSigning] = useState(signatureRoute)
   const [section, setSection] = useState<Section>(
     () => sections.find((s) => s === location.hash.slice(1)) ?? 'Overview',
   )
@@ -285,8 +291,9 @@ function App() {
   }
   function go(s: Section, id?: string) {
     close()
-    if (office) {
+    if (office || signing) {
       openOffice(undefined)
+      openSigning(undefined)
       void refresh()
     }
     setSection(s)
@@ -339,6 +346,7 @@ function App() {
     const onPop = () => {
       if (!window.dispatchEvent(new Event('office-before-navigate', { cancelable: true }))) return
       openOffice(officeRoute())
+      openSigning(signatureRoute())
       setSection(sections.find((s) => s === location.hash.slice(1)) || 'Overview')
       focus(undefined)
       close()
@@ -436,7 +444,7 @@ function App() {
             sessionStorage.removeItem('execution-sample')
             setDemo(false)
             setSnapshot(s)
-            if (!office) go(section==='Inbox'?'Inbox':'Overview')
+            if (!office && !signing) go(section==='Inbox'?'Inbox':'Overview')
           }}
           tryDemo={() => {
             explore()
@@ -563,6 +571,13 @@ function App() {
             </button>
           </div>
         )}
+        {status}
+      </Suspense>
+    )
+  if (signing && can('Files'))
+    return (
+      <Suspense fallback={<div className="loading">Opening signatures…</div>}>
+        <Signatures {...props} {...signing} section="Files" />
         {status}
       </Suspense>
     )

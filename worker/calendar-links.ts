@@ -11,9 +11,10 @@ import {
 } from './http'
 import { canAccess, type AuthContext, type Env } from './platform'
 import { calendarText, occurrences, parseCalendar } from './ical'
+import { syncedEvents } from './calendar-sync-store'
 import type { Member, Workspace } from '../src/model'
 
-type Source = {
+export type Source = {
   id: string
   name: string
   kind: 'iCal' | 'Google' | 'File'
@@ -22,7 +23,7 @@ type Source = {
   count?: number
 }
 const maxSize = 5_000_000
-const owner = (m: Member) => digest(JSON.stringify([m.id, m.email.trim().toLowerCase()]))
+export const owner = (m: Member) => digest(JSON.stringify([m.id, m.email.trim().toLowerCase()]))
 const prefix = (account: string) => 'cal-link:' + account + ':'
 const publication = (account: string) => 'cal-publish:' + account
 
@@ -64,7 +65,7 @@ export async function download(env: Env, s: Source) {
   if (!response.ok) throw Error('Unavailable')
   return new TextDecoder('utf-8', { fatal: true }).decode(await readBoundedStream(response.body, maxSize))
 }
-async function load(env: Env, s: Source, from: number, to: number) {
+export async function load(env: Env, s: Source, from: number, to: number) {
   if (s.kind !== 'File') return occurrences(await download(env, s), s.name, from, to)
   const object = await env.FILES.get(s.key!)
   if (!object) throw Error('Calendar unavailable')
@@ -75,7 +76,7 @@ async function load(env: Env, s: Source, from: number, to: number) {
     to,
   )
 }
-async function sources(env: Env, account: string): Promise<Source[]> {
+export async function sources(env: Env, account: string): Promise<Source[]> {
   const { results } = await env.DB.prepare(
     'SELECT name FROM provider_credentials WHERE name GLOB ? ORDER BY name',
   )
@@ -123,13 +124,26 @@ export async function calendarRoute(req: Request, env: Env, auth: AuthContext) {
         const identity = JSON.stringify([item.uid, item.start])
         if (seen.has(identity)) continue
         seen.add(identity)
-        const { uid, ...event } = item
+        const { uid, recurrence, location, description, attendees, ...event } = item
         events.push({
           ...event,
           id: 'linked:' + item.start.slice(0, 10) + ':' + (await digest(identity)),
           sourceId: list[i].id,
         })
       }
+    for (const item of await syncedEvents(env, account, from, to)) {
+      const identity = JSON.stringify([item.uid, item.start])
+      const title = JSON.stringify([item.title, item.start])
+      if (seen.has(identity) || events.some((e) => JSON.stringify([e.title, e.start]) === title)) continue
+      seen.add(identity)
+      const { uid, ...event } = item
+      events.push({
+        ...event,
+        notes: '',
+        id: 'linked:' + item.start.slice(0, 10) + ':' + (await digest(identity)),
+        sourceId: 'sync',
+      })
+    }
     return json({
       published,
       sources: list.map(({ id, kind, name, count }, i) => ({
@@ -171,6 +185,14 @@ export async function calendarRoute(req: Request, env: Env, auth: AuthContext) {
   if (input.action === 'remove') {
     const s = list.find((x) => x.id === input.id)
     if (!s) throw new HttpError(404, 'Calendar not found.')
+    if (
+      await env.DB.prepare(
+        "SELECT 1 FROM calendar_sync_calendars WHERE account=? AND kind='feed' AND remote=?",
+      )
+        .bind(account, s.id)
+        .first()
+    )
+      throw new HttpError(409, 'Turn off sync for this calendar first.')
     await remove(prefix(account) + s.id)
     if (s.key) await env.FILES.delete(s.key)
     return json({ ok: true })

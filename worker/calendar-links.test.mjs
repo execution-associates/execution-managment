@@ -7,6 +7,7 @@ import { calendarRoute } from './calendar-links'
 it('refreshes a linked calendar, flags outages, never sends invitations or shares the private URL', async () => {
   const db = new DatabaseSync(':memory:')
   db.exec(readFileSync(new URL('../migrations/0003_providers.sql', import.meta.url), 'utf8'))
+  db.exec(readFileSync(new URL('../migrations/0046_calendar_sync.sql', import.meta.url), 'utf8'))
   const host = 'https://calendar.example.org'
   const url = host + '/private-alice.ics'
   const objects = new Map()

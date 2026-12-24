@@ -1,4 +1,6 @@
 import { contactForEmail, addRecords } from './records'
+import { owner } from './calendar-links'
+import { syncedConflict } from './calendar-sync-store'
 import { webEnabled } from './support'
 import { readWebsite } from './public-page'
 import { siteGithub } from './site-github'
@@ -398,22 +400,23 @@ async function decideBooking(request: Request, env: Env, auth: AuthContext, id: 
   if (eventId) {
     const start = Date.parse(booking.starts_at)
     const end = Date.parse(booking.ends_at)
-    const owner = eligibleOwner(workspace, booking.owner_id, 'Calendar')
-    if (!owner || start <= Date.now())
+    const host = eligibleOwner(workspace, booking.owner_id, 'Calendar')
+    if (!host || start <= Date.now())
       throw new HttpError(409, 'The requested time has passed or its calendar is unavailable.')
     const conflict = workspace.events.some(
       (event) =>
-        event.memberId === owner.id &&
+        event.memberId === host.id &&
         Date.parse(event.start) < end &&
         Math.max(Date.parse(event.start), Date.parse(event.end) || 0) > start,
     )
-    if (conflict) throw new HttpError(409, 'The calendar already has an event during this time.')
+    if (conflict || (await syncedConflict(env, await owner(host), booking.starts_at, booking.ends_at)))
+      throw new HttpError(409, 'The calendar already has an event during this time.')
     await addRecords(env, workspace, [booking.contact_id])
     const contact = workspace.contacts.find((item) => item.id === booking.contact_id)
     const event: CalendarEvent = {
       id: eventId,
       title: contact ? `Website appointment · ${contact.name}` : 'Website appointment',
-      memberId: owner.id,
+      memberId: host.id,
       start: booking.starts_at,
       end: booking.ends_at,
       shared: false,
