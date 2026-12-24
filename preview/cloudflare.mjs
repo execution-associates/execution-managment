@@ -4,6 +4,7 @@
 //
 //   node preview/cloudflare.mjs deploy <number> <built directory>
 //   node preview/cloudflare.mjs destroy <number>
+//   node preview/cloudflare.mjs list
 //
 // Needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID.
 import { execFileSync } from 'node:child_process'
@@ -15,7 +16,8 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { dnsComment, ourRecord, owned, preview, workerConfig, zoneName } from './names.mjs'
 
 const [action, number, built] = process.argv.slice(2)
-const { name, bucket, host } = preview(number)
+// list takes no number; every other action is about exactly one preview.
+const { name, bucket, host } = action === 'list' ? {} : preview(number)
 const token = process.env.CLOUDFLARE_API_TOKEN
 const accountId = process.env.CLOUDFLARE_ACCOUNT_ID
 if (!token || !/^[0-9a-f]{32}$/.test(accountId || ''))
@@ -53,7 +55,8 @@ const database = async () =>
 
 // Cloudflare Access must answer for the preview's name before the preview is put behind it.
 async function protectedByAccess() {
-  for (let i = 0; i < 30; i++) {
+  // Six minutes: a runner can remember for a while that a new name did not exist.
+  for (let i = 0; i < 90; i++) {
     const response = await fetch('https://' + host + '/preview', { redirect: 'manual' }).catch(() => null)
     const location = response && URL.parse(response.headers.get('location') || '')
     if (location?.hostname.endsWith('.cloudflareaccess.com')) return true
@@ -177,6 +180,14 @@ async function destroy() {
   }
 }
 
-if (action === 'deploy' && built) await deploy()
+async function list() {
+  for (const script of await api('GET', account + '/workers/scripts')) {
+    const match = script.id.match(/^crm-pr-([1-9]\d{0,5})$/)
+    if (match) console.log(match[1])
+  }
+}
+
+if (action === 'list') await list()
+else if (action === 'deploy' && built) await deploy()
 else if (action === 'destroy') await destroy()
 else throw Error('Use deploy <number> <built directory> or destroy <number>.')

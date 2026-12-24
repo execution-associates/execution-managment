@@ -1,13 +1,13 @@
 name: Cloudflare preview
 # One Worker, D1 database and R2 bucket per pull request. See docs/cloudflare-previews.md.
 #
-# This runs from main, not from the pull request, so open pull requests need no change. The
-# job that runs the pull request's code holds no secret. The job that holds the Cloudflare
-# token never runs it. Keep it that way: the token can reach production.
+# This runs from main, so open pull requests need no change. It holds the Cloudflare token and
+# never runs the pull request's code. Keep it that way: the token can reach production. What it
+# downloads from the build is untrusted data.
 on:
-  pull_request_target:
-    types: [opened, reopened, synchronize, closed]
-    branches: [main]
+  workflow_run:
+    workflows: [Cloudflare preview build]
+    types: [completed]
   workflow_dispatch:
     inputs:
       number:
@@ -17,19 +17,24 @@ on:
         type: choice
         options: [deploy, destroy]
         default: deploy
+  # Catches a preview whose pull request closed without a build to say so.
+  schedule:
+    - cron: '23 * * * *'
 
 permissions: {}
 
-concurrency:
-  group: cloudflare-preview-${{ github.event.pull_request.number || inputs.number }}
-
 jobs:
   check:
+    if: >-
+      github.event_name == 'workflow_dispatch' || (github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     permissions:
       pull-requests: read
     outputs:
+      number: ${{ steps.pr.outputs.number }}
       action: ${{ steps.pr.outputs.action }}
       sha: ${{ steps.pr.outputs.sha }}
     steps:
@@ -37,72 +42,62 @@ jobs:
         id: pr
         env:
           GH_TOKEN: ${{ github.token }}
-          NUMBER: ${{ github.event.pull_request.number || inputs.number }}
+          NUMBER: ${{ inputs.number }}
           WANTED: ${{ inputs.action }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          BUILT: ${{ github.event.workflow_run.head_sha }}
+          RESULT: ${{ github.event.workflow_run.conclusion }}
         run: |
+          # GitHub says which branch was built. The pull request is looked up here, never taken
+          # from the build's own output: the newest open one for that branch, else the newest.
+          if [ -z "$NUMBER" ]; then
+            NUMBER=$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=all -f base=main \
+              -f head="$GITHUB_REPOSITORY_OWNER:$BRANCH" \
+              --jq '(map(select(.state == "open")) + .)[0].number // empty')
+          fi
+          [ -n "$NUMBER" ] || exit 0
           pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER")
-          # Forks get no preview: their code would run in this company's Cloudflare account.
-          if [ "$(jq -r .head.repo.full_name <<<"$pr")" != "$GITHUB_REPOSITORY" ]; then
-            echo action=none >> "$GITHUB_OUTPUT"
-          elif [ "$(jq -r .state <<<"$pr")" != open ] || [ "$WANTED" = destroy ]; then
+          [ "$(jq -r .head.repo.full_name <<<"$pr")" = "$GITHUB_REPOSITORY" ] || exit 0
+          head=$(jq -r .head.sha <<<"$pr")
+          echo "number=$(jq -r .number <<<"$pr")" >> "$GITHUB_OUTPUT"
+          if [ "$(jq -r .state <<<"$pr")" != open ] || [ "$WANTED" = destroy ]; then
             echo action=destroy >> "$GITHUB_OUTPUT"
-          elif [ "$(jq -r .base.ref <<<"$pr")" = main ]; then
+          elif [ "$(jq -r .base.ref <<<"$pr")" != main ]; then
+            exit 0
+          elif [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || { [ "$RESULT" = success ] && [ "$BUILT" = "$head" ]; }; then
             echo action=deploy >> "$GITHUB_OUTPUT"
-            echo "sha=$(jq -r .head.sha <<<"$pr")" >> "$GITHUB_OUTPUT"
+            echo "sha=$head" >> "$GITHUB_OUTPUT"
           fi
 
+  # A run by hand has no build to pick up, so it makes one. It gets no secret.
   build:
     needs: check
-    if: needs.check.outputs.action == 'deploy'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    if: github.event_name == 'workflow_dispatch' && needs.check.outputs.action == 'deploy'
     permissions:
       contents: read
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          ref: main
-          path: main
-          persist-credentials: false
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          ref: ${{ needs.check.outputs.sha }}
-          path: pr
-          persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: 26.7.0
-          package-manager-cache: false
-      - name: Build the pull request with main's preview files
-        working-directory: pr
-        run: |
-          rm -rf preview
-          cp -r ../main/preview preview
-          npm ci --no-audit --no-fund
-          npm run build:web
-          node preview/build.mjs "$RUNNER_TEMP/preview"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: preview
-          path: ${{ runner.temp }}/preview
-          retention-days: 1
-          include-hidden-files: true
+    uses: ./.github/workflows/cloudflare-preview-build.yml
+    with:
+      sha: ${{ needs.check.outputs.sha }}
 
   publish:
     needs: [check, build]
     if: >-
       always() && needs.check.result == 'success' &&
       (needs.check.outputs.action == 'destroy' ||
-      (needs.check.outputs.action == 'deploy' && needs.build.result == 'success'))
+      (needs.check.outputs.action == 'deploy' && needs.build.result != 'failure' &&
+      needs.build.result != 'cancelled'))
+    concurrency:
+      group: cloudflare-preview-${{ needs.check.outputs.number }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     # Holds the token. The environment admits only runs from main.
     environment: cloudflare-preview
     permissions:
+      actions: read
       contents: read
       pull-requests: write
     env:
-      NUMBER: ${{ github.event.pull_request.number || inputs.number }}
+      NUMBER: ${{ needs.check.outputs.number }}
       ACTION: ${{ needs.check.outputs.action }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -119,6 +114,8 @@ jobs:
         with:
           name: preview
           path: ${{ runner.temp }}/preview
+          run-id: ${{ github.event.workflow_run.id || github.run_id }}
+          github-token: ${{ github.token }}
       - name: Publish or remove the preview
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PREVIEW_TOKEN }}
@@ -142,3 +139,31 @@ jobs:
           Preview on Cloudflare: https://crm-pr-$NUMBER.execution.associates/preview
 
           Sign in there as the sample administrator and read the email it would have sent. It needs an Execution Associates login, updates after each push and is removed when this pull request closes."
+
+  sweep:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: cloudflare-preview
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 26.7.0
+          package-manager-cache: false
+      - name: Remove previews of closed pull requests
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PREVIEW_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          numbers=$(node preview/cloudflare.mjs list)
+          for number in $numbers; do
+            state=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$number" --jq .state)
+            if [ "$state" = closed ]; then node preview/cloudflare.mjs destroy "$number"; fi
+          done
