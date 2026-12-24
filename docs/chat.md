@@ -53,15 +53,37 @@ Administrators can delete any message they can read. The CRM gives them no way i
 
 Suspending a teammate in **Team** ends their access at once. Their messages stay under their name. Deleting a message erases its text and files for everyone and leaves "Message deleted". Existing backups still hold the original.
 
-Bots are not teammates. A bot reads only conversations it was added to, public channels included, and cannot open contacts, deals or files.
+In chat, a bot reads only conversations it was added to, public channels included. Elsewhere it works with the access of the person in charge of it. **Anyone in a conversation with a bot can ask it for things**, so a bot could repeat something only its person can see. See [Bots](#bots).
 
 Chat has no client or guest access. Do not add a client as a team member to chat with them, because members can see teammates and shared records.
 
 ## Bots
 
-Administrators choose **Manage bots** under the conversation list, name the bot and pick the teammate responsible for it. Then add the bot from a conversation's details, like a person. Mentioning a bot does not add it. Suspending the responsible teammate stops the bot.
+An administrator chooses **Manage bots** under the conversation list, names the bot and picks the person in charge. Then add the bot from a conversation's details, like a person. Mentioning a bot does not add it.
 
-**Create MCP key** lets an AI agent take part. Connect it to `https://YOUR-CRM/mcp` with the key as a bearer token. It gets five tools: `chat_list`, `chat_read`, `chat_search`, `chat_post` and `chat_wait`. An agent stays in a conversation by calling `chat_wait` repeatedly with the cursor it returned. Each call waits up to 25 seconds.
+**Access follows the person in charge.** The bot can use what they can use, checked on every call: contacts, deals, projects, calendar, files, mail and the rest. If they lose a module, so does the bot. Suspending them stops it. Limits an administrator set on that person under **Team → MCP access**, or through a custom role, apply to the bot too. Under **Settings**, switch off anything this bot should not use.
+
+**Only the person in charge can create the bot's key, write its instructions and read its mail.** The key opens their mail and files, so administrators cannot create one for someone else's bot. Putting another person in charge stops the old key. So does signing the person out everywhere or resetting their password.
+
+**Instructions** are given to the bot each time it connects, with a short note on who is in charge. Earlier versions stay available. Instructions guide a bot. They do not enforce anything, so use the switches for firm limits.
+
+**Email address.** An administrator can give the bot an address on the company's sending domain. It has its own mailbox, separate from its person's. It sends from its own address without asking first, up to 20 emails an hour. The person in charge needs Inbox access. Route the address to the CRM like any other, as in [Mail setup](mail-setup.md).
+
+**Create MCP key** connects the program that runs the bot. The CRM does not run bots itself. Connect it to `https://YOUR-CRM/mcp` with the key as a bearer token.
+
+| To | Tools |
+| --- | --- |
+| Take part in chat, with files | `chat_list`, `chat_read`, `chat_search`, `chat_post`, `chat_wait` |
+| Use its own mailbox or its person's | `mail_search`, `mail_read`, `mail_attachment`, `mail_update` |
+| Send from its own address | `mail_send` |
+| Work with its person's files | `files_search`, `file_read`, `file_save`, `file_trash` |
+| Work with records | The [personal MCP tools](personal-mcp.md) its person may use |
+
+A bot stays in a conversation by calling `chat_wait` repeatedly with the cursor it returned. Each call waits up to 25 seconds and also returns when new mail arrives. Messages from the person in charge carry `fromOwner`.
+
+Files over 1 MB are fetched with the same key from `GET /api/bot/files/ID`, or `GET /api/bot/mail/MESSAGE/NUMBER` for an attachment. Send files up to 20 MB to `POST /api/bot/files` as multipart form data.
+
+**Recent activity** lists what the bot did in the last 30 days. Administrators see which tools it used. Only the person in charge sees the details.
 
 **Create posting address** is for alert services that already post to Slack or Mattermost. Replace their webhook URL with the address. It accepts JSON with `text`, answers `ok`, and posts to the one conversation you chose. Anyone with the address can post, so treat it like a password.
 

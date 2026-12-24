@@ -449,6 +449,40 @@ try {
     }),
   })
   await row(sam, 'Checked by the bot').getByText('@Sam Rivers').waitFor()
+
+  // The person in charge writes its instructions, and it works with their files until that is switched off.
+  const asBot = async (method, params = {}) => {
+    const response = await fetch(url + '/mcp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + botKey },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 3, method, params }),
+    })
+    return (await response.json()).result
+  }
+  await button(admin, 'Settings').last().click()
+  await admin.getByLabel('Instructions', { exact: true }).fill('Report outages in plain words.')
+  const saving = admin.waitForResponse(
+    (r) => r.url().endsWith('/api/chat/bots') && r.request().method() === 'POST',
+  )
+  await button(admin, 'Save instructions').click()
+  assert.equal((await saving).status(), 200)
+  assert.match((await asBot('initialize')).instructions, /Report outages in plain words\./)
+  const saved = await asBot('tools/call', {
+    name: 'file_save',
+    arguments: { name: 'outage.csv', content: 'site,minutes' },
+  })
+  assert.equal(JSON.parse(saved.content[0].text).name, 'outage.csv')
+  await shoot(admin, 'bot-settings')
+  const filesOff = admin.waitForResponse(
+    (r) => r.url().endsWith('/api/chat/bots') && r.request().method() === 'POST',
+  )
+  await admin.locator('.tc-bot-access').getByLabel('Files').click()
+  assert.equal((await filesOff).status(), 200)
+  assert.ok(!(await asBot('tools/list')).tools.some((t) => t.name === 'file_save'))
+  await button(admin, 'Turn off').click()
+  await button(admin, 'Turn off Watchtower').click()
+  await button(admin, 'Turn on').click()
+  await button(admin, 'Create MCP key').waitFor()
   await button(admin, 'Close').click()
 
   // Suspending someone ends their access immediately.

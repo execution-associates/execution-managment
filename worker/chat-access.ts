@@ -25,7 +25,7 @@ function scope(member: Member, workspace: Workspace, openOnly = false) {
 }
 // How a bot or a person's own agent takes part. People in the browser have none of this.
 export interface ChatAuth extends AuthContext {
-  chat?: { bot?: true; viaAi?: true; openOnly?: boolean; guard: { sql: string; params: (string | number)[] } }
+  chat?: { bot?: true; ownerId?: string; viaAi?: true; openOnly?: boolean; guard: { sql: string; params: (string | number)[] } }
 }
 export const scopeOf = (auth: ChatAuth) =>
   auth.chat?.bot

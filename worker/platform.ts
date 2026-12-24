@@ -75,6 +75,15 @@ export interface AuthContext {
   member: Member
   state: WorkspaceState
   sessionHash: string
+  // Set when a bot acts. Its key replaces the browser session in every write.
+  bot?: BotPower
+}
+export interface BotPower {
+  guard: { sql: string; params: (string | number)[] }
+  // Attachments come from the files of the person in charge.
+  files?: AuthContext
+  // Mailboxes whose messages it can answer: its own, then the one of the person in charge.
+  mailboxes?: string[]
 }
 
 export async function readWorkspace(env: Env): Promise<WorkspaceState | null> {
@@ -288,6 +297,9 @@ function memberChanges(
   const retainedHash = retained && retainedMember?.active ? retained.hash : ''
   const writes = [
     ...resetAI,
+    env.DB.prepare(
+      'UPDATE chat_bots SET token_hash=NULL WHERE owner_id IN (SELECT value FROM json_each(?)) ' + guarded,
+    ).bind(revoked, writeId),
     ...['recovery_grants', 'recovery_addresses', 'mail_devices', 'chat_devices'].map((table) =>
       env.DB.prepare(
         'DELETE FROM ' + table + ' WHERE member_id IN (SELECT value FROM json_each(?)) ' + guarded,

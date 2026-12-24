@@ -4,7 +4,8 @@ import { draftDestination } from './tiktok-destination'
 import { permissions, type PersonalTool } from '../src/mcp-policy'
 import { identifyMember, recordCall, sharedEnabled } from './member-mcp'
 import { chatEnabled } from './chat-access'
-import { identifyBot } from './chat-bots'
+import { identifyBot, type Bot } from './chat-bots'
+import { botChoices, botInstructions, botToolSchema, chatPostFiles, runBotTool } from './bot-tools'
 import { agentAuth, chatTools, isChatTool, runChatTool, type ChatTool } from './chat-mcp'
 import { projectDate, runPersonalTool } from './personal-tools'
 import { operationsData, operationQuestion } from './operations'
@@ -624,6 +625,20 @@ function rpcError(id: RpcId, code: number, message: string, status = 200) {
   return json({ jsonrpc: '2.0', id, error: { code, message } }, status)
 }
 
+async function botDefinitions(env: Env, bot: Bot) {
+  const { own, crm } = botChoices(bot)
+  const finance = crm.includes('finance_summary') && (await financeRole(env, bot.owner.member))
+  return [
+    ...[...own, ...Object.keys(chatTools)].map((name) => {
+      const { description, properties, required } = botToolSchema(name)!
+      return tool(name, description, { ...properties, ...(name === 'chat_post' ? chatPostFiles : {}) }, [
+        ...required.filter((k) => name !== 'chat_post' || k !== 'text'),
+      ])
+    }),
+    ...crm.filter((name) => name !== 'finance_summary' || finance).map(personalDefinition),
+  ]
+}
+
 export async function handleMcp(request: Request, env: Env, ctx?: ExecutionContext) {
   const origin = request.headers.get('Origin')
   if (origin !== null && origin !== new URL(request.url).origin && origin !== env.MCP_ORIGIN) {
@@ -668,7 +683,7 @@ export async function handleMcp(request: Request, env: Env, ctx?: ExecutionConte
     personal?.grants.includes('finance_summary') && (await financeRole(env, personal.member))
   const allowChat = personal?.grants.some(isChatTool) && (await chatEnabled(env))
   const choices = bot
-    ? (Object.keys(chatTools) as ChatTool[]).map(chatDefinition)
+    ? await botDefinitions(env, bot)
     : personal
       ? personal.grants
           // chat_private widens the other chat tools. It is not a tool itself.
@@ -684,7 +699,7 @@ export async function handleMcp(request: Request, env: Env, ctx?: ExecutionConte
 
   let message: unknown
   try {
-    message = await readJson(request, 64_000)
+    message = await readJson(request, bot ? 3_000_000 : 64_000)
   } catch (error) {
     if (error instanceof HttpError) return rpcError(null, -32700, error.message, error.status)
     throw error
@@ -717,6 +732,7 @@ export async function handleMcp(request: Request, env: Env, ctx?: ExecutionConte
         protocolVersion: version,
         capabilities: { tools: {} },
         serverInfo: { name: 'execution-managment', version: '1.0.0' },
+        ...(bot ? { instructions: botInstructions(bot) } : {}),
       })
     }
     case 'ping':
@@ -741,7 +757,7 @@ export async function handleMcp(request: Request, env: Env, ctx?: ExecutionConte
         if (bot) {
           if (chosen.inputSchema.required.some((k) => !Object.hasOwn(args, k)))
             return rpcError(id, -32602, 'Missing required tool argument.')
-          return respond(callResult(await runChatTool(env, bot, chosen.name as ChatTool, args, later)))
+          return respond(callResult(await runBotTool(env, bot, chosen.name, args, new URL(request.url).origin, later)))
         }
         if (personal) {
           if (chosen.inputSchema.required.some((k) => !Object.hasOwn(args, k)))

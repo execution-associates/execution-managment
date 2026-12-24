@@ -867,6 +867,52 @@ button.tc-chip:hover {
   gap: 10px;
   align-items: end;
 }
+.tc-bot-settings {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.tc-bot-access {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(135px, 1fr));
+  gap: 7px 12px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.tc-bot-access legend {
+  margin-bottom: 8px;
+}
+.tc-bot-access label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.tc-bot-access input {
+  width: auto;
+}
+.tc-bot-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 10px;
+  align-items: end;
+}
+.tc-bot .tc-bot-row select {
+  width: 100%;
+  max-width: none;
+}
+.tc-bot-log {
+  display: grid;
+  gap: 6px;
+  max-height: 260px;
+  margin: 8px 0 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+.tc-bot-mail {
+  white-space: pre-wrap;
+}
 @media (max-width: 780px) {
   .tc-new-bot {
     grid-template-columns: 1fr;

@@ -70,6 +70,7 @@ export async function runChatTool(
   name: ChatTool,
   args: Record<string, unknown>,
   later?: (work: Promise<unknown>) => void,
+  extra: { files?: string[]; wake?: () => Promise<boolean> } = {},
 ) {
   const { member, state } = auth
   const bots = await activeBots(env)
@@ -84,11 +85,14 @@ export async function runChatTool(
       ...(m.parentId ? { threadId: m.parentId } : {}),
       from: names.get(m.author.id) ?? m.author.name,
       ...(m.author.kind === 'bot' ? { bot: true } : {}),
+      ...(m.author.id === auth.chat?.ownerId && !m.viaAi ? { fromOwner: true } : {}),
       ...(m.viaAi ? { viaAi: true } : {}),
       at: new Date(m.createdAt).toISOString(),
       text: m.deleted ? '(deleted)' : decodeMentions(text, (id) => names.get(id) ?? 'someone'),
       ...(refs.length ? { records: refs } : {}),
-      ...(m.files.length ? { files: m.files.map((f) => f.name) } : {}),
+      ...(m.files.length
+        ? { files: m.files.map((f) => (auth.chat?.bot ? { id: f.id, name: f.name, size: f.size } : f.name)) }
+        : {}),
       ...(m.thread ? { replies: m.thread.replies } : {}),
       ...(mentions.everyone || mentions.people.includes(member.id) ? { mentionsYou: true } : {}),
     }
@@ -140,7 +144,7 @@ export async function runChatTool(
       return { messages: (await searchMessages(env, auth, query)).messages.map(show) }
     }
     case 'chat_post': {
-      const text = requiredText(args.text, 'message', 11_000)
+      const text = extra.files?.length && !args.text ? '' : requiredText(args.text, 'message', 11_000)
       const message = await post(
         env,
         auth,
@@ -151,6 +155,7 @@ export async function runChatTool(
             text,
             everyone.filter((p) => p.id !== member.id),
           ),
+          ...(extra.files?.length ? { files: extra.files } : {}),
           ...(args.threadId === undefined ? {} : { parentId: id(args.threadId) }),
         },
         later,
@@ -165,7 +170,8 @@ export async function runChatTool(
         return { cursor: (await messagesAfter(env, auth, null)).cursor, messages: [] }
       while (true) {
         const { cursor, messages } = await messagesAfter(env, auth, whole(args.since, 0))
-        if (messages.length || Date.now() >= until) return { cursor, messages: messages.map(show) }
+        if (messages.length || Date.now() >= until || (await extra.wake?.()))
+          return { cursor, messages: messages.map(show) }
         await new Promise((resolve) => setTimeout(resolve, Math.min(1500, Math.max(50, until - Date.now()))))
       }
     }

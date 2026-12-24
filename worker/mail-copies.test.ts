@@ -89,8 +89,7 @@ describe('Cc, Bcc and threaded replies', () => {
     const get = vi.fn(async (key: string, options?: { range?: { length: number } }) =>
       key === 'workspace/in-1'
         ? {
-            arrayBuffer: async () =>
-              new TextEncoder().encode(original.slice(0, options?.range?.length)).buffer,
+            body: new Blob([original.slice(0, options?.range?.length)]).stream(),
           }
         : null,
     )

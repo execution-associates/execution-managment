@@ -9,6 +9,8 @@ import { deviceRoute } from './mail-push'
 import { prepareMonthlyDrafts } from './recurring'
 import { financeRoute } from './finance'
 import { memberMcpRoute } from './member-mcp'
+import { identifyBot } from './chat-bots'
+import { botTransfer } from './bot-tools'
 import { contactLists } from './contact-lists'
 import { campaigns, dispatchCampaigns } from './campaigns'
 import { crmRoute } from './crm'
@@ -220,6 +222,12 @@ async function api(request: Request, env: Env, pathname: string, ctx?: Execution
     if (!env.DB || !env.FILES) return json({ ok: false }, 503)
     await env.DB.prepare('SELECT id FROM workspace_state WHERE id = 1').first()
     return json({ ok: true })
+  }
+  if (pathname.startsWith('/api/bot/')) {
+    const key = request.headers.get('Authorization')?.match(/^Bearer ([^\s]+)$/i)?.[1] ?? ''
+    const bot = await identifyBot(env, key)
+    if (!bot) return json({ error: 'This bot key is unavailable.' }, 401)
+    return botTransfer(request, env, bot, pathname)
   }
   if (pathname === '/api/recovery') return recovery(request, env, ctx)
   if (pathname === '/api/sign') return publicSign(request, env)

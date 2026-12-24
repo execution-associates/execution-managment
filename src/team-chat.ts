@@ -53,7 +53,7 @@ export interface ThreadSummary {
 export interface ChatSync {
   // The workspace revision. A browser with an older copy reloads names, projects and tasks.
   revision: number
-  bots: { id: string; name: string }[]
+  bots: { id: string; name: string; ownerId: string }[]
   cursor: number
   conversations: Conversation[]
   threadUnread: number
@@ -61,6 +61,23 @@ export interface ChatSync {
   // Too much happened, or the change list no longer reaches back that far. Reload open conversations.
   reset: boolean
 }
+// What can be switched off for one bot. The names match the groups of the CRM's AI tools.
+export const botGroups = [
+  'Contacts',
+  'Sales',
+  'Projects',
+  'Calendar',
+  'Files',
+  'Inbox',
+  'Finance',
+  'Payments',
+  'Automations',
+  'Social',
+  'Integrations',
+  'Website',
+  'Team',
+  'Analytics',
+]
 export const limits = {
   body: 12_000,
   files: 10,

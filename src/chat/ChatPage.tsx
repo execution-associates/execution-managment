@@ -391,7 +391,7 @@ export default function ChatPage({
             </>
           )}
         </nav>
-        {me.role === 'admin' && (
+        {(me.role === 'admin' || chat.bots.some((b) => b.ownerId === me.id)) && (
           <button className="tc-alerts" onClick={() => setDialog('bots')}>
             <Bot size={15} /> Manage bots
           </button>

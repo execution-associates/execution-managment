@@ -2,7 +2,7 @@
 
 ## v0.16.0 Team chat
 
-Back up first. Apply `0045_team_chat.sql`, `0047_chat_alerts.sql` and `0048_chat_bots.sql` on D1 before publishing the Worker. VM startup applies them automatically. They only add tables. [Chat](chat.md) stays off until an administrator turns it on in **Create → Module marketplace**.
+Back up first. Apply `0045_team_chat.sql`, `0047_chat_alerts.sql`, `0048_chat_bots.sql` and `0049_bot_access.sql` on D1 before publishing the Worker. VM startup applies them automatically. They only add tables and columns for Chat. [Chat](chat.md) stays off until an administrator turns it on in **Create → Module marketplace**.
 
 **Cloudflare needs one configuration change for live messages.** The automatic updater pauses because `wrangler.jsonc` changed. Keep your own IDs, routes and secrets, and add these top-level entries. If your file already has either key, add to its list.
 
@@ -14,6 +14,8 @@ Back up first. Apply `0045_team_chat.sql`, `0047_chat_alerts.sql` and `0048_chat
 Behind a proxy other than Caddy, allow WebSocket upgrades on `/api/chat/live`. Without either change Chat checks for messages on a timer.
 
 **Sign-in change for everyone.** Using the CRM now keeps you signed in for up to 30 days after signing in. Seven days without use still signs you out. Suspending someone or signing them out in Team still takes effect at once.
+
+**Bots work with their person's access.** A [bot](chat.md#bots) can use the email, files and records of the person in charge of it. Only that person can create its key.
 
 No existing AI key gains chat access. Granting the new Chat tools in a custom role saves names that older versions reject, so remove them from custom roles before rolling back.
 

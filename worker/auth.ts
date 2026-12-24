@@ -461,6 +461,7 @@ export async function revokeSessions(memberId: string, env: Env, auth: AuthConte
     env.DB.prepare(
       'UPDATE member_mcp SET token_hash=NULL,issued_at=NULL,pending=NULL,version=? WHERE member_id=?',
     ).bind(crypto.randomUUID(), memberId),
+    env.DB.prepare('UPDATE chat_bots SET token_hash=NULL WHERE owner_id=?').bind(memberId),
   ])
   return new Response(null, { status: 204 })
 }

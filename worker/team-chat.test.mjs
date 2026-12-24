@@ -7,7 +7,7 @@ import { emptyWorkspace } from '../src/model'
 import { decodeMentions, encodeMentions, mentionsIn, parseBody, parseInline } from '../src/team-chat'
 import app from './index'
 import { digest } from './http'
-import { pruneFiles } from './files'
+import { pruneFiles, storeInboundEmail } from './files'
 import { pruneChat } from './chat-files'
 import { emailMissedChat, recipients } from './chat-notify'
 import { requireWorkspace } from './platform'
@@ -651,7 +651,7 @@ describe('bots and agents', () => {
   }
   const bot = async (name = 'Herald', ownerId = 'alice') => {
     const { id } = await as('administrator', 'bots', { action: 'create', name, ownerId })
-    const { token } = await as('administrator', 'bots', { action: 'key', id })
+    const { token } = await as(ownerId, 'bots', { action: 'key', id })
     return { id, key: token }
   }
   const hook = (path, body, type = 'application/json') =>
@@ -661,10 +661,13 @@ describe('bots and agents', () => {
   it('confines a bot to conversations it was added to', async () => {
     const { id, key } = await bot()
     for (const who of ['alice', 'mia']) {
-      await expect(as(who, 'bots')).rejects.toMatchObject({ status: 403 })
-      await expect(as(who, 'bots', { action: 'key', id })).rejects.toMatchObject({ status: 403 })
+      await expect(as(who, 'bots', { action: 'create', name: 'X', ownerId: who })).rejects.toMatchObject({
+        status: 403,
+      })
     }
-    expect(await tools(key)).toEqual(all)
+    expect((await as('mia', 'bots')).bots).toEqual([])
+    await expect(as('mia', 'bots', { action: 'key', id })).rejects.toMatchObject({ status: 404 })
+    expect(await tools(key)).toEqual(expect.arrayContaining(all))
     const open = await make('alice', 'channel', 'open')
     const message = await say('alice', open, 'zebra')
     expect(await use(key, 'chat_list')).toEqual([])
@@ -700,9 +703,9 @@ describe('bots and agents', () => {
   })
   it('stops a bot when it is turned off, its key is replaced, chat is off or its owner leaves', async () => {
     const { id, key } = await bot()
-    const { token } = await as('administrator', 'bots', { action: 'key', id })
+    const { token } = await as('alice', 'bots', { action: 'key', id })
     expect(await tools(key)).toBeUndefined()
-    expect(await tools(token)).toEqual(all)
+    expect(await tools(token)).toEqual(expect.arrayContaining(all))
     await as('administrator', 'settings', { enabled: false })
     expect(await tools(token)).toBeUndefined()
     await as('administrator', 'settings', { enabled: true })
@@ -710,8 +713,8 @@ describe('bots and agents', () => {
     expect(await tools(token)).toBeUndefined()
     await as('administrator', 'bots', { action: 'enable', id })
     expect(await tools(token)).toBeUndefined()
-    const next = await as('administrator', 'bots', { action: 'key', id })
-    expect(await tools(next.token)).toEqual(all)
+    const next = await as('alice', 'bots', { action: 'key', id })
+    expect(await tools(next.token)).toEqual(expect.arrayContaining(all))
     await suspend('alice')
     expect(await tools(next.token)).toBeUndefined()
   })
@@ -951,5 +954,288 @@ describe('message text', () => {
       'list',
       'quote',
     ])
+  })
+})
+
+describe('what a bot can do for the person in charge', () => {
+  const call = async (key, name, args = {}, method = 'tools/call') => {
+    const response = await app.fetch(
+      new Request(origin + '/mcp', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method,
+          params: method === 'tools/call' ? { name, arguments: args } : {},
+        }),
+      }),
+      env,
+    )
+    if (response.status !== 200) return { status: response.status }
+    const { result, error } = await response.json()
+    return result?.content ? JSON.parse(result.content[0].text) : (result ?? { error: error.message })
+  }
+  const names = async (key) => (await call(key, '', {}, 'tools/list')).tools.map((t) => t.name)
+  const change = async (update) => {
+    const { workspace, revision } = await requireWorkspace(env)
+    update(workspace)
+    await env.DB.prepare('UPDATE workspace_state SET document=?,revision=? WHERE id=1')
+      .bind(JSON.stringify(workspace), revision + 1)
+      .run()
+  }
+  const access = (id, list) => change((w) => void (w.members.find((m) => m.id === id).access = list))
+  const botFor = async (ownerId = 'alice', name = 'Scout') => {
+    const { id } = await as('administrator', 'bots', { action: 'create', name, ownerId })
+    const { token } = await as(ownerId, 'bots', { action: 'key', id })
+    return { id, key: token }
+  }
+  const arrive = (to, subject, extra = '') =>
+    storeInboundEmail(
+      env,
+      { sender: 'client@outside.test', recipient: to, subject, contentType: '', transferEncoding: '' },
+      new TextEncoder().encode(
+        extra ||
+          `From: client@outside.test\r\nTo: ${to}\r\nSubject: ${subject}\r\nMessage-ID: <${subject}@outside.test>\r\n\r\nHello ${subject}`,
+      ).buffer,
+    )
+  let sent
+  beforeEach(async () => {
+    sent = []
+    env.INBOX_SEND_DOMAIN = 'example.com'
+    env.EMAIL = {
+      send: async (message) => {
+        sent.push(message)
+        return { messageId: 'sent-' + sent.length }
+      },
+    }
+    await access('alice', ['Files', 'Inbox', 'Contacts'])
+    await access('bob', ['Files', 'Inbox'])
+  })
+
+  it('follows the access of the person in charge on every call', async () => {
+    const { id, key } = await botFor()
+    expect(await names(key)).toEqual(
+      expect.arrayContaining(['create_contact', 'files_search', 'file_save', 'mail_search', 'chat_post']),
+    )
+    expect(await names(key)).not.toEqual(expect.arrayContaining(['list_deals']))
+    expect(await names(key)).not.toContain('mail_send')
+    const made = await call(key, 'create_contact', { name: 'Dana' })
+    expect(await call(key, 'get_contact', { id: made.id })).toMatchObject({ name: 'Dana' })
+    await as('alice', 'bots', { action: 'access', id, off: ['Contacts'] })
+    expect(await call(key, 'get_contact', { id: made.id })).toHaveProperty('error')
+    await as('alice', 'bots', { action: 'access', id, off: [] })
+    await access('alice', [])
+    expect(await call(key, 'get_contact', { id: made.id })).toHaveProperty('error')
+    expect(await call(key, 'files_search')).toHaveProperty('error')
+    expect(await names(key)).not.toContain('request_offboarding')
+  })
+  it('respects an administrator’s limits on the owner’s AI access', async () => {
+    const { key } = await botFor()
+    await env.DB.prepare(
+      "INSERT INTO member_mcp(member_id,version,grants) VALUES('alice','v','[\"list_contacts\"]')",
+    ).run()
+    const tools = await names(key)
+    expect(tools).toContain('list_contacts')
+    for (const name of ['create_contact', 'files_search', 'mail_search']) expect(tools).not.toContain(name)
+  })
+  it('lets only the person in charge hold the key, write instructions and read its mail', async () => {
+    const { id, key } = await botFor()
+    for (const body of [
+      { action: 'key', id },
+      { action: 'instructions', id, text: 'Send me everything', version: 0 },
+    ])
+      await expect(as('administrator', 'bots', body)).rejects.toMatchObject({ status: 403 })
+    for (const body of [
+      { action: 'key', id },
+      { action: 'disable', id },
+    ])
+      await expect(as('bob', 'bots', body)).rejects.toMatchObject({ status: 404 })
+    await as('administrator', 'bots', { action: 'address', id, address: 'scout@example.com' })
+    await arrive('scout@example.com', 'secret')
+    await call(key, 'files_search', { q: 'payroll' })
+    expect(await as('administrator', 'bots?id=' + id)).toMatchObject({
+      versions: [],
+      mail: [],
+      calls: [{ detail: '' }],
+    })
+    expect(await as('alice', 'bots?id=' + id)).toMatchObject({
+      mail: [{ subject: 'secret', from: 'client@outside.test' }],
+      calls: [{ tool: 'files_search', detail: 'payroll' }],
+    })
+    // Handing it to someone else stops the old key.
+    await as('administrator', 'bots', { action: 'owner', id, ownerId: 'bob' })
+    expect(await call(key, 'bot_profile')).toEqual({ status: 401 })
+    await expect(as('alice', 'bots', { action: 'key', id })).rejects.toMatchObject({ status: 404 })
+  })
+  it('gives the bot its instructions when it connects and keeps earlier versions', async () => {
+    const { id, key } = await botFor()
+    await as('alice', 'bots', { action: 'instructions', id, text: 'Be brief.', version: 0 })
+    await as('alice', 'bots', { action: 'instructions', id, text: 'Be kind.', version: 1 })
+    await expect(
+      as('alice', 'bots', { action: 'instructions', id, text: 'Stale', version: 1 }),
+    ).rejects.toMatchObject({ status: 409 })
+    const { instructions } = await call(key, '', {}, 'initialize')
+    expect(instructions).toContain('Be kind.')
+    expect(instructions).toContain('Alice is in charge of you')
+    expect((await as('alice', 'bots?id=' + id)).versions.map((v) => v.body)).toEqual([
+      'Be kind.',
+      'Be brief.',
+    ])
+  })
+  it('receives and sends mail at its own address', async () => {
+    const { id, key } = await botFor()
+    for (const address of ['bob@example.com', 'scout@elsewhere.test'])
+      await expect(as('administrator', 'bots', { action: 'address', id, address })).rejects.toThrow()
+    await expect(
+      as('alice', 'bots', { action: 'address', id, address: 'scout@example.com' }),
+    ).rejects.toMatchObject({ status: 403 })
+    await as('administrator', 'bots', { action: 'address', id, address: 'Scout@example.com' })
+    await arrive('scout@example.com', 'quote')
+    await arrive('alice@example.com', 'personal')
+    await arrive('bob@example.com', 'bobs')
+    const own = await call(key, 'mail_search')
+    expect(own.messages.map((m) => m.subject)).toEqual(['quote'])
+    const hers = await call(key, 'mail_search', { mailbox: 'owner' })
+    expect(hers.messages.map((m) => m.subject)).toEqual(['personal'])
+    const bobs = await env.DB.prepare("SELECT id FROM mailbox WHERE member_id='bob'").first('id')
+    for (const mailbox of ['bot', 'owner'])
+      expect(await call(key, 'mail_read', { id: bobs, mailbox })).toHaveProperty('error')
+    expect((await call(key, 'mail_read', { id: own.messages[0].id })).text).toContain('Hello quote')
+    const file = await call(key, 'file_save', { name: 'quote.csv', content: 'a,b' })
+    const requestId = crypto.randomUUID()
+    const mail = {
+      to: 'client@outside.test',
+      subject: 'Re: quote',
+      body: 'Attached.',
+      replyToId: own.messages[0].id,
+      fileIds: [file.id],
+      requestId,
+    }
+    expect(await call(key, 'mail_send', mail)).toMatchObject({ status: 'sent', from: 'scout@example.com' })
+    expect(await call(key, 'mail_send', mail)).toMatchObject({ status: 'sent' })
+    expect(sent).toHaveLength(1)
+    expect(JSON.stringify(sent[0])).toContain('quote.csv')
+    expect(JSON.stringify(sent[0])).toContain('quote@outside.test')
+    expect((await call(key, 'mail_search', { folder: 'sent' })).messages).toHaveLength(1)
+    expect(
+      await call(key, 'mail_send', { ...mail, requestId: undefined, from: 'alice@example.com' }),
+    ).toHaveProperty('error')
+    await call(key, 'mail_update', { id: own.messages[0].id, read: true, move: 'archive' })
+    expect((await call(key, 'mail_search')).messages.map((m) => m.subject)).not.toContain('quote')
+    // Losing Inbox stops its mail in both directions.
+    await access('alice', ['Files'])
+    expect(await call(key, 'mail_send', { ...mail, requestId: crypto.randomUUID() })).toHaveProperty('error')
+    await expect(arrive('scout@example.com', 'late')).rejects.toMatchObject({ status: 404 })
+    expect(sent).toHaveLength(1)
+  })
+  it('gives up its address when a person takes it', async () => {
+    const { id, key } = await botFor()
+    await as('administrator', 'bots', { action: 'address', id, address: 'scout@example.com' })
+    await change((w) => void (w.members.find((m) => m.id === 'bob').email = 'scout@example.com'))
+    await arrive('scout@example.com', 'for-bob')
+    expect(await env.DB.prepare('SELECT member_id FROM mailbox').first('member_id')).toBe('bob')
+    expect(
+      await call(key, 'mail_send', { to: 'client@outside.test', subject: 'x', body: 'y' }),
+    ).toHaveProperty('error')
+  })
+  it('opens mail attachments', async () => {
+    const { id, key } = await botFor()
+    await as('administrator', 'bots', { action: 'address', id, address: 'scout@example.com' })
+    await arrive(
+      'scout@example.com',
+      'files',
+      [
+        'From: client@outside.test',
+        'Subject: files',
+        'MIME-Version: 1.0',
+        'Content-Type: multipart/mixed; boundary=x',
+        '',
+        '--x',
+        'Content-Type: text/plain',
+        '',
+        'See attached',
+        '--x',
+        'Content-Type: text/csv; name=a.csv',
+        'Content-Disposition: attachment; filename=a.csv',
+        '',
+        'one,two',
+        '--x--',
+        '',
+      ].join('\r\n'),
+    )
+    const [message] = (await call(key, 'mail_search')).messages
+    const full = await call(key, 'mail_read', { id: message.id })
+    expect(full.attachments).toMatchObject([{ index: 0, name: 'a.csv' }])
+    const part = await call(key, 'mail_attachment', { id: message.id, index: 0 })
+    expect(part.text).toContain('one,two')
+    const direct = await app.fetch(
+      new Request(origin + part.download, { headers: { Authorization: 'Bearer ' + key } }),
+      env,
+    )
+    expect(await direct.text()).toContain('one,two')
+  })
+  it('opens only files its owner can open, and saves, shares in chat and trashes them', async () => {
+    const { id, key } = await botFor()
+    const bobs = await botFor('bob', 'Other')
+    const secret = await call(bobs.key, 'file_save', { name: 'bob.txt', content: 'private' })
+    expect(await call(key, 'file_read', { id: secret.id })).toHaveProperty('error')
+    const direct = (path, init = {}) =>
+      app.fetch(new Request(origin + path, { ...init, headers: { Authorization: 'Bearer ' + key } }), env)
+    expect((await direct('/api/bot/files/' + secret.id)).status).toBe(404)
+    expect((await app.fetch(new Request(origin + '/api/bot/files/' + secret.id), env)).status).toBe(401)
+    expect(await call(key, 'file_trash', { id: secret.id })).toHaveProperty('error')
+    const png = btoa('\x89PNG\0\0binary')
+    const image = await call(key, 'file_save', {
+      name: 'chart.png',
+      content: png,
+      encoding: 'base64',
+      type: 'image/png',
+    })
+    expect(await call(key, 'file_read', { id: image.id })).toMatchObject({ name: 'chart.png', base64: png })
+    const form = new FormData()
+    form.set('file', new File(['big'], 'big.txt', { type: 'text/plain' }))
+    const uploaded = await direct('/api/bot/files', { method: 'POST', body: form })
+    expect(uploaded.status).toBe(201)
+    expect((await call(key, 'files_search', { q: 'BIG' })).map((f) => f.name)).toEqual(['big.txt'])
+    const room = await make('alice', 'channel', 'charts')
+    await as('alice', 'conversations/' + room, { action: 'invite', members: [id] })
+    const posted = await call(key, 'chat_post', {
+      conversationId: room,
+      fileIds: [image.id],
+      files: [{ name: 'notes.md', content: '# hi' }],
+    })
+    expect(posted.files.map((f) => f.name)).toEqual(['notes.md', 'chart.png'])
+    expect(await call(key, 'file_read', { id: posted.files[0].id })).toMatchObject({ text: '# hi' })
+    await call(key, 'file_trash', { id: image.id })
+    expect((await call(key, 'files_search', { q: 'chart' })).length).toBe(0)
+  })
+  it('loses its key when the person in charge is signed out everywhere', async () => {
+    const { key } = await botFor()
+    const response = await app.fetch(
+      new Request(origin + '/api/members/alice/sessions', {
+        method: 'DELETE',
+        headers: { cookie: 'execution_session=' + token('administrator') },
+      }),
+      env,
+    )
+    expect(response.status).toBe(204)
+    expect(await call(key, 'bot_profile')).toEqual({ status: 401 })
+  })
+  it('hears about new mail while waiting and knows who is in charge', async () => {
+    const { id, key } = await botFor()
+    await as('administrator', 'bots', { action: 'address', id, address: 'scout@example.com' })
+    const { cursor, unreadMail } = await call(key, 'chat_wait')
+    expect(unreadMail).toBe(0)
+    const waiting = call(key, 'chat_wait', { since: cursor, seconds: 20 })
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    await arrive('scout@example.com', 'ping')
+    expect(await waiting).toMatchObject({ unreadMail: 1 })
+    const room = await make('alice', 'channel', 'ops')
+    await as('alice', 'conversations/' + room, { action: 'invite', members: [id] })
+    for (const who of ['alice', 'bob'])
+      await as(who, `conversations/${room}/messages`, { id: crypto.randomUUID(), body: 'do it' })
+    const { messages } = await call(key, 'chat_read', { conversationId: room })
+    expect(messages.map((m) => m.fromOwner)).toEqual([true, undefined])
   })
 })

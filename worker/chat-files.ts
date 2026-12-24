@@ -4,13 +4,14 @@ import { fileRange, inlineTypes, readUpload } from './files'
 import { HttpError, json } from './http'
 import type { AuthContext, Env } from './platform'
 import { quotaArgs, quotaSql } from './storage-quota'
-import { active, activeArgs, conversationFor, scopeOf, visible } from './chat-access'
+import { conversationFor, guardOf, scopeOf, visible, type ChatAuth } from './chat-access'
 
 const unsentLifetime = 24 * 3600_000
 const sendWindow = unsentLifetime - 3600_000
 const pending = '(SELECT coalesce(sum(size),0) FROM chat_files WHERE owner_id=? AND message_id IS NULL)'
 
-export async function uploadChatFile(request: Request, env: Env, auth: AuthContext, conversationId: string) {
+export async function uploadChatFile(request: Request, env: Env, auth: ChatAuth, conversationId: string) {
+  const gate = guardOf(auth)
   const conversation = await conversationFor(env, auth, conversationId)
   if (conversation.archived_at) throw new HttpError(409, 'This channel is archived.')
   const { upload } = await readUpload(request, limits.fileBytes).catch((error) => {
@@ -35,7 +36,7 @@ export async function uploadChatFile(request: Request, env: Env, auth: AuthConte
     ),
     env.DB.prepare(
       `INSERT INTO chat_files(id,conversation_id,owner_id,name,media_type,size,created_at)
-       SELECT ?,?,?,?,?,?,? WHERE ${active} AND ${quotaSql}+${pending}+?<=?`,
+       SELECT ?,?,?,?,?,?,? WHERE ${gate.sql} AND ${quotaSql}+${pending}+?<=?`,
     ).bind(
       file.id,
       conversation.id,
@@ -44,7 +45,7 @@ export async function uploadChatFile(request: Request, env: Env, auth: AuthConte
       file.type,
       file.size,
       now,
-      ...activeArgs(auth),
+      ...gate.params,
       ...quotaArgs(member.id),
       member.id,
       file.size,
@@ -76,7 +77,7 @@ async function discard(env: Env, auth: AuthContext, id: string) {
   ])
   return removed.meta.changes === 1
 }
-export async function chatFile(request: Request, env: Env, auth: AuthContext, id: string) {
+export async function chatFile(request: Request, env: Env, auth: ChatAuth, id: string) {
   if (request.method === 'DELETE') {
     if (!(await discard(env, auth, id))) throw new HttpError(404, 'File not found.')
     return json({ ok: true })
@@ -171,6 +172,7 @@ export async function pruneChat(env: Env) {
     env.DB.prepare('DELETE FROM chat_changes WHERE at<? AND seq<(SELECT max(seq) FROM chat_changes)').bind(
       now - 30 * 86400_000,
     ),
+    env.DB.prepare('DELETE FROM chat_bot_calls WHERE at<?').bind(now - 30 * 86400_000),
     env.DB.prepare(
       `DELETE FROM chat_devices WHERE NOT EXISTS(SELECT 1 FROM member_sessions
        WHERE token_hash=chat_devices.session_hash AND revoked_at IS NULL AND expires_at>?)`,

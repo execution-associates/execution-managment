@@ -1,3 +1,4 @@
+import { botMembers } from './chat-bots'
 import { routing, resolveMail } from './mail-routes'
 import { notifyMail } from './mail-push'
 import { requireAdmin } from './auth'
@@ -113,8 +114,13 @@ export async function uploadFile(request: Request, env: Env, auth: AuthContext) 
         {
           sessionHash: auth.sessionHash,
           condition: {
-            sql: quotaSql + '+?<=?',
-            params: [...quotaArgs(member.id), entry.size, member.quotaGB * 1024 ** 3],
+            sql: quotaSql + '+?<=?' + (auth.bot ? ' AND ' + auth.bot.guard.sql : ''),
+            params: [
+              ...quotaArgs(member.id),
+              entry.size,
+              member.quotaGB * 1024 ** 3,
+              ...(auth.bot?.guard.params ?? []),
+            ],
           },
           writes: (id) => [insertFile(env, entry, id), clearCleanup(env, entry.id, id)],
         },
@@ -358,7 +364,10 @@ export async function deleteFile(env: Env, auth: AuthContext, id: string, reques
     { ...state.workspace, files: state.workspace.files.filter((file) => file.id !== id) },
     {
       sessionHash: auth.sessionHash,
-      condition: { sql: 'NOT (' + mailUsesFile + ')', params: [id, id] },
+      condition: {
+        sql: 'NOT (' + mailUsesFile + ')' + (auth.bot ? ' AND ' + auth.bot.guard.sql : ''),
+        params: [id, id, ...(auth.bot?.guard.params ?? [])],
+      },
       writes: (writeId) => [
         ...archive(env, entry, blobId, 'trash', writeId),
         env.DB.prepare(
@@ -489,7 +498,9 @@ export async function storeInboundEmail(
     const current = await readWorkspace(env)
     if (!current) throw new HttpError(404, 'Recipient mailbox is unavailable.')
     if (history && history.revision !== current.revision) throw new HttpError(409, 'Please retry the import.')
-    const members = current.workspace.members
+    const members = history
+      ? current.workspace.members
+      : [...current.workspace.members, ...(await botMembers(env, current.workspace))]
     const targets = history
       ? members.filter((m) => m.id === history.memberId && canAccess(m, 'Inbox'))
       : resolveMail(await routing(env), members, recipient)
