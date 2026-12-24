@@ -8,6 +8,7 @@ import { connect } from 'node:tls'
 import { isIP } from 'node:net'
 import { openDatabase, localFiles } from './storage.mjs'
 import app from '../worker/runtime.ts'
+import { isWebsiteOrigin } from '../worker/http.ts'
 import { readPublicPage } from './public-page.mjs'
 
 const host = process.env.HOST || '127.0.0.1'
@@ -92,7 +93,9 @@ const server = createServer(async (req, res) => {
         ? preview.origin
         : website && hostHeader === website.host
           ? website.origin
-          : origin
+          : isWebsiteOrigin(process.env, 'https://' + hostHeader)
+            ? 'https://' + hostHeader
+            : origin
     const url = new URL(req.url, requestOrigin)
     if (url.origin !== requestOrigin || (website && hostHeader !== new URL(requestOrigin).host)) {
       res.writeHead(400).end()

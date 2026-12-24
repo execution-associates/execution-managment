@@ -3,7 +3,7 @@ import { serveRelease } from './site-releases'
 import { withCredentials, oauthCallback } from './credentials'
 import type { Env } from './platform'
 import type { GmailEnv } from './gmail'
-import { json } from './http'
+import { isWebsiteOrigin, json } from './http'
 import { twilioPath } from './sms-inbound'
 
 type Runtime = Env & GmailEnv & { CREDENTIALS_KEY?: string }
@@ -40,7 +40,7 @@ export default {
           website.origin === new URL(env.PUBLIC_URL).origin
         )
           return json({ error: 'Use separate HTTPS website and CRM origins.' }, 503)
-        if (origin === website.origin) return await worker.fetch(request, env)
+        if (isWebsiteOrigin(env, origin)) return await worker.fetch(request, env)
         if (origin !== new URL(env.PUBLIC_URL).origin) return new Response('Unknown host', { status: 421 })
       }
       if (path === '/api/providers/google/callback' && request.method === 'GET')

@@ -22,6 +22,21 @@ export function requireSameOrigin(request: Request) {
   }
 }
 
+// The website answers on WEBSITE_ORIGIN and on each comma-separated alias. Canonical links keep
+// WEBSITE_ORIGIN. The CRM's own origin is never public, even if it is listed by mistake.
+export function isWebsiteOrigin(
+  env: { PUBLIC_URL?: string; WEBSITE_ORIGIN?: string; WEBSITE_ALIAS_ORIGINS?: string },
+  origin: string,
+) {
+  if (!env.WEBSITE_ORIGIN) return false
+  if (new URL(env.WEBSITE_ORIGIN).origin === origin) return true
+  if (!origin.startsWith('https://') || (env.PUBLIC_URL && new URL(env.PUBLIC_URL).origin === origin))
+    return false
+  return (env.WEBSITE_ALIAS_ORIGINS ?? '')
+    .split(',')
+    .some((alias) => URL.parse(alias.trim())?.origin === origin)
+}
+
 export async function readBody(request: Request, maxBytes: number): Promise<ArrayBuffer> {
   const declaredLength = Number(request.headers.get('Content-Length'))
   if (declaredLength > maxBytes) throw new HttpError(413, 'Request is too large.')
