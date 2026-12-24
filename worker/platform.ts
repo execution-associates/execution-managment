@@ -34,6 +34,7 @@ export interface Env extends AutomationEnv {
   INBOX_SEND_DOMAIN?: string
   PUBLIC_URL?: string
   CALENDAR_FEED_ORIGINS?: string
+  CALDAV_ORIGINS?: string
   WEBSITE_ORIGIN?: string
   WEBSITE_BUNDLES?: string
   WEBSITE_PAGE_ORIGINS?: string

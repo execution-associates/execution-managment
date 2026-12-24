@@ -6,6 +6,8 @@ Open the page with an Execution Associates login. Choose **Sign in as the sample
 
 A preview has no provider keys. It refuses outside requests and writes email to its own storage, so it cannot reach a real person or the live CRM. Its data disappears with it. Use made-up information only.
 
+The same page holds three made-up calendars and the sign-in for them, to try calendar sync.
+
 ## How it is set up
 
 - `Dockerfile` has a `preview` stage that runs `scripts/preview.mjs` in front of the normal VM server. Ordinary builds use the last stage and leave it out.

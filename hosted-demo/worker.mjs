@@ -157,6 +157,7 @@ export default {
       ) ||
       path === '/api/mcp-access' ||
       (path === '/api/calendar-links' && !get) ||
+      path.startsWith('/api/calendar-sync') ||
       path.startsWith('/api/calendar-feed/') ||
       path === '/api/assistant/apply' ||
       path === '/api/website/github' ||

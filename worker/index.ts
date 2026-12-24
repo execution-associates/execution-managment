@@ -1,4 +1,5 @@
 import { calendarRoute, serveCalendar } from './calendar-links'
+import { calendarOAuthCallback, calendarSyncRoute, syncCalendars } from './calendar-sync'
 import { zoomCallback, zoomRoute } from './zoom'
 import { drafts } from './mail-drafts'
 import { recovery, recoveryAdmin } from './recovery'
@@ -206,6 +207,9 @@ async function api(request: Request, env: Env, pathname: string, ctx?: Execution
   }
   const agenda = pathname.match(/^\/api\/calendar-feed\/([a-f0-9]{64})\/([\w-]{43})\.ics$/)
   if (agenda) return serveCalendar(request, env, agenda[1], agenda[2])
+  // Google returns here from its own site.
+  if (pathname === '/api/calendar-sync/google/callback' && request.method === 'GET')
+    return calendarOAuthCallback(request, env)
   requireSameOrigin(request)
   if (pathname === '/api/website/releases' || pathname.startsWith('/api/website/releases/'))
     return releaseApi(request, env)
@@ -231,6 +235,7 @@ async function api(request: Request, env: Env, pathname: string, ctx?: Execution
 
   const auth = await authenticate(request, env)
   if (pathname === '/api/calendar-links') return calendarRoute(request, env, auth)
+  if (pathname === '/api/calendar-sync') return calendarSyncRoute(request, env, auth)
   if (pathname === '/api/zoom') return zoomRoute(request, env, auth)
   if (pathname === '/api/mail/drafts') return drafts(request, env, auth)
   if (pathname === '/api/mail/recovery') return recoveryAdmin(request, env, auth)
@@ -319,6 +324,7 @@ export async function runScheduled(env: Env) {
     jobs.push(
       prepareMonthlyDrafts(env),
       dispatchCampaigns(env),
+      syncCalendars(env),
       signatureJobs(env),
       pruneVoice(env),
       dispatchSupport(env),

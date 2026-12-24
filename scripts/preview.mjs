@@ -10,6 +10,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { fictionalWorkspace } from '../hosted-demo/fixtures.mjs'
 import { sampleContract } from './sample-contract.mjs'
+import { calendarPage, changeCalendar, sampleCalendars } from './preview-calendars.mjs'
 
 const data = process.env.DATA_DIR || '/data'
 const port = Number(process.env.PORT || 8787)
@@ -41,7 +42,14 @@ async function start() {
   }
   child = spawn(
     process.execPath,
-    ['--import', pathToFileURL('scripts/fake-mail.mjs').href, 'build/server.mjs'],
+    [
+      '--import',
+      pathToFileURL('scripts/fake-mail.mjs').href,
+      // Loaded second, so it answers the made-up calendar server before outside requests are refused.
+      '--import',
+      pathToFileURL('scripts/preview-calendars.mjs').href,
+      'build/server.mjs',
+    ],
     {
       stdio: 'inherit',
       env: {
@@ -53,6 +61,8 @@ async function start() {
         ADMIN_TOKEN: token,
         ADMIN_EMAIL: 'alex@harborlight.example',
         CREDENTIALS_KEY: key,
+        CALDAV_ORIGINS: 'https://caldav.example.com',
+        PREVIEW_CALENDARS: join(data, 'calendars.json'),
         INBOX_SEND_DOMAIN: 'harborlight.example',
         EMAIL_FROM: 'crm@harborlight.example',
         CLOUDFLARE_ACCOUNT_ID: 'preview',
@@ -129,6 +139,7 @@ const page =
 <style>body{font:16px/1.5 system-ui;max-width:760px;margin:0 auto;padding:24px 16px;color:#30281f;background:#fbf6ed}article{background:#fff;border:1px solid #e2d9cb;border-radius:12px;padding:16px;margin:14px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;margin:10px 0 0}button{font:inherit;font-weight:600;background:#34291f;color:#fff;border:0;border-radius:24px;padding:12px 22px;cursor:pointer}small{color:#6b6051}</style></head><body>
 <h1>CRM preview</h1><p>A temporary copy of this pull request with a made-up company. It cannot send email or reach other services.</p>
 <form method="post" action="/preview/sign-in"><button>Sign in as the sample administrator</button></form>
+${calendarPage(join(data, 'calendars.json'))}
 <h2>Outbox</h2><p>Email this preview would have sent, newest first. Reload to update.</p>
 ${
   outbox()
@@ -171,6 +182,13 @@ const server = createServer(async (req, res) => {
       res.writeHead(303, { Location: '/', 'Set-Cookie': login.headers.getSetCookie() }).end()
       return
     }
+    if (path === '/preview/calendar' && req.method === 'POST') {
+      let body = ''
+      for await (const chunk of req) if ((body += chunk).length > 2000) break
+      changeCalendar(join(data, 'calendars.json'), new URLSearchParams(body))
+      res.writeHead(303, { Location: '/preview#calendars' }).end()
+      return
+    }
     const file = path.match(/^\/preview\/file\/(\d+)\/(\d)$/)
     if (file) {
       const attachment = outbox().find((m) => m.id === file[1])?.attachments?.[Number(file[2])]
@@ -205,6 +223,7 @@ process.on('SIGTERM', () => {
   child?.kill()
   process.exit(0)
 })
+sampleCalendars(join(data, 'calendars.json'))
 await start()
 await seed()
 server.listen(port, process.env.HOST || '127.0.0.1', () => console.log('Preview ready'))

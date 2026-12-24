@@ -10,6 +10,11 @@ export type Item = {
   allDay: boolean
   source: string
   busy: boolean
+  // For sync. `recurrence` is the original start of one repeat, unchanged when it moves.
+  recurrence: string
+  location: string
+  description: string
+  attendees: { address: string; name: string; status: string }[]
 }
 type Time = InstanceType<typeof ICAL.Time>
 type Event = InstanceType<typeof ICAL.Event>
@@ -77,7 +82,7 @@ export function occurrences(text: string, source: string, from: number, to: numb
   function eventZone(ev: Event) {
     return String(ev.component.getFirstProperty('dtstart')?.getParameter('tzid') || zone)
   }
-  function add(ev: Event, st: Time, en: Time) {
+  function add(ev: Event, st: Time, en: Time, recurrence = '') {
     if (ev.component.getFirstPropertyValue('status') === 'CANCELLED') return
     const start = instant(st, eventZone(ev)),
       end = instant(en, eventZone(ev))
@@ -87,8 +92,17 @@ export function occurrences(text: string, source: string, from: number, to: numb
         .filter(Boolean)
         .join(' · '),
     )
+    const attendees = ev.attendees.map((p) => ({
+      address: String(p.getFirstValue()),
+      name: String(p.getParameter('cn') || String(p.getFirstValue()).replace(/^mailto:/i, '')),
+      status: String(p.getParameter('partstat') || ''),
+    }))
     const item = {
       uid: ev.uid,
+      recurrence,
+      location: ev.location || '',
+      description: ev.description || '',
+      attendees,
       start,
       end,
       source,
@@ -110,10 +124,11 @@ export function occurrences(text: string, source: string, from: number, to: numb
     items.push(item)
   }
   for (const row of [...masters, ...standalone]) {
+    const moved = standalone.includes(row) && row.getFirstPropertyValue('recurrence-id')
     if (row.getFirstPropertyValue('status') === 'CANCELLED') continue
     const ev = new ICAL.Event(row)
     if (!ev.isRecurring()) {
-      add(ev, ev.startDate, ev.endDate)
+      add(ev, ev.startDate, ev.endDate, moved ? String(moved) : '')
       continue
     }
     const it = ev.iterator()
@@ -121,7 +136,7 @@ export function occurrences(text: string, source: string, from: number, to: numb
       if (++count > 30000) throw Error('Too many occurrences')
       if (Date.parse(instant(next, eventZone(ev))) >= to) break
       const info = ev.getOccurrenceDetails(next)
-      add(info.item, info.startDate, info.endDate)
+      add(info.item, info.startDate, info.endDate, instant(next, eventZone(ev)))
     }
     for (const ex of Object.values(ev.exceptions)) {
       if (
@@ -129,7 +144,7 @@ export function occurrences(text: string, source: string, from: number, to: numb
         Date.parse(instant(ex.recurrenceId, eventZone(ev))) >= to &&
         ex.component.getFirstPropertyValue('status') !== 'CANCELLED'
       )
-        add(ex, ex.startDate, ex.endDate)
+        add(ex, ex.startDate, ex.endDate, instant(ex.recurrenceId, eventZone(ev)))
     }
   }
   return items
