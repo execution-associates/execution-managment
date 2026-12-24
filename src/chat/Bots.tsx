@@ -42,7 +42,9 @@ export function BotsDialog({
     setBusy(true)
     setError('')
     try {
-      done?.(await api<T>('chat/bots', body))
+      // Kept apart: done?.(await …) would skip the request when there is no callback.
+      const result = await api<T>('chat/bots', body)
+      done?.(result)
       await Promise.all([load(), chat.sync()])
     } catch (e) {
       setError((e as Error).message)
