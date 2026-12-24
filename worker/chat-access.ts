@@ -5,8 +5,8 @@ import { HttpError } from './http'
 
 // Every query that returns chat content must use this rule with one bound scopeOf() value.
 // Record discussions follow the record itself, checked on every read. A member row there means "following".
-export const visible = `EXISTS(SELECT 1 FROM (SELECT ? AS who) WHERE c.kind='channel'
-  OR (c.kind IN ('private','dm') AND EXISTS(SELECT 1 FROM chat_members v
+export const visible = `EXISTS(SELECT 1 FROM (SELECT ? AS who) WHERE (c.kind='channel' AND json_extract(who,'$.bot') IS NULL)
+  OR (c.kind IN ('channel','private','dm') AND (c.kind='channel' OR json_extract(who,'$.openOnly') IS NULL) AND EXISTS(SELECT 1 FROM chat_members v
     WHERE v.conversation_id=c.id AND v.member_id=json_extract(who,'$.me')))
   OR (c.kind='record' AND CASE c.record_kind
     WHEN 'contact' THEN json_extract(who,'$.contacts') AND EXISTS(SELECT 1 FROM crm_contacts WHERE id=c.record_id)
@@ -14,15 +14,24 @@ export const visible = `EXISTS(SELECT 1 FROM (SELECT ? AS who) WHERE c.kind='cha
       OR (json_extract(who,'$.deals')='own' AND owner_id=json_extract(who,'$.me'))))
     WHEN 'project' THEN c.record_id IN (SELECT value FROM json_each(who,'$.projects'))
     ELSE 0 END))`
-function scope(member: Member, workspace: Workspace) {
+function scope(member: Member, workspace: Workspace, openOnly = false) {
   return JSON.stringify({
     me: member.id,
+    ...(openOnly ? { openOnly: 1 } : {}),
     contacts: canAccess(member, 'Contacts'),
     deals: !canAccess(member, 'Pipeline') ? 'none' : member.role === 'member' ? 'own' : 'all',
     projects: scopeWorkspace(workspace, member).projects.map((p) => p.id),
   })
 }
-export const scopeOf = (auth: AuthContext) => scope(auth.member, auth.state.workspace)
+// How a bot or a person's own agent takes part. People in the browser have none of this.
+export interface ChatAuth extends AuthContext {
+  chat?: { bot?: true; viaAi?: true; openOnly?: boolean; guard: { sql: string; params: (string | number)[] } }
+}
+export const scopeOf = (auth: ChatAuth) =>
+  auth.chat?.bot
+    ? JSON.stringify({ me: auth.member.id, bot: 1, contacts: false, deals: 'none', projects: [] })
+    : scope(auth.member, auth.state.workspace, auth.chat?.openOnly)
+export const guardOf = (auth: ChatAuth) => auth.chat?.guard ?? { sql: active, params: activeArgs(auth) }
 export async function visibleTo(env: Env, workspace: Workspace, conversationId: string, people: Member[]) {
   if (!people.length) return []
   const rows = await env.DB.batch(
@@ -59,7 +68,7 @@ export async function chatEnabled(env: Env) {
   return !!(await env.DB.prepare('SELECT enabled FROM chat_settings WHERE id=1').first<number>('enabled'))
 }
 // Hidden and nonexistent conversations give the same answer.
-export async function conversationFor(env: Env, auth: AuthContext, id: string) {
+export async function conversationFor(env: Env, auth: ChatAuth, id: string) {
   const row = await env.DB.prepare(
     `SELECT c.*, EXISTS(SELECT 1 FROM chat_members j WHERE j.conversation_id=c.id AND j.member_id=?) AS joined
      FROM chat_conversations c WHERE c.id=? AND ${visible}`,

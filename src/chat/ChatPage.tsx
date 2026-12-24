@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ArrowLeft, Hash, Lock, MessageSquareText, Plus, Search, WifiOff } from 'lucide-react'
+import { ArrowLeft, Bot, Hash, Lock, MessageSquareText, Plus, Search, WifiOff } from 'lucide-react'
 import type { PageProps } from '../model'
 import { api, Avatar } from '../ui'
 import type { ChatMessage, Conversation, ThreadSummary } from '../team-chat'
@@ -8,6 +8,7 @@ import { BrowseDialog, CreateDialog, DetailsDialog } from './dialogs'
 import { Attachments, Body, conversationTitle, dayOf, namesFor, timeOf } from './parts'
 import type { TeamChat } from './useTeamChat'
 import { AlertsButton } from './Alerts'
+import { BotsDialog } from './Bots'
 import { recordIcons } from './context'
 import './chat.css'
 
@@ -262,7 +263,7 @@ export default function ChatPage({
     return readRoute()
   })
   const [thread, setThread] = useState<{ id: string; conversation: string }>()
-  const [dialog, setDialog] = useState<'channel' | 'dm' | 'browse' | Meta>()
+  const [dialog, setDialog] = useState<'channel' | 'dm' | 'browse' | 'bots' | Meta>()
   const names = useMemo(() => namesFor(data.members), [data.members])
   const shared: Shared = sharedFrom(chat, page)
   const go = useCallback((path: string) => {
@@ -390,6 +391,11 @@ export default function ChatPage({
             </>
           )}
         </nav>
+        {me.role === 'admin' && (
+          <button className="tc-alerts" onClick={() => setDialog('bots')}>
+            <Bot size={15} /> Manage bots
+          </button>
+        )}
         <AlertsButton memberId={me.id} />
         {!chat.online && (
           <p className="tc-offline" role="status">
@@ -450,6 +456,7 @@ export default function ChatPage({
           create={() => setDialog('channel')}
         />
       )}
+      {dialog === 'bots' && <BotsDialog shared={shared} titles={titles} close={() => setDialog(undefined)} />}
       {typeof dialog === 'object' && (
         <DetailsDialog
           meta={dialog}

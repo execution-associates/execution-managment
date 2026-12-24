@@ -1,12 +1,11 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Download, FileText, FolderPlus, SmilePlus } from 'lucide-react'
-import type { Member } from '../model'
 import { Modal, sessionFetch } from '../ui'
 import { RecordChip } from './context'
 import { parseBody, quickEmoji, type ChatFile, type Conversation, type Inline } from '../team-chat'
 
 export type Names = (id: string, fallback?: string) => string
-export function namesFor(members: Member[]): Names {
+export function namesFor(members: { id: string; name: string }[]): Names {
   const map = new Map(members.map((m) => [m.id, m.name]))
   return (id, fallback) => map.get(id) ?? fallback ?? 'Former teammate'
 }

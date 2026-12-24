@@ -389,6 +389,68 @@ try {
   await row(admin, 'Is the copy final?').waitFor()
   assert.equal((await call(kim, 'chat/records', { kind: 'project', id: 'launch' })).status, 404)
 
+  // An alert service posts through a bot, live, and shows as one.
+  await admin.goto(url + '/#Chat')
+  await admin.reload()
+  await button(admin, 'Manage bots').click()
+  await admin.getByLabel('New bot name').fill('Watchtower')
+  await button(admin, 'Add bot').click()
+  await admin.getByRole('region', { name: 'Watchtower' }).waitFor()
+  await button(admin, 'Close').click()
+  await button(admin, 'Conversation details').click()
+  await button(admin, 'Close').click()
+  await sam.goto(url + '/#Chat')
+  await sam.reload()
+  await button(sam, 'Browse or create channels').click()
+  await button(sam, 'Create a channel').click()
+  await sam.getByLabel('Name', { exact: true }).fill('alerts')
+  await sam.getByRole('checkbox', { name: 'Watchtower (bot)' }).check()
+  await sam.getByRole('checkbox', { name: 'Ada Admin' }).check()
+  await button(sam, 'Create channel').click()
+  await sam.getByRole('heading', { name: 'alerts' }).first().waitFor()
+  await admin.locator('.tc-side').getByRole('button', { name: 'alerts', exact: true }).waitFor()
+  await button(admin, 'Manage bots').click()
+  await button(admin, 'Create posting address').click()
+  const address = await admin.locator('.tc-secret code').innerText()
+  await shoot(admin, 'bots')
+  const posted = await fetch(address, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: 'Website is back up' }),
+  })
+  assert.equal(await posted.text(), 'ok')
+  await row(sam, 'Website is back up').getByText('Bot', { exact: true }).waitFor()
+  await button(admin, 'Create MCP key').click()
+  await admin.locator('.tc-secret').getByText('MCP key').waitFor()
+  const botKey = await admin.locator('.tc-secret code').innerText()
+  const rpc = await fetch(url + '/mcp', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + botKey },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'chat_list', arguments: {} },
+    }),
+  })
+  const [alerts] = JSON.parse((await rpc.json()).result.content[0].text)
+  assert.equal(alerts.name, 'alerts')
+  await fetch(url + '/mcp', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + botKey },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: {
+        name: 'chat_post',
+        arguments: { conversationId: alerts.id, text: 'Checked by the bot @Sam Rivers' },
+      },
+    }),
+  })
+  await row(sam, 'Checked by the bot').getByText('@Sam Rivers').waitFor()
+  await button(admin, 'Close').click()
+
   // Suspending someone ends their access immediately.
   const { data: now } = await call(admin, 'workspace')
   now.workspace.members.find((m) => m.id === 'kim').active = false

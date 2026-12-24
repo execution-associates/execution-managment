@@ -53,6 +53,7 @@ export interface ThreadSummary {
 export interface ChatSync {
   // The workspace revision. A browser with an older copy reloads names, projects and tasks.
   revision: number
+  bots: { id: string; name: string }[]
   cursor: number
   conversations: Conversation[]
   threadUnread: number

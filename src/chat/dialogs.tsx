@@ -1,15 +1,15 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import type { Member } from '../model'
 import { api, Avatar, Field, FormActions, Modal } from '../ui'
 import { channelName, limits, type Conversation, type NotifyLevel } from '../team-chat'
 import type { Meta, Shared } from './Conversation'
 
+const botPeople = ({ chat }: Shared) => chat.bots.map((b) => ({ id: b.id, name: b.name + ' (bot)' }))
 export function PeoplePicker({
   people,
   chosen,
   choose,
 }: {
-  people: Member[]
+  people: { id: string; name: string }[]
   chosen: string[]
   choose: (ids: string[]) => void
 }) {
@@ -64,7 +64,7 @@ export function CreateDialog({
   const [chosen, choose] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const people = shared.members.filter((m) => m.active && m.id !== shared.me.id)
+  const people = [...shared.members.filter((m) => m.id !== shared.me.id), ...botPeople(shared)]
   async function submit(e: FormEvent) {
     e.preventDefault()
     setBusy(true)
@@ -305,7 +305,7 @@ export function DetailsDialog({
           (adding ? (
             <>
               <PeoplePicker
-                people={members.filter((m) => m.active && !here.includes(m.id))}
+                people={[...members, ...botPeople(shared)].filter((m) => !here.includes(m.id))}
                 chosen={adding}
                 choose={setAdding}
               />

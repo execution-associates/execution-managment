@@ -833,3 +833,42 @@ button.tc-chip:hover {
 .tc-composer textarea:focus-visible {
   outline: none !important;
 }
+.tc-bot {
+  display: grid;
+  gap: 9px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+}
+.tc-bot > div:first-child {
+  display: grid;
+}
+.tc-bot select {
+  width: auto;
+  max-width: 220px;
+  padding: 4px 8px;
+}
+.tc-secret {
+  display: grid;
+  gap: 8px;
+  padding: 13px 15px;
+  border: 1px solid var(--accent-line);
+  border-radius: 11px;
+  background: var(--accent-bg);
+  justify-items: start;
+}
+.tc-secret code {
+  overflow-wrap: anywhere;
+  font: 13px var(--mono);
+}
+.tc-new-bot {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 10px;
+  align-items: end;
+}
+@media (max-width: 780px) {
+  .tc-new-bot {
+    grid-template-columns: 1fr;
+  }
+}

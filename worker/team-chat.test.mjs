@@ -11,6 +11,7 @@ import { pruneFiles } from './files'
 import { pruneChat } from './chat-files'
 import { emailMissedChat, recipients } from './chat-notify'
 import { requireWorkspace } from './platform'
+import { dispatchAutomation, enqueueAutomation } from './automation'
 
 const origin = 'https://crm.example'
 const person = (id, role = 'member') => ({
@@ -626,6 +627,241 @@ describe('alerts', () => {
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+})
+
+describe('bots and agents', () => {
+  const rpc = async (key, method, params) => {
+    const response = await app.fetch(
+      new Request(origin + '/mcp', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+      }),
+      env,
+    )
+    if (response.status !== 200) return { status: response.status }
+    return (await response.json()).result ?? { status: 'refused' }
+  }
+  const tools = async (key) => (await rpc(key, 'tools/list')).tools?.map((t) => t.name)
+  const use = async (key, name, args = {}) => {
+    const result = await rpc(key, 'tools/call', { name, arguments: args })
+    if (!result.content) return result
+    return JSON.parse(result.content[0].text)
+  }
+  const bot = async (name = 'Herald', ownerId = 'alice') => {
+    const { id } = await as('administrator', 'bots', { action: 'create', name, ownerId })
+    const { token } = await as('administrator', 'bots', { action: 'key', id })
+    return { id, key: token }
+  }
+  const hook = (path, body, type = 'application/json') =>
+    app.fetch(new Request(origin + path, { method: 'POST', headers: { 'Content-Type': type }, body }), env)
+  const all = ['chat_list', 'chat_read', 'chat_search', 'chat_post', 'chat_wait']
+
+  it('confines a bot to conversations it was added to', async () => {
+    const { id, key } = await bot()
+    for (const who of ['alice', 'mia']) {
+      await expect(as(who, 'bots')).rejects.toMatchObject({ status: 403 })
+      await expect(as(who, 'bots', { action: 'key', id })).rejects.toMatchObject({ status: 403 })
+    }
+    expect(await tools(key)).toEqual(all)
+    const open = await make('alice', 'channel', 'open')
+    const message = await say('alice', open, 'zebra')
+    expect(await use(key, 'chat_list')).toEqual([])
+    expect(await use(key, 'chat_search', { q: 'zebra' })).toEqual({ messages: [] })
+    for (const args of [{ conversationId: open }, { conversationId: open, threadId: message.id }])
+      expect(await use(key, 'chat_read', args)).toHaveProperty('error')
+    expect(await use(key, 'chat_post', { conversationId: open, text: 'hi' })).toHaveProperty('error')
+    // A mention does not let it in. An invitation does.
+    await say('alice', open, 'hello <@' + id + '>')
+    expect(await use(key, 'chat_list')).toEqual([])
+    await as('alice', 'conversations/' + open, { action: 'invite', members: [id] })
+    const { cursor } = await use(key, 'chat_wait')
+    await say('alice', open, 'ping <@' + id + '>')
+    const heard = await use(key, 'chat_wait', { since: cursor, seconds: 1 })
+    expect(heard.messages).toMatchObject([{ text: 'ping @Herald', from: 'Alice', mentionsYou: true }])
+    const posted = await use(key, 'chat_post', {
+      conversationId: open,
+      text: 'done @Bob',
+      threadId: heard.messages[0].id,
+    })
+    expect(posted).toMatchObject({ from: 'Herald', bot: true, threadId: heard.messages[0].id })
+    expect((await listed('bob', open)).id).toBe(open)
+    // It never hears itself, and record references carry no names.
+    expect((await use(key, 'chat_wait', { since: heard.cursor, seconds: 0 })).messages).toEqual([])
+    await say('alice', open, 'about <contact:c1>')
+    expect((await use(key, 'chat_read', { conversationId: open })).messages.at(-1)).toMatchObject({
+      records: ['contact:c1'],
+    })
+    expect((await as('alice', `messages/${heard.messages[0].id}/thread`)).replies[0].author).toMatchObject({
+      kind: 'bot',
+      name: 'Herald',
+    })
+  })
+  it('stops a bot when it is turned off, its key is replaced, chat is off or its owner leaves', async () => {
+    const { id, key } = await bot()
+    const { token } = await as('administrator', 'bots', { action: 'key', id })
+    expect(await tools(key)).toBeUndefined()
+    expect(await tools(token)).toEqual(all)
+    await as('administrator', 'settings', { enabled: false })
+    expect(await tools(token)).toBeUndefined()
+    await as('administrator', 'settings', { enabled: true })
+    await as('administrator', 'bots', { action: 'disable', id })
+    expect(await tools(token)).toBeUndefined()
+    await as('administrator', 'bots', { action: 'enable', id })
+    expect(await tools(token)).toBeUndefined()
+    const next = await as('administrator', 'bots', { action: 'key', id })
+    expect(await tools(next.token)).toEqual(all)
+    await suspend('alice')
+    expect(await tools(next.token)).toBeUndefined()
+  })
+  it('stops bots from answering each other forever', async () => {
+    const one = await bot('One')
+    const two = await bot('Two')
+    const room = await make('alice', 'channel', 'loop', [one.id, two.id])
+    const fill = (count, author, at) =>
+      env.DB.prepare(
+        `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?)
+         INSERT INTO chat_messages(id,write_id,conversation_id,author_kind,author_id,author_name,body,created_at)
+         SELECT ?||i||?,'w',?,'bot',?,'x','x',? FROM n`,
+      )
+        .bind(count, author, at, room, author, at)
+        .run()
+    await fill(20, one.id, Date.now() - 600_000)
+    expect(await use(one.key, 'chat_post', { conversationId: room, text: 'alone is fine' })).toHaveProperty(
+      'id',
+    )
+    await fill(10, two.id, Date.now() - 500_000)
+    expect(await use(one.key, 'chat_post', { conversationId: room, text: 'again' })).toMatchObject({
+      error: expect.stringMatching(/30 messages/),
+    })
+    await say('alice', room, 'enough')
+    expect(await use(one.key, 'chat_post', { conversationId: room, text: 'ok' })).toHaveProperty('id')
+    await fill(19, one.id, Date.now())
+    expect(await use(one.key, 'chat_post', { conversationId: room, text: 'fast' })).toMatchObject({
+      error: expect.stringMatching(/20 messages/),
+    })
+  })
+  it('gives personal agents chat only when granted, marks their posts and guards private conversations', async () => {
+    const access = async (who, path, body) => {
+      const response = await app.fetch(
+        new Request(origin + '/api/mcp-access' + path, {
+          method: body ? 'POST' : 'GET',
+          headers: { cookie: 'execution_session=' + token(who), 'Content-Type': 'application/json' },
+          body: body && JSON.stringify(body),
+        }),
+        env,
+      )
+      return response.json()
+    }
+    for (const who of ['administrator', 'mia', 'alice'])
+      expect((await access(who, '')).defaults.filter((t) => t.startsWith('chat_'))).toEqual([])
+    const grant = async (grants) => {
+      const { version } = await access('administrator', '?member=alice')
+      expect(await access('administrator', '?member=alice', { action: 'grant', grants, version })).toEqual({
+        ok: true,
+      })
+      const mine = await access('alice', '')
+      return (await access('alice', '', { action: 'issue', version: mine.version })).token
+    }
+    const secret = await make('alice', 'private', 'secret', ['bob'])
+    await say('bob', secret, 'zebra')
+    const open = await make('alice', 'channel', 'open')
+    let key = await grant([...all])
+    expect((await tools(key)).toSorted()).toEqual(all.toSorted())
+    expect((await use(key, 'chat_list')).map((c) => c.name).toSorted()).toEqual(['general', 'open'])
+    expect(await use(key, 'chat_search', { q: 'zebra' })).toEqual({ messages: [] })
+    expect(await use(key, 'chat_read', { conversationId: secret })).toHaveProperty('error')
+    expect(await use(key, 'chat_post', { conversationId: secret, text: 'x' })).toHaveProperty('error')
+    expect(await use(key, 'chat_post', { conversationId: open, text: 'report' })).toMatchObject({
+      from: 'Alice',
+      viaAi: true,
+    })
+    expect((await read('bob', open)).messages[0]).toMatchObject({
+      viaAi: true,
+      author: { id: 'alice', kind: 'member' },
+    })
+    key = await grant([...all, 'chat_private'])
+    expect((await tools(key)).toSorted()).toEqual(all.toSorted())
+    expect((await use(key, 'chat_search', { q: 'zebra' })).messages).toHaveLength(1)
+    await as('bob', 'conversations/' + secret, { action: 'leave' })
+    const { id: carols } = await as('carol', 'conversations', { kind: 'private', name: 'other' })
+    expect(await use(key, 'chat_read', { conversationId: carols })).toHaveProperty('error')
+  })
+  it('delivers the CRM’s own workflow alerts without a network call', async () => {
+    const { id } = await bot('Deals')
+    const sales = await make('administrator', 'channel', 'sales', [id])
+    const { path } = await as('administrator', 'bots', { action: 'hook', id, conversationId: sales })
+    const outside = vi.fn()
+    vi.stubGlobal('fetch', outside)
+    try {
+      Object.assign(env, {
+        PUBLIC_URL: origin,
+        AUTOMATION_SEND_ENABLED: 'true',
+        AUTOMATION_MATTERMOST_ORIGIN: origin,
+        AUTOMATION_MATTERMOST_WEBHOOK_URL: origin + path,
+      })
+      const rule = {
+        id: 'r1',
+        name: 'New project',
+        trigger: 'project.created',
+        stageId: '',
+        channel: 'chat',
+        provider: 'mattermost',
+        subject: '',
+        body: 'New project started',
+        delayMinutes: 0,
+        enabled: true,
+      }
+      const { workspace } = await requireWorkspace(env)
+      const ws = {
+        ...workspace,
+        rules: [rule],
+        projects: [{ id: 'p1', name: 'Dock', dealId: '', ownerId: 'alice', due: '', description: '' }],
+      }
+      await enqueueAutomation(env, ws, {
+        id: 'project:p1:1',
+        trigger: 'project.created',
+        contactId: '',
+        projectId: 'p1',
+        projectName: 'Dock',
+      })
+      expect(await dispatchAutomation(env, ws)).toMatchObject({ accepted: 1 })
+      expect((await read('administrator', sales)).messages).toMatchObject([
+        { body: 'New project started', author: { name: 'Deals' } },
+      ])
+      expect(outside).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+  it('accepts Slack and Mattermost style posts at a secret address', async () => {
+    const { id } = await bot('Monitor')
+    const ops = await make('administrator', 'channel', 'ops')
+    await expect(
+      as('administrator', 'bots', { action: 'hook', id, conversationId: ops }),
+    ).rejects.toMatchObject({ status: 400 })
+    await as('administrator', 'conversations/' + ops, { action: 'invite', members: [id] })
+    const { path } = await as('administrator', 'bots', { action: 'hook', id, conversationId: ops })
+    const first = await hook(path, JSON.stringify({ text: 'Site <https://x.co|x.co> is down &amp; out' }))
+    expect([first.status, await first.text()]).toEqual([200, 'ok'])
+    const form =
+      'payload=' + encodeURIComponent(JSON.stringify({ attachments: [{ title: 'Deal won', text: '$500' }] }))
+    expect((await hook(path, form, 'application/x-www-form-urlencoded')).status).toBe(200)
+    expect((await read('administrator', ops)).messages.map((m) => m.body)).toEqual([
+      'Site x.co (https://x.co) is down & out',
+      'Deal won\n$500',
+    ])
+    for (const bad of ['{}', 'nope', '{"text":5}']) expect((await hook(path, bad)).status).toBe(400)
+    expect((await hook('/hooks/' + 'z'.repeat(43), '{"text":"x"}')).status).toBe(404)
+    await env.DB.prepare('UPDATE chat_messages SET created_at=?').bind(Date.now()).run()
+    for (let i = 0; i < 18; i++) expect((await hook(path, '{"text":"x"}')).status).toBe(200)
+    const slow = await hook(path, '{"text":"x"}')
+    expect([slow.status, slow.headers.get('Retry-After')]).toEqual([429, '60'])
+    await as('administrator', 'conversations/' + ops, { action: 'remove', member: id })
+    await env.DB.prepare('UPDATE chat_messages SET created_at=0').run()
+    expect((await hook(path, '{"text":"x"}')).status).toBe(404)
+    expect(await status(null, 'bots')).toBe(401)
   })
 })
 

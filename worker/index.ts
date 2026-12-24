@@ -44,7 +44,7 @@ import { fileSharing } from './file-sharing'
 import { signatures, signatureJobs } from './signatures'
 import { publicSign } from './sign'
 import { uploadRoute } from './file-uploads'
-import { chatRoute } from './team-chat'
+import { chatRoute, hookRoute } from './team-chat'
 import { pruneChat } from './chat-files'
 import { emailMissedChat } from './chat-notify'
 import { adoptFiles } from './file-adopt'
@@ -378,7 +378,9 @@ export default {
           },
         })
       }
-      if (pathname === '/mcp') return await handleMcp(request, env)
+      const hook = pathname.match(/^\/hooks\/([\w-]{43})$/)
+      if (hook) return await hookRoute(request, env, hook[1], _context && ((work) => _context.waitUntil(work)))
+      if (pathname === '/mcp') return await handleMcp(request, env, _context)
       if (pathname === '/api' || pathname.startsWith('/api/'))
         return await api(request, env, pathname, _context)
       return env.ASSETS ? await env.ASSETS.fetch(request) : new Response('Not found', { status: 404 })

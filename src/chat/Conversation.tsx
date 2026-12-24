@@ -49,7 +49,7 @@ export function sharedFrom(chat: TeamChat, page: PageProps): Shared {
     chat,
     me,
     members: data.members.filter((m) => m.active),
-    names: namesFor(data.members),
+    names: namesFor([...data.members, ...chat.bots]),
     canSave: me.role === 'admin' || me.access.includes('Files'),
     notify,
   }
@@ -347,7 +347,10 @@ export function ConversationView({
     }
   }, [unread, atEnd, lastSeq, path, chat.sync])
 
-  const people = useMemo(() => mentionable(members, me.id), [members, me.id])
+  const people = useMemo(
+    () => [...mentionable(members, me.id), ...chat.bots.filter((b) => summary?.members.includes(b.id))],
+    [members, me.id, chat.bots, summary?.members],
+  )
   const tools: MessageTools = {
     me: me.id,
     admin: me.role === 'admin',
@@ -554,6 +557,7 @@ export function ThreadPanel({
       }),
     [chat.subscribe, load, update],
   )
+  const summary = chat.conversations.find((c) => c.id === page?.root.conversationId)
   const sent = useCallback(
     (message: ChatMessage) => {
       update(message)
@@ -588,7 +592,10 @@ export function ThreadPanel({
       window.removeEventListener('focus', mark)
     }
   }, [lastSeq, following, path, chat.sync])
-  const people = useMemo(() => mentionable(members, me.id), [members, me.id])
+  const people = useMemo(
+    () => [...mentionable(members, me.id), ...chat.bots.filter((b) => summary?.members.includes(b.id))],
+    [members, me.id, chat.bots, summary?.members],
+  )
   const tools: MessageTools = {
     me: me.id,
     admin: me.role === 'admin',
@@ -665,7 +672,7 @@ export function ThreadPanel({
           draftKey={'crm-chat-draft:' + me.id + ':thread:' + page.root.id}
           placeholder="Reply in thread"
           people={people}
-          members={chat.conversations.find((c) => c.id === page.root.conversationId)?.members ?? []}
+          members={summary?.members ?? []}
           shareLabel={'Also send to ' + (title.startsWith('#') ? 'channel' : 'conversation')}
           send={(message) => {
             pinned.current = true

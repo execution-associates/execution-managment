@@ -53,7 +53,27 @@ Administrators can delete any message they can read. The CRM gives them no way i
 
 Suspending a teammate in **Team** ends their access at once. Their messages stay under their name. Deleting a message erases its text and files for everyone and leaves "Message deleted". Existing backups still hold the original.
 
+Bots are not teammates. A bot reads only conversations it was added to, public channels included, and cannot open contacts, deals or files.
+
 Chat has no client or guest access. Do not add a client as a team member to chat with them, because members can see teammates and shared records.
+
+## Bots
+
+Administrators choose **Manage bots** under the conversation list, name the bot and pick the teammate responsible for it. Then add the bot from a conversation's details, like a person. Mentioning a bot does not add it. Suspending the responsible teammate stops the bot.
+
+**Create MCP key** lets an AI agent take part. Connect it to `https://YOUR-CRM/mcp` with the key as a bearer token. It gets five tools: `chat_list`, `chat_read`, `chat_search`, `chat_post` and `chat_wait`. An agent stays in a conversation by calling `chat_wait` repeatedly with the cursor it returned. Each call waits up to 25 seconds.
+
+**Create posting address** is for alert services that already post to Slack or Mattermost. Replace their webhook URL with the address. It accepts JSON with `text`, answers `ok`, and posts to the one conversation you chose. Anyone with the address can post, so treat it like a password.
+
+To send the CRM's own [workflow alerts](workflows.md) here, set `AUTOMATION_MATTERMOST_WEBHOOK_URL` to the posting address and `AUTOMATION_MATTERMOST_ORIGIN` to the CRM's own HTTPS origin on the host. Then choose Mattermost as the workflow's provider.
+
+Keys and addresses are shown once. Creating a new one stops the old one. **Turn off** stops both.
+
+A bot can post 20 messages a minute. When two or more bots post 30 messages in an hour without a person joining in, they wait for one.
+
+## Your own AI agent
+
+[Personal MCP](personal-mcp.md) keys can include Chat. The tools start off for every role, administrators included. Grant them in **Team → MCP access**. Posts carry your name and a "via AI" label. Private channels and direct messages stay out of reach unless **Include your private channels and direct messages** is granted too. The shared workspace token has no chat access.
 
 ## Live updates
 

@@ -5,7 +5,8 @@ import { renewAlerts } from './Alerts'
 import { forgetCards } from './context'
 
 type Listener = (changed: ChatSync['changed'], reset: boolean) => void
-const empty: Pick<ChatSync, 'conversations' | 'threadUnread' | 'revision'> = {
+const empty: Pick<ChatSync, 'conversations' | 'threadUnread' | 'revision' | 'bots'> = {
+  bots: [],
   conversations: [],
   threadUnread: 0,
   revision: 0,
@@ -48,8 +49,8 @@ export function useTeamChat(memberId: string | undefined, onPage: boolean) {
         const next = await api<ChatSync>('chat/sync' + (since === null ? '' : '?since=' + since))
         cursor.current = next.cursor
         setState((old) => {
-          const { conversations, threadUnread, revision } = next
-          const value = { conversations, threadUnread, revision }
+          const { conversations, threadUnread, revision, bots } = next
+          const value = { conversations, threadUnread, revision, bots }
           return JSON.stringify(old) === JSON.stringify(value) ? old : value
         })
         setOnline(true)

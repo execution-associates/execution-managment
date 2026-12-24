@@ -16,12 +16,15 @@ import {
   activeArgs,
   chatEnabled,
   conversationFor,
+  guardOf,
   missing,
   scopeOf,
   signal,
   visible,
   visibleTo,
+  type ChatAuth,
 } from './chat-access'
+import { activeBots, botsRoute, checkBotPace, hookBot, hookText, TooManyPosts } from './chat-bots'
 import { attachFiles, chatFile, readyFiles, removeFiles, uploadChatFile } from './chat-files'
 import { liveRoute } from './chat-live'
 import { announce } from './chat-notify'
@@ -154,6 +157,7 @@ async function sync(env: Env, auth: AuthContext, since: number | null) {
     since !== null && (changed.length > 200 || since > cursor || (oldest > 0 && since + 1 < oldest))
   const result: ChatSync = {
     revision: auth.state.revision,
+    bots: await activeBots(env),
     cursor,
     conversations: list.map((row): Conversation => ({
       id: row.id,
@@ -203,8 +207,11 @@ async function browse(env: Env, auth: AuthContext) {
   })
 }
 
-function staff(auth: AuthContext, ids: unknown, max: number = limits.people) {
-  const active = new Set(auth.state.workspace.members.filter((m) => m.active).map((m) => m.id))
+async function invited(env: Env, auth: AuthContext, ids: unknown, max: number = limits.people) {
+  const active = new Set([
+    ...auth.state.workspace.members.filter((m) => m.active).map((m) => m.id),
+    ...(await activeBots(env)).map((b) => b.id),
+  ])
   if (!Array.isArray(ids) || ids.length > max || ids.some((id) => !active.has(id)))
     throw new HttpError(400, 'Choose up to ' + max + ' active teammates.')
   return [...new Set(ids as string[])]
@@ -231,12 +238,12 @@ async function createConversation(request: Request, env: Env, auth: AuthContext)
     key: string | null = null
   let people: string[]
   if (kind === 'dm') {
-    people = [...new Set([member.id, ...staff(auth, body.members)])].sort()
+    people = [...new Set([member.id, ...(await invited(env, auth, body.members))])].sort()
     key = 'dm:' + people.join(',')
   } else if (kind === 'channel' || kind === 'private') {
     name = cleanName(body.name)
     topic = cleanTopic(body.topic)
-    people = [...new Set([member.id, ...staff(auth, body.members ?? [])])]
+    people = [...new Set([member.id, ...(await invited(env, auth, body.members ?? []))])]
     if (kind === 'channel') key = 'name:' + name
   } else throw new HttpError(400, 'Choose a channel, private channel or direct message.')
   const now = Date.now()
@@ -284,7 +291,7 @@ async function changeConversation(request: Request, env: Env, auth: AuthContext,
       break
     case 'invite':
       if (!channel) throw refuse()
-      await join(staff(auth, body.members, 100)).run()
+      await join(await invited(env, auth, body.members, 100)).run()
       break
     case 'leave':
     case 'remove': {
@@ -372,7 +379,7 @@ async function changeConversation(request: Request, env: Env, auth: AuthContext,
   return json({ ok: true })
 }
 
-async function listMessages(env: Env, auth: AuthContext, id: string, query: URLSearchParams) {
+export async function listMessages(env: Env, auth: ChatAuth, id: string, query: URLSearchParams) {
   const c = await conversationFor(env, auth, id)
   const number = (key: string) => {
     const value = query.get(key)
@@ -420,7 +427,7 @@ async function listMessages(env: Env, auth: AuthContext, id: string, query: URLS
           .bind(c.id)
           .first<string>('title')
       : ''
-  return json({
+  return {
     conversation: {
       id: c.id,
       kind: c.kind,
@@ -433,10 +440,10 @@ async function listMessages(env: Env, auth: AuthContext, id: string, query: URLS
     messages: await hydrate(env, rows),
     older,
     newer,
-  })
+  }
 }
 
-async function messageRow(env: Env, auth: AuthContext, id: string) {
+async function messageRow(env: Env, auth: ChatAuth, id: string) {
   const row = await env.DB.prepare(
     `SELECT ${messageFields},c.kind,c.archived_at ${from} WHERE m.id=? AND ${visible}`,
   )
@@ -446,14 +453,13 @@ async function messageRow(env: Env, auth: AuthContext, id: string) {
   return row
 }
 
-async function send(
-  request: Request,
+export async function post(
   env: Env,
-  auth: AuthContext,
+  auth: ChatAuth,
   conversationId: string,
+  input: Record<string, unknown>,
   later?: (work: Promise<unknown>) => void,
-) {
-  const input = await readJsonObject(request, 64_000)
+): Promise<ChatMessage> {
   const { member } = auth
   const body = typeof input.body === 'string' ? input.body.replace(/\r\n?/g, '\n').trim() : ''
   const files = input.files ?? []
@@ -472,6 +478,8 @@ async function send(
   const parent = input.parentId as string | undefined
   const id = input.id
   const c = await conversationFor(env, auth, conversationId)
+  if (auth.chat?.bot) await checkBotPace(env, member.id, c.id)
+  const gate = guardOf(auth)
   const inChannel = !parent || input.inChannel === true
   const writeId = crypto.randomUUID()
   const now = Date.now()
@@ -486,8 +494,8 @@ async function send(
   )
   const [saved] = await env.DB.batch([
     env.DB.prepare(
-      `INSERT INTO chat_messages(id,write_id,conversation_id,parent_id,in_channel,author_id,author_name,body,created_at)
-       SELECT ?,?,?,?,?,?,?,?,? WHERE ${active}
+      `INSERT INTO chat_messages(id,write_id,conversation_id,parent_id,in_channel,author_kind,via_ai,author_id,author_name,body,created_at)
+       SELECT ?,?,?,?,?,?,?,?,?,?,? WHERE ${gate.sql}
        AND EXISTS(SELECT 1 FROM chat_conversations c WHERE c.id=? AND c.archived_at IS NULL AND ${visible})
        AND (? IS NULL OR EXISTS(SELECT 1 FROM chat_messages WHERE id=? AND conversation_id=? AND parent_id IS NULL))
        AND ${ready.sql} ON CONFLICT(id) DO NOTHING`,
@@ -497,11 +505,13 @@ async function send(
       conversationId,
       parent ?? null,
       +inChannel,
+      auth.chat?.bot ? 'bot' : 'member',
+      +!!auth.chat?.viaAi,
       member.id,
       member.name,
       body,
       now,
-      ...activeArgs(auth),
+      ...gate.params,
       conversationId,
       scopeOf(auth),
       parent ?? null,
@@ -521,7 +531,15 @@ async function send(
       `INSERT INTO chat_mentions(message_id,member_id,conversation_id,seq)
        SELECT m.id,p.value,m.conversation_id,m.seq FROM chat_messages m,json_each(?) p WHERE m.id=? AND m.write_id=?
        AND (p.value='*' OR EXISTS(SELECT 1 FROM chat_members WHERE conversation_id=m.conversation_id AND member_id=p.value))`,
-    ).bind(JSON.stringify([...people, ...(mentioned.everyone ? ['*'] : [])]), ...mark),
+    ).bind(
+      JSON.stringify([
+        ...people,
+        // A mention never adds a bot. Someone inside has to invite it.
+        ...mentioned.people.filter((p) => p.startsWith('bot-')),
+        ...(mentioned.everyone ? ['*'] : []),
+      ]),
+      ...mark,
+    ),
     ...(parent
       ? [
           env.DB.prepare(
@@ -576,7 +594,7 @@ async function send(
       later,
     ).catch(() => console.error('Chat alert failed.'))
   }
-  return json({ message }, 201)
+  return message
 }
 function changes(
   env: Env,
@@ -664,7 +682,7 @@ async function react(request: Request, env: Env, auth: AuthContext, id: string) 
   return json({ message })
 }
 
-async function thread(env: Env, auth: AuthContext, id: string) {
+export async function threadMessages(env: Env, auth: ChatAuth, id: string) {
   let root = await messageRow(env, auth, id)
   // A link to a reply opens its thread.
   if (root.parent_id) root = await messageRow(env, auth, root.parent_id)
@@ -682,7 +700,7 @@ async function thread(env: Env, auth: AuthContext, id: string) {
     ...(replies.results as unknown as MessageRow[]).reverse(),
   ])
   const mine = state.results[0]
-  return json({ root: first, replies: rest, following: !!mine?.following, readSeq: mine?.read_seq ?? 0 })
+  return { root: first, replies: rest, following: !!mine?.following, readSeq: mine?.read_seq ?? 0 }
 }
 async function listThreads(env: Env, auth: AuthContext) {
   const me = auth.member.id
@@ -723,7 +741,7 @@ async function threadState(request: Request, env: Env, auth: AuthContext, id: st
   return json({ ok: true })
 }
 
-async function search(env: Env, auth: AuthContext, query: URLSearchParams) {
+export async function searchMessages(env: Env, auth: ChatAuth, query: URLSearchParams) {
   // SQLite lower() only folds ASCII, so fold the same letters here.
   const terms = (query.get('q') ?? '')
     .replace(/[A-Z]/g, (letter) => letter.toLowerCase())
@@ -735,7 +753,7 @@ async function search(env: Env, auth: AuthContext, query: URLSearchParams) {
   if (terms.length > 8 || terms.join(' ').length > 200) throw new HttpError(400, 'Use a shorter search.')
   if ((author && !identifier(author)) || (inside && !uuid(inside)) || (before && !/^\d{1,15}$/.test(before)))
     throw new HttpError(400, 'Invalid search filter.')
-  if (!terms.length && !author) return json({ messages: [], more: false })
+  if (!terms.length && !author) return { messages: [], more: false }
   const { results } = await env.DB.prepare(
     `SELECT ${messageFields},c.kind AS conversation_kind ${from} WHERE ${visible} AND m.deleted_at IS NULL
      ${terms
@@ -755,7 +773,7 @@ async function search(env: Env, auth: AuthContext, query: URLSearchParams) {
       ...(before ? [Number(before)] : []),
     )
     .all<MessageRow>()
-  return json({ messages: await hydrate(env, results.slice(0, 30)), more: results.length > 30 })
+  return { messages: await hydrate(env, results.slice(0, 30)), more: results.length > 30 }
 }
 
 async function settings(request: Request, env: Env, auth: AuthContext) {
@@ -791,6 +809,7 @@ export async function chatRoute(
   if (path === 'settings') return settings(request, env, auth)
   if (!(await chatEnabled(env))) throw new HttpError(403, 'Chat is off for this workspace.')
   const { method } = request
+  const later = ctx && ((work: Promise<unknown>) => ctx.waitUntil(work))
   const only = (...allowed: string[]) => {
     if (!allowed.includes(method)) throw new HttpError(405, 'Use ' + allowed.join(' or ') + '.')
   }
@@ -811,8 +830,9 @@ export async function chatRoute(
   }
   if (path === 'search') {
     only('GET')
-    return search(env, auth, query)
+    return json(await searchMessages(env, auth, query))
   }
+  if (path === 'bots') return botsRoute(request, env, auth)
   if (path === 'device') return deviceRoute(request, env, auth, 'chat_devices')
   if (path === 'cards') {
     only('POST')
@@ -837,8 +857,8 @@ export async function chatRoute(
     if (part === 'messages') {
       only('GET', 'POST')
       return method === 'GET'
-        ? listMessages(env, auth, id, query)
-        : send(request, env, auth, id, ctx && ((work) => ctx.waitUntil(work)))
+        ? json(await listMessages(env, auth, id, query))
+        : json({ message: await post(env, auth, id, await readJsonObject(request, 64_000), later) }, 201)
     }
     if (part === 'files') {
       only('POST')
@@ -856,8 +876,58 @@ export async function chatRoute(
     }
     if (part === 'thread') {
       only('GET', 'POST')
-      return method === 'GET' ? thread(env, auth, id) : threadState(request, env, auth, id)
+      return method === 'GET'
+        ? json(await threadMessages(env, auth, id))
+        : threadState(request, env, auth, id)
     }
   }
   throw missing()
+}
+
+// New messages from others, by position. Used by agents that wait for work.
+export async function messagesAfter(env: Env, auth: ChatAuth, since: number | null) {
+  const [last, rows] = await env.DB.batch<Record<string, unknown>>([
+    env.DB.prepare('SELECT coalesce(max(seq),0) AS n FROM chat_messages'),
+    env.DB.prepare(
+      `SELECT ${messageFields} ${from} WHERE m.seq>? AND m.author_id<>? AND m.deleted_at IS NULL AND ${visible}
+       ORDER BY m.seq LIMIT 50`,
+    ).bind(since ?? Number.MAX_SAFE_INTEGER, auth.member.id, scopeOf(auth)),
+  ])
+  const messages = rows.results as unknown as MessageRow[]
+  // A full page may have more behind it, so continue from its end.
+  const cursor = messages.length === 50 ? messages[49].seq : Number(last.results[0].n)
+  return { cursor, messages: await hydrate(env, messages) }
+}
+
+// The posting address for alert services. The secret in the path is the only credential.
+export async function hookRoute(
+  request: Request,
+  env: Env,
+  token: string,
+  later?: (work: Promise<unknown>) => void,
+) {
+  const reply = (status: number, text: string, headers?: HeadersInit) =>
+    new Response(text, {
+      status,
+      headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', ...headers },
+    })
+  if (request.method !== 'POST') return reply(405, 'Use POST.', { Allow: 'POST' })
+  try {
+    await postToHook(env, token, await hookText(request), later)
+    return reply(200, 'ok')
+  } catch (error) {
+    if (error instanceof TooManyPosts) return reply(429, error.message, { 'Retry-After': '60' })
+    if (error instanceof HttpError) return reply(error.status, error.message)
+    throw error
+  }
+}
+export async function postToHook(
+  env: Env,
+  token: string,
+  text: string,
+  later?: (work: Promise<unknown>) => void,
+) {
+  const hook = await hookBot(env, token)
+  if (!hook?.conversation) throw new HttpError(404, 'This address is unavailable.')
+  await post(env, hook.auth, hook.conversation, { id: crypto.randomUUID(), body: text }, later)
 }
