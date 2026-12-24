@@ -1,17 +1,26 @@
+import { useI18n, type Messages } from './i18n'
+import { LanguagePicker } from './LanguagePicker'
 import { useLayoutEffect, useState, useSyncExternalStore } from 'react'
 import { Monitor, Moon, PanelLeft, PanelTop, Settings2, Sun } from 'lucide-react'
 
 const themes = [
-  ['light', 'Pacific', 'Light', Sun],
-  ['dark', 'After Hours', 'Dark', Moon],
-  ['system', 'System', 'Device', Monitor],
+  ['light', ['Pacific', 'Pacific', 'Pacific'], ['Light', 'Claro', 'Clair'], Sun],
+  ['dark', ['After Hours', 'After Hours', 'After Hours'], ['Dark', 'Oscuro', 'Sombre'], Moon],
+  ['system', ['System', 'Sistema', 'Système'], ['Device', 'Dispositivo', 'Appareil'], Monitor],
 ] as const
 const menus = [
-  ['top', 'Top', PanelTop],
-  ['side', 'Side', PanelLeft],
-  ['auto', 'Theme default', Settings2],
+  ['top', ['Top', 'Arriba', 'En haut'], PanelTop],
+  ['side', ['Side', 'Lateral', 'Sur le côté'], PanelLeft],
+  ['auto', ['Theme default', 'Según el tema', 'Selon le thème'], Settings2],
 ] as const
 const accents = [['default'], ['blue'], ['black'], ['teal'], ['violet']] as const
+const colors: Record<(typeof accents)[number][0], Messages> = {
+  default: ['Theme default', 'Según el tema', 'Selon le thème'],
+  blue: ['Blue', 'Azul', 'Bleu'],
+  black: ['Black', 'Negro', 'Noir'],
+  teal: ['Teal', 'Verde azulado', 'Bleu sarcelle'],
+  violet: ['Violet', 'Violeta', 'Violet'],
+}
 type Appearance = ReturnType<typeof useAppearance>
 
 export function useMedia(media: MediaQueryList) {
@@ -88,8 +97,11 @@ export function useAppearance(memberId?: string, demo = false) {
 }
 
 export function ThemeSwitch({ appearance }: { appearance: Appearance }) {
+  const { t } = useI18n()
   const light = appearance.theme === 'light'
-  const label = light ? 'Switch to After Hours (dark)' : 'Switch to Pacific (light)'
+  const label = light
+    ? t(['Switch to After Hours (dark)', 'Cambiar a After Hours (oscuro)', 'Passer à After Hours (sombre)'])
+    : t(['Switch to Pacific (light)', 'Cambiar a Pacific (claro)', 'Passer à Pacific (clair)'])
   return (
     <button
       type="button"
@@ -104,8 +116,11 @@ export function ThemeSwitch({ appearance }: { appearance: Appearance }) {
 }
 
 export function MenuSwitch({ appearance }: { appearance: Appearance }) {
+  const { t } = useI18n()
   const top = appearance.position === 'top'
-  const label = top ? 'Move menu to the side' : 'Move menu to the top'
+  const label = top
+    ? t(['Move menu to the side', 'Mover el menú al lateral', 'Déplacer le menu sur le côté'])
+    : t(['Move menu to the top', 'Mover el menú arriba', 'Déplacer le menu en haut'])
   return (
     <button
       type="button"
@@ -120,10 +135,13 @@ export function MenuSwitch({ appearance }: { appearance: Appearance }) {
 }
 
 export function AppearanceOptions({ appearance }: { appearance: Appearance }) {
+  const { t } = useI18n()
+  const heading = t(['Appearance', 'Apariencia', 'Apparence'])
+  const menuHeading = t(['Menu position', 'Posición del menú', 'Position du menu'])
   return (
     <div className="appearance-options">
-      <h3>Appearance</h3>
-      <div role="group" aria-label="Appearance">
+      <h3>{heading}</h3>
+      <div role="group" aria-label={heading}>
         {themes.map(([key, name, description, Icon]) => (
           <button
             type="button"
@@ -132,13 +150,13 @@ export function AppearanceOptions({ appearance }: { appearance: Appearance }) {
             onClick={() => appearance.choose(key)}
           >
             <Icon size={18} />
-            {name}
-            <small>{description}</small>
+            {t(name)}
+            <small>{t(description)}</small>
           </button>
         ))}
       </div>
-      <h3>Menu position</h3>
-      <div role="group" aria-label="Menu position">
+      <h3>{menuHeading}</h3>
+      <div role="group" aria-label={menuHeading}>
         {menus.map(([key, name, Icon]) => (
           <button
             type="button"
@@ -147,24 +165,31 @@ export function AppearanceOptions({ appearance }: { appearance: Appearance }) {
             onClick={() => appearance.chooseMenu(key)}
           >
             <Icon size={18} />
-            {name}
+            {t(name)}
           </button>
         ))}
       </div>
       <label>
-        Button color
+        {t(['Button color', 'Color de los botones', 'Couleur des boutons'])}
         <select
           value={appearance.accent}
           onChange={(e) => appearance.chooseAccent(e.target.value as typeof appearance.accent)}
         >
           {accents.map(([color]) => (
             <option key={color} value={color}>
-              {color === 'default' ? 'Theme default' : color[0].toUpperCase() + color.slice(1)}
+              {t(colors[color])}
             </option>
           ))}
         </select>
       </label>
-      <small>Saved for your account in this browser.</small>
+      <LanguagePicker />
+      <small>
+        {t([
+          'Saved for your account in this browser.',
+          'Se guarda para tu cuenta en este navegador.',
+          'Enregistré pour votre compte dans ce navigateur.',
+        ])}
+      </small>
     </div>
   )
 }

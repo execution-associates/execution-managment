@@ -4,6 +4,7 @@ import { eligible, permissions, personalTools, type AccessInfo, type PersonalToo
 import { api, CopyButton, Modal } from './ui'
 import './mcp-access.css'
 import { PersonalConnection } from './PersonalConnection'
+import { McpOAuthConnections } from './McpOAuthConnections'
 
 const groups = [...new Set(personalTools.map((k) => permissions[k].group))]
 export default function McpAccess({
@@ -180,6 +181,7 @@ function Controls({
                   Save permissions
                 </button>
               </div>
+              <McpOAuthConnections endpoint={endpoint} memberId={member.id} version={info.version} />
               {!selected.length && info.connected && <p>Saving revokes this key and prevents new keys.</p>}
               {info.connected && selected.some((k) => !info.grants.includes(k)) && (
                 <p>
@@ -269,6 +271,7 @@ function Controls({
                   <div className="mcp-status">
                     <code>{endpoint}</code> <CopyButton value={endpoint} label="Copy URL" />
                   </div>
+                  <McpOAuthConnections endpoint={endpoint} version={info.version} />
                   {key ? (
                     <section className="mcp-status">
                       <strong>Copy now. You won’t see this key again.</strong>

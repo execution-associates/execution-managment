@@ -31,6 +31,16 @@ export function workspaceSearch(
     if (matches(result.label, result.detail, aliases)) results.push(result)
   }
   if (term && can('Contacts'))
+    shortcut(
+      {
+        section: 'Contacts',
+        id: 'collections',
+        label: 'Custom objects',
+        detail: 'Records and relationships',
+      },
+      'collections fields schema',
+    )
+  if (term && can('Contacts'))
     shortcut({ overlay: 'contact', label: 'New contact', detail: 'Create a record' }, 'add person')
   if (term && can('Pipeline'))
     shortcut({ overlay: 'deal', label: 'New deal', detail: 'Create a deal' }, 'add opportunity')

@@ -1,4 +1,11 @@
 import ContactFilters from './ContactFilters'
+import { lazy, Suspense } from 'react'
+import { useI18n } from './i18n'
+import { viewColumns } from './view-columns'
+import { hostedDemo } from './AIConnections'
+import RelatedRecords from './RelatedRecords'
+const RecordViews = lazy(() => import('./RecordViews'))
+const ContactCleanup = lazy(() => import('./ContactCleanup'))
 import CampaignButton from './CampaignButton'
 import { contactPasses, emptyFilters, usable, type Criteria } from './contact-filters'
 import { loadCheckpoint } from './import-csv'
@@ -254,6 +261,7 @@ export function ContactEditor({
             {error}
           </p>
         )}
+        {item && !demo && !hostedDemo && <RelatedRecords type="contacts" id={item.id} />}
         <FormActions
           close={close}
           submit={item ? 'Save contact' : 'Create contact'}
@@ -278,6 +286,9 @@ export function Contacts(
   props: CrmProps & { openId?: string; openImport?: () => void; openCsv?: () => void },
 ) {
   const { data, me, demo, contactCount, openImport, openId } = props
+  const { t } = useI18n()
+  const [cleanup, showCleanup] = useState(false)
+  const [views, showViews] = useState(false)
   const pending = me.role === 'admin' && !demo && openImport ? loadCheckpoint() : undefined
   const [filters, setFilters] = useState<Criteria>(emptyFilters)
   const [selected, select] = useState<string[]>([])
@@ -438,29 +449,71 @@ export function Contacts(
   return (
     <>
       <PageHeader
-        title="Contacts"
-        description={(contactCount ?? data.contacts.length).toLocaleString() + ' people in your address book'}
+        title={t(['Contacts', 'Contactos', 'Contacts'])}
+        description={
+          (contactCount ?? data.contacts.length).toLocaleString() +
+          t([' people in your address book', ' personas en tu agenda', ' personnes dans votre carnet'])
+        }
         actions={
           <>
             {props.openCsv && me.role === 'admin' && (
               <button className="btn" onClick={props.openCsv}>
                 <Upload />
-                Upload CSV
+                {t(['Upload CSV', 'Subir CSV', 'Importer un CSV'])}
               </button>
             )}
             {openImport && me.role === 'admin' && (
               <button className="btn" onClick={openImport}>
                 <Sparkles />
-                Import from CRM
+                {t(['Import from CRM', 'Importar desde CRM', 'Importer depuis un CRM'])}
               </button>
             )}
             <button className="btn primary" onClick={() => set(null)}>
               <Plus />
-              New contact
+              {t(['New contact', 'Nuevo contacto', 'Nouveau contact'])}
             </button>
           </>
         }
       />
+      <div className="tabs">
+        <button className={!views ? 'selected' : ''} onClick={() => showViews(false)}>
+          {t(['Directory', 'Directorio', 'Répertoire'])}
+        </button>
+        <button
+          className={views ? 'selected' : ''}
+          onClick={() => {
+            select([])
+            showViews(true)
+          }}
+        >
+          {t(['Saved views', 'Vistas guardadas', 'Vues enregistrées'])}
+        </button>
+        {!demo && !hostedDemo && (
+          <>
+            <button onClick={() => props.go('Contacts', 'collections')}>
+              {t(['Custom objects', 'Objetos personalizados', 'Objets personnalisés'])}
+            </button>
+            {me.role === 'admin' && (
+              <button onClick={() => showCleanup(true)}>
+                {t(['Clean up contacts', 'Depurar contactos', 'Nettoyer les contacts'])}
+              </button>
+            )}
+          </>
+        )}
+      </div>
+      {cleanup && me.role === 'admin' && !demo && !hostedDemo && (
+        <Suspense fallback={<p role="status">Loading…</p>}>
+          <ContactCleanup
+            {...props}
+            selected={selected}
+            filters={filters}
+            close={() => {
+              showCleanup(false)
+              refreshFilters()
+            }}
+          />
+        </Suspense>
+      )}
       {(pending?.pendingFinal || pending?.finalPass) && (
         <div className="card inset stack">
           <strong>Final CRM import pending</strong>
@@ -479,9 +532,7 @@ export function Contacts(
       <div className="card table-card">
         <ContactFilters
           campaign={
-            !selected.length && (
-              <CampaignButton me={me} demo={demo} filters={filters} disabled={incomplete} />
-            )
+            !selected.length && <CampaignButton me={me} demo={demo} filters={filters} disabled={incomplete} />
           }
           criteria={filters}
           change={change}
@@ -495,79 +546,124 @@ export function Contacts(
           refresh={refreshFilters}
           notify={props.notify}
         />
-        <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                {!demo && (
-                  <th className="cf-check">
-                    <input
-                      type="checkbox"
-                      aria-label="Select loaded contacts"
-                      disabled={!contacts.length || contacts.length > 1000}
-                      checked={!!contacts.length && selected.length === contacts.length}
-                      onChange={(e) => select(e.target.checked ? contacts.map((c) => c.id) : [])}
-                    />
-                  </th>
-                )}
-                <th>Name</th>
-                <th>Company</th>
-                <th>Email</th>
-                <th>Phone</th>
-                <th>Deals</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {contacts.map((c) => {
-                const tags = tagList(c.tags)
-                return (
-                  <tr key={c.id} onClick={() => set(c)}>
-                    {!demo && (
-                      <td className="cf-check" onClick={(e) => e.stopPropagation()}>
-                        <input
-                          aria-label={'Select ' + c.name}
-                          type="checkbox"
-                          disabled={selected.length >= 1000 && !selected.includes(c.id)}
-                          checked={selected.includes(c.id)}
-                          onChange={(e) =>
-                            select(
-                              e.target.checked ? [...selected, c.id] : selected.filter((id) => id !== c.id),
-                            )
-                          }
-                        />
-                      </td>
-                    )}
-                    <td>
-                      <button className="person">
-                        <Avatar name={c.name} />
-                        {c.name}
-                      </button>
-                      {tags.length > 0 && (
-                        <span className="tag-row">
-                          {tags.slice(0, 3).map((t) => (
-                            <span className="tag-chip" key={t}>
-                              {t}
-                            </span>
-                          ))}
-                          {tags.length > 3 && <span className="tag-chip">+{tags.length - 3}</span>}
-                        </span>
+        {views ? (
+          <Suspense fallback={<p role="status">Opening views…</p>}>
+            {partial && (
+              <p className="muted">
+                Views use the contacts loaded below. Use the directory filters above to search all contacts.
+              </p>
+            )}
+            <RecordViews
+              storageKey={'crm-views:' + (demo ? 'demo:' : '') + me.id + ':contacts'}
+              columns={viewColumns.Contacts}
+              shared={demo || hostedDemo ? undefined : { area: 'Contacts', publish: me.role === 'admin' }}
+              rows={contacts.map((c) => ({
+                id: c.id,
+                values: {
+                  name: c.name,
+                  company: c.company,
+                  email: c.email,
+                  phone: c.phone,
+                  tags: c.tags ?? '',
+                  emailConsent: c.emailConsent ? 'Yes' : 'No',
+                  smsConsent: c.smsConsent ? 'Yes' : 'No',
+                },
+              }))}
+              onOpen={(id) => set(contacts.find((c) => c.id === id))}
+              editableKeys={['name', 'company', 'tags']}
+              onEdit={async (id, key, value) => {
+                const original = contacts.find((c) => c.id === id)
+                if (!original || !['name', 'company', 'tags'].includes(key))
+                  throw new Error('Reopen the contact to edit that field.')
+                if (key === 'name' && !value.trim()) throw new Error('Enter a full name.')
+                const contact = { ...original, [key]: value.trim() }
+                if (demo) {
+                  if (!(await props.save({ contacts: upsertById(data.contacts, contact) }, 'Contact saved')))
+                    throw new Error('Could not save contact.')
+                  replace(contact)
+                } else {
+                  const result = await api<{ contact: CrmContact }>('contacts', { contact, original })
+                  replace(result.contact ?? contact)
+                  await props.refresh()
+                }
+              }}
+            />
+          </Suspense>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  {!demo && (
+                    <th className="cf-check">
+                      <input
+                        type="checkbox"
+                        aria-label="Select loaded contacts"
+                        disabled={!contacts.length || contacts.length > 1000}
+                        checked={!!contacts.length && selected.length === contacts.length}
+                        onChange={(e) => select(e.target.checked ? contacts.map((c) => c.id) : [])}
+                      />
+                    </th>
+                  )}
+                  <th>Name</th>
+                  <th>Company</th>
+                  <th>Email</th>
+                  <th>Phone</th>
+                  <th>Deals</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {contacts.map((c) => {
+                  const tags = tagList(c.tags)
+                  return (
+                    <tr key={c.id} onClick={() => set(c)}>
+                      {!demo && (
+                        <td className="cf-check" onClick={(e) => e.stopPropagation()}>
+                          <input
+                            aria-label={'Select ' + c.name}
+                            type="checkbox"
+                            disabled={selected.length >= 1000 && !selected.includes(c.id)}
+                            checked={selected.includes(c.id)}
+                            onChange={(e) =>
+                              select(
+                                e.target.checked ? [...selected, c.id] : selected.filter((id) => id !== c.id),
+                              )
+                            }
+                          />
+                        </td>
                       )}
-                    </td>
-                    <td>{c.company || '—'}</td>
-                    <td>{c.email || '—'}</td>
-                    <td>{c.phone || '—'}</td>
-                    <td>{dealCount(c)}</td>
-                    <td>
-                      <ArrowUpRight size={15} />
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
-        {!contacts.length && !searching && !incomplete && !live?.error && (
+                      <td>
+                        <button className="person">
+                          <Avatar name={c.name} />
+                          {c.name}
+                        </button>
+                        {tags.length > 0 && (
+                          <span className="tag-row">
+                            {tags.slice(0, 3).map((t) => (
+                              <span className="tag-chip" key={t}>
+                                {t}
+                              </span>
+                            ))}
+                            {tags.length > 3 && <span className="tag-chip">+{tags.length - 3}</span>}
+                          </span>
+                        )}
+                      </td>
+                      <td>{c.company || '—'}</td>
+                      <td>{c.email || '—'}</td>
+                      <td>{c.phone || '—'}</td>
+                      <td>{dealCount(c)}</td>
+                      <td>
+                        <ArrowUpRight size={15} />
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {!views && !contacts.length && !searching && !incomplete && !live?.error && (
           <div className="empty">
             {term ? 'No contacts match your search.' : 'Add your first contact to start a conversation.'}
           </div>
@@ -716,6 +812,9 @@ export function DealEditor({
             <textarea rows={3} value={d.notes} onChange={(e) => set({ ...d, notes: e.target.value })} />
           </Field>
         </div>
+        {item && !demo && !hostedDemo && (me.role === 'admin' || me.access.includes('Contacts')) && (
+          <RelatedRecords type="deals" id={item.id} />
+        )}
         {error && (
           <p className="request-error" role="alert">
             {error}
@@ -864,6 +963,7 @@ interface Lane {
 }
 
 export function Pipeline(props: CrmProps & { openId?: string }) {
+  const [views, showViews] = useState(false)
   const { data, me, save, demo, dealTotals, openId } = props
   const item = data.deals.find((d) => d.id === openId)
   const targetStageId = item?.stageId ?? openId
@@ -1047,12 +1147,25 @@ export function Pipeline(props: CrmProps & { openId?: string }) {
     }
   }
   const showSearch = Boolean(partialIds) || data.deals.length > 6 || Boolean(term)
+  const viewDeals = views
+    ? stages.flatMap((stage) => {
+        const local = localByStage(stage.id).filter(
+          (d) => !term || dealMatches(d, term, contactOf(d.contactId)),
+        )
+        return mergeById(local, lanes[stage.id]?.q === term ? lanes[stage.id].deals : [])
+      })
+    : []
   return (
     <>
       <PageHeader
         title="Pipeline"
         actions={
           <>
+            {id && (
+              <button className="btn" aria-pressed={views} onClick={() => showViews(!views)}>
+                {views ? 'Pipeline board' : 'Saved views'}
+              </button>
+            )}
             {admin && (
               <button className="btn" onClick={() => edit(id)}>
                 <SlidersHorizontal />
@@ -1098,6 +1211,56 @@ export function Pipeline(props: CrmProps & { openId?: string }) {
             ? 'Create a pipeline to organize your deals.'
             : 'An administrator can set up your first pipeline.'}
         </div>
+      ) : views ? (
+        <Suspense fallback={<p role="status">Opening views…</p>}>
+          {!!partialIds && (
+            <p className="muted">
+              Views use loaded deals. Search above to narrow results or load more deals from the pipeline
+              board.
+            </p>
+          )}
+          <RecordViews
+            storageKey={'crm-views:' + (demo ? 'demo:' : '') + me.id + ':pipeline:' + id}
+            columns={viewColumns.Pipeline}
+            shared={demo || hostedDemo ? undefined : { area: 'Pipeline', publish: admin }}
+            rows={viewDeals.map((d) => ({
+              id: d.id,
+              values: {
+                title: d.title,
+                stage: stages.find((s) => s.id === d.stageId)?.name ?? '',
+                value: String(d.value),
+                owner: data.members.find((m) => m.id === d.ownerId)?.name ?? '',
+                contact: contactOf(d.contactId)?.name ?? '',
+                updated: d.updatedAt,
+              },
+            }))}
+            onOpen={(key) => {
+              const item = viewDeals.find((d) => d.id === key)
+              if (item) setDeal({ item, contact: contactOf(item.contactId) })
+            }}
+            editableKeys={['title', 'value']}
+            onEdit={async (key, field, v) => {
+              const original = viewDeals.find((d) => d.id === key)
+              if (!original || !['title', 'value'].includes(field) || !v.trim())
+                throw new Error('Enter a title or amount.')
+              if (field === 'value' && (!Number.isFinite(Number(v)) || Number(v) < 0))
+                throw new Error('Enter a nonnegative amount.')
+              const deal = {
+                ...original,
+                [field]: field === 'value' ? Number(v) : v.trim(),
+                updatedAt: new Date().toISOString(),
+              }
+              if (demo) {
+                if (!(await props.save({ deals: upsertById(data.deals, deal) }, 'Deal saved')))
+                  throw new Error('Could not save deal.')
+              } else {
+                await api('deals', { original, deal })
+                dropRemote(key)
+                await props.refresh()
+              }
+            }}
+          />
+        </Suspense>
       ) : (
         <div className="board">
           {stages.map((stage) => {

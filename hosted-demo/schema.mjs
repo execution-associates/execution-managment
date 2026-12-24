@@ -36,6 +36,16 @@ import m36 from '../migrations/0040_contact_lists.sql'
 import m37 from '../migrations/0041_email_campaigns.sql'
 import m38 from '../migrations/0042_invite_delivery.sql'
 import m39 from '../migrations/0043_file_shares.sql'
+import m40 from '../migrations/0044_collections.sql'
+import m41 from '../migrations/0045_mcp_oauth.sql'
+import m42 from '../migrations/0046_contact_cleanup.sql'
+import m43 from '../migrations/0047_workflow_playbooks.sql'
+import m44 from '../migrations/0048_calendar_native_sync.sql'
+import m45 from '../migrations/0049_mail_sync.sql'
+import m46 from '../migrations/0051_modules.sql'
+import m47 from '../migrations/0052_record_audit.sql'
+import m48 from '../migrations/0053_team_views.sql'
+import m49 from '../migrations/0054_dashboard_drafts.sql'
 import m33 from '../migrations/0036_mail_import.sql'
 import m32 from '../migrations/0035_mail_tools.sql'
 export default [
@@ -79,4 +89,14 @@ export default [
   m37,
   m38,
   m39,
+  m40,
+  m41,
+  m42,
+  m43,
+  m44,
+  m45,
+  m46,
+  m47,
+  m48,
+  m49,
 ]

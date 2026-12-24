@@ -3,6 +3,7 @@ import { validateWorkspace } from './access'
 import { digest, HttpError, isObject, json, readJsonObject } from './http'
 import { writeWorkspace, type AuthContext, type Env } from './platform'
 import { insertRows, phoneKey, written } from './records'
+import { recordAuditWrite, recordAuditPrune } from './record-audit'
 
 type Row = Record<string, unknown>
 type Link = [string, string, string]
@@ -270,6 +271,12 @@ export async function importRoute(request: Request, env: Env, auth: AuthContext)
     sessionHash: auth.sessionHash,
     writes: (writeId) => [
       insertRows(env, entity, added, now, writeId),
+      ...(added.length
+        ? [
+            recordAuditWrite(env, entity, 'created', added, now, writeId, auth.sessionHash),
+            recordAuditPrune(env, now, writeId),
+          ]
+        : []),
       env.DB.prepare(
         "INSERT INTO crm_import_links(source,entity,external_id,record_id) SELECT ?,json_extract(value,'$[0]'),json_extract(value,'$[1]'),json_extract(value,'$[2]') FROM json_each(?) WHERE " +
           written,

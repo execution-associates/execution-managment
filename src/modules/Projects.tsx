@@ -16,6 +16,10 @@ import { newId, type PageProps, type Project, type Task } from '../model'
 import { useDealPicker } from '../deal-picker'
 import { searchDestination } from '../workspace-search'
 import { Modal, PageHeader, dayKey } from '../ui'
+import { lazy, Suspense } from 'react'
+import { viewColumns } from '../view-columns'
+import { hostedDemo } from '../AIConnections'
+const RecordViews = lazy(() => import('../RecordViews'))
 import { projectPlans, byDeadline, planProblem, waiting } from '../project-health'
 import { dateLabel, ProjectSignals, TaskPlanning, TaskLinks } from './ProjectSignals'
 import './work.css'
@@ -44,6 +48,7 @@ export default function Projects({
       : (openId ?? ''),
   )
   const [search, setSearch] = useState('')
+  const [views, showViews] = useState(false)
   const [editor, setEditor] = useState<Editor | null>(null)
   const [pendingDelete, setPendingDelete] = useState<Editor | null>(null)
   const [working, setWorking] = useState(false)
@@ -338,9 +343,14 @@ export default function Projects({
             : 'Progress and schedule reflect only your assigned work.'
         }
         actions={
-          <button className="btn primary" onClick={newProject}>
-            <Plus size={16} /> New project
-          </button>
+          <>
+            <button className="btn" aria-pressed={views} onClick={() => showViews(!views)}>
+              {views ? 'Project details' : 'Saved views'}
+            </button>
+            <button className="btn primary" onClick={newProject}>
+              <Plus size={16} /> New project
+            </button>
+          </>
         }
       />
 
@@ -366,7 +376,31 @@ export default function Projects({
         </div>
       )}
 
-      {!project ? (
+      {views ? (
+        <Suspense fallback={<p role="status">Opening views…</p>}>
+          <RecordViews
+            storageKey={'crm-views:' + (demo ? 'demo:' : '') + me.id + ':projects'}
+            columns={viewColumns.Projects}
+            shared={demo || hostedDemo ? undefined : { area: 'Projects', publish: me.role === 'admin' }}
+            rows={projects.map((p) => ({
+              id: p.project.id,
+              values: {
+                name: p.project.name,
+                status: p.status,
+                owner: person(p.project.ownerId),
+                due: p.project.due,
+                open: String(p.tasks.filter((t) => !t.done).length),
+                blocked: String(p.blocked.length),
+                milestones: String(p.tasks.filter((t) => t.milestone && !t.done).length),
+              },
+            }))}
+            onOpen={(key) => {
+              setSelectedId(key)
+              showViews(false)
+            }}
+          />
+        </Suspense>
+      ) : !project ? (
         <section className="work-panel work-empty">
           <FolderKanban size={24} />
           <strong>{data.projects.length ? 'No matching projects' : 'No projects yet'}</strong>

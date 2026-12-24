@@ -30,11 +30,17 @@ const ExportPanel = lazy(() => import('./ExportPanel'))
 
 const keyFor = (c: Card) => c.source + '/' + c.group + '/' + (c.period ?? 'all')
 const message = (e: unknown) => (e instanceof Error ? e.message : 'Could not complete this step.')
+type AgentDraft = { id: string; cards: Card[]; expiresAt: string }
+type DraftUndo = { before: string | null; applied: string }
+
+function cardsFromStorage(saved: string | null) {
+  if (saved === null) return presets.slice(0, 2)
+  return saved === '[]' ? [] : readCards(JSON.parse(saved))
+}
+
 function load(key: string) {
   try {
-    const saved = localStorage.getItem(key)
-    if (saved) return { cards: saved === '[]' ? [] : readCards(JSON.parse(saved)), error: '' }
-    return { cards: presets.slice(0, 2), error: '' }
+    return { cards: cardsFromStorage(localStorage.getItem(key)), error: '' }
   } catch {
     return {
       cards: [] as Card[],
@@ -72,7 +78,7 @@ export default function Reports({
         }
       : undefined,
   )
-  const [mode, select] = useState<'dashboard' | 'export' | 'ask' | 'import' | 'edit'>(
+  const [mode, select] = useState<'dashboard' | 'export' | 'ask' | 'import' | 'edit' | 'agent'>(
     proposal ? 'edit' : 'dashboard',
   )
   const drafter = useDraft(!demo && mode === 'ask')
@@ -83,8 +89,13 @@ export default function Reports({
   const [drag, dragging] = useState(-1)
   const [results, show] = useState<Record<string, Row[] | string>>({})
   const [revision, reload] = useState(0)
-  const keys =
-    mode === 'dashboard' || mode === 'export' ? [...new Set(cards.map(keyFor))].sort().join(',') : ''
+  const [agentDraft, setAgentDraft] = useState<AgentDraft | null>(null)
+  const [appliedId, setAppliedId] = useState('')
+  const [draftUndo, setDraftUndo] = useState<DraftUndo | null>(null)
+  const visibleCards = mode === 'agent' ? (agentDraft?.cards ?? []) : cards
+  const keys = ['dashboard', 'export', 'agent'].includes(mode)
+    ? [...new Set(visibleCards.map(keyFor))].sort().join(',')
+    : ''
   useEffect(() => {
     const controller = new AbortController()
     show({})
@@ -120,11 +131,63 @@ export default function Reports({
     modeTo('edit')
   }
   function save(next: Card[]) {
+    setDraftUndo(null)
     setCards(next)
     try {
       localStorage.setItem(storageKey, JSON.stringify(next))
     } catch {
       fail('Browser storage unavailable. Export this dashboard before closing.')
+    }
+  }
+  async function openAgentDraft() {
+    working(true)
+    modeTo('agent')
+    show({})
+    reload((value) => value + 1)
+    setAgentDraft(null)
+    try {
+      const selected = await api<AgentDraft | null>('reports/dashboard-draft')
+      setAgentDraft(selected)
+    } catch (e) {
+      fail(message(e))
+    } finally {
+      working(false)
+    }
+  }
+  function applyAgentDraft() {
+    if (!agentDraft || !canApplyAgentDraft) return
+    try {
+      if (Date.parse(agentDraft.expiresAt) <= Date.now()) throw Error('This draft has expired.')
+      const before = localStorage.getItem(storageKey)
+      if (JSON.stringify(cardsFromStorage(before)) !== JSON.stringify(cards))
+        throw Error('The saved dashboard changed. Reopen Reporting studio and review the draft again.')
+      const next = [...cards, ...agentDraft.cards]
+      const applied = JSON.stringify(next)
+      localStorage.setItem(storageKey, applied)
+      setCards(next)
+      setAppliedId(agentDraft.id)
+      setDraftUndo({ before, applied })
+      modeTo('dashboard')
+    } catch (e) {
+      fail(message(e))
+    }
+  }
+  function undoAgentDraft() {
+    if (!draftUndo) return
+    try {
+      if (localStorage.getItem(storageKey) !== draftUndo.applied) {
+        setDraftUndo(null)
+        throw Error('The saved dashboard changed after applying the draft.')
+      }
+      const previous = cardsFromStorage(draftUndo.before)
+      if (draftUndo.before === null) localStorage.removeItem(storageKey)
+      else localStorage.setItem(storageKey, draftUndo.before)
+      setCards(previous)
+      setAppliedId('')
+      setDraftUndo(null)
+      fail('')
+    } catch (e) {
+      fail(message(e))
     }
   }
   function apply() {
@@ -182,6 +245,12 @@ export default function Reports({
     setTimeout(() => URL.revokeObjectURL(link.href), 1000)
   }
   const patch = (p: Partial<Card>) => update({ ...draft, ...p })
+  const exceedsCapacity = !!agentDraft && cards.length + agentDraft.cards.length > 24
+  const canApplyAgentDraft =
+    agentDraft &&
+    agentDraft.id !== appliedId &&
+    !exceedsCapacity &&
+    agentDraft.cards.every((card) => Array.isArray(results[keyFor(card)]))
   return (
     <Modal title="Reporting studio" wide onClose={onClose}>
       <div className="rp stack">
@@ -211,6 +280,16 @@ export default function Reports({
               <button className="btn" onClick={() => modeTo('import')}>
                 Import reports
               </button>
+              {!demo && (
+                <button className="btn" onClick={openAgentDraft}>
+                  Review agent draft
+                </button>
+              )}
+              {draftUndo && (
+                <button className="btn" onClick={undoAgentDraft}>
+                  Undo agent draft
+                </button>
+              )}
               <button className="btn" onClick={() => modeTo('export')}>
                 Excel &amp; connections
               </button>
@@ -310,6 +389,57 @@ export default function Reports({
                 Back to dashboard
               </button>
             </div>
+            {mode === 'agent' && (
+              <>
+                {busy && <p role="status">Loading dashboard draft…</p>}
+                {!busy && !error && !agentDraft && <p>No active agent draft.</p>}
+                {agentDraft && (
+                  <>
+                    <p>
+                      Review {agentDraft.cards.length} proposed charts before adding them to this browser’s
+                      dashboard.
+                    </p>
+                    {exceedsCapacity && (
+                      <p>Remove charts from your dashboard first. A dashboard holds up to 24 charts.</p>
+                    )}
+                    {agentDraft.id === appliedId && <p>This draft was already added.</p>}
+                    <div className="rp-grid">
+                      {agentDraft.cards.map((card, index) => {
+                        const result = results[keyFor(card)]
+                        return (
+                          <article className="rp-card" key={agentDraft.id + ':' + index}>
+                            <h3>{card.title}</h3>
+                            <small>
+                              {card.source} · {card.group} · {periods[card.period ?? 'all']} · {card.formula}{' '}
+                              · {card.kind} · {card.format}
+                            </small>
+                            {Array.isArray(result) ? (
+                              <Chart card={card} rows={result} />
+                            ) : result ? (
+                              <p role="alert">{result}</p>
+                            ) : (
+                              <p>Loading totals…</p>
+                            )}
+                          </article>
+                        )
+                      })}
+                    </div>
+                    <div className="actions">
+                      <button
+                        className="btn primary"
+                        disabled={!canApplyAgentDraft}
+                        onClick={applyAgentDraft}
+                      >
+                        Add draft charts
+                      </button>
+                      <button className="btn" onClick={openAgentDraft}>
+                        Reload draft
+                      </button>
+                    </div>
+                  </>
+                )}
+              </>
+            )}
             {mode === 'export' && (
               <Suspense fallback={<p>Opening exports…</p>}>
                 <ExportPanel

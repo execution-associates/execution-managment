@@ -1,7 +1,12 @@
 import { emptyWorkspace, type Member, type Section, type Snapshot, type Workspace } from '../src/model'
 import { roleTools } from '../src/mcp-policy'
 import { adminId, canAccess, scopeWorkspace, sections, validateWorkspace } from './access'
-import { type AutomationEnv, type AutomationEvent, prepareAutomationStatements } from './automation'
+import {
+  type AutomationEnv,
+  type AutomationEvent,
+  prepareAutomationStatements,
+  preparePlaybookStarts,
+} from './automation'
 import { HttpError } from './http'
 
 import { loadState, recordWrites, totals } from './records'
@@ -9,6 +14,15 @@ import { visibleFile } from './file-catalog'
 export { canAccess } from './access'
 
 export interface Env extends AutomationEnv {
+  TWENTY_IMPORT_ALLOWED_ORIGINS?: string
+  CALENDAR_GOOGLE_CLIENT_ID?: string
+  CALENDAR_GOOGLE_CLIENT_SECRET?: string
+  CALENDAR_MICROSOFT_CLIENT_ID?: string
+  CALENDAR_MICROSOFT_CLIENT_SECRET?: string
+  MAIL_GOOGLE_CLIENT_ID?: string
+  MAIL_GOOGLE_CLIENT_SECRET?: string
+  MAIL_MICROSOFT_CLIENT_ID?: string
+  MAIL_MICROSOFT_CLIENT_SECRET?: string
   CAMPAIGN_BATCH_SIZE?: string
   CREDENTIALS_KEY?: string
   ZOOM_CLIENT_ID?: string
@@ -126,7 +140,6 @@ export function snapshot(state: WorkspaceState, member: Member): Snapshot {
 }
 
 function triggeredEvents(before: Workspace, after: Workspace, writeId: string): AutomationEvent[] {
-  if (!after.rules.some((rule) => rule.enabled)) return []
   const oldContacts = new Set(before.contacts.map((row) => row.id))
   const oldDeals = new Map(before.deals.map((row) => [row.id, row]))
   const oldProjects = new Set(before.projects.map((row) => row.id))
@@ -266,11 +279,17 @@ function memberChanges(
       ).bind(tools, JSON.stringify(ids), writeId),
     )
   if (resetZoom.length)
-    resetAI.push(
-      env.DB.prepare(
-        'DELETE FROM zoom_accounts WHERE member_id IN (SELECT value FROM json_each(?)) ' + guarded,
-      ).bind(JSON.stringify(resetZoom), writeId),
-    )
+    for (const table of [
+      'zoom_accounts',
+      'calendar_native_links',
+      'calendar_native_accounts',
+      'calendar_native_oauth',
+    ])
+      resetAI.push(
+        env.DB.prepare(
+          'DELETE FROM ' + table + ' WHERE member_id IN (SELECT value FROM json_each(?)) ' + guarded,
+        ).bind(JSON.stringify(resetZoom), writeId),
+      )
   if (resetFiles.length)
     resetAI.push(
       env.DB.prepare(
@@ -332,6 +351,7 @@ export async function writeWorkspace(
   workspace: Workspace,
   options: {
     sessionHash?: string
+    recordAgent?: import('./record-audit').RecordAgent
     internalNotificationsOnly?: boolean
     // Internal deal-review projects must never start customer or team workflows.
     skipProjectTriggers?: boolean
@@ -359,8 +379,30 @@ export async function writeWorkspace(
   )`
     : ''
   if (options.sessionHash) params.push(options.sessionHash, now)
-  const condition = options.condition ? ' AND (' + options.condition.sql + ')' : ''
+  let condition = options.condition ? ' AND (' + options.condition.sql + ')' : ''
   if (options.condition) params.push(...options.condition.params)
+  // A record link edited outside the workspace document does not advance its revision.
+  // Check references again in the same transaction that authorizes a deletion.
+  for (const area of ['contacts', 'deals'] as const) {
+    const before = current.workspace[area]
+    if (workspace[area] === before) continue
+    const kept = new Set(workspace[area].map((row) => row.id))
+    const removed = before.filter((row) => !kept.has(row.id)).map((row) => row.id)
+    if (!removed.length) continue
+    const column = area === 'contacts' ? 'contact_id' : 'deal_id'
+    const linked =
+      'SELECT 1 FROM collection_links WHERE ' + column + ' IN (SELECT value FROM json_each(?)) LIMIT 1'
+    const ids = JSON.stringify(removed)
+    if (await env.DB.prepare(linked).bind(ids).first())
+      throw new HttpError(
+        409,
+        'A custom record still links to this ' +
+          (area === 'contacts' ? 'contact' : 'deal') +
+          '. Remove the link in Custom objects first.',
+      )
+    condition += ' AND NOT EXISTS (' + linked + ')'
+    params.push(ids)
+  }
   const write = env.DB.prepare(
     `UPDATE workspace_state SET document = ?, revision = revision + 1,
     last_write = ?, updated_at = ? WHERE id = 1 AND revision = ?${sessionCheck}${condition}`,
@@ -371,16 +413,19 @@ export async function writeWorkspace(
   const automationWorkspace = options.internalNotificationsOnly
     ? { ...workspace, rules: workspace.rules.filter((rule) => rule.channel === 'chat') }
     : workspace
-  for (const event of triggeredEvents(current.workspace, workspace, writeId)) {
-    if (options.skipProjectTriggers && event.trigger === 'project.created') continue
-    automation.push(...(await prepareAutomationStatements(env, automationWorkspace, event, writeId)))
-  }
+  const events = triggeredEvents(current.workspace, workspace, writeId).filter(
+    (event) => !(options.skipProjectTriggers && event.trigger === 'project.created'),
+  )
+  if (automationWorkspace.rules.some((rule) => rule.enabled))
+    for (const event of events)
+      automation.push(...(await prepareAutomationStatements(env, automationWorkspace, event, writeId)))
+  if (!options.internalNotificationsOnly) automation.push(...preparePlaybookStarts(env, events, writeId))
   const retained =
     options.sessionHash && options.retainSessionFor
       ? { memberId: options.retainSessionFor, hash: options.sessionHash }
       : undefined
   const additional = [
-    ...(await recordWrites(env, current, workspace, now, writeId)),
+    ...(await recordWrites(env, current, workspace, now, writeId, options.sessionHash, options.recordAgent)),
     ...workspace.files.flatMap((file) => {
       const previous = current.workspace.files.find((f) => f.id === file.id)
       if (!previous || previous.shared === file.shared) return []
@@ -417,12 +462,13 @@ export async function writeWorkspace(
 export async function mutateWorkspace(
   env: Env,
   update: (workspace: Workspace) => Partial<Workspace> | Promise<Partial<Workspace>>,
+  recordAgent?: import('./record-audit').RecordAgent,
 ): Promise<WorkspaceState> {
   for (let attempt = 0; attempt < 4; attempt++) {
     const current = await requireWorkspace(env)
     const patch = await update(current.workspace)
     if (!Object.keys(patch).length) return current
-    const written = await writeWorkspace(env, current, { ...current.workspace, ...patch })
+    const written = await writeWorkspace(env, current, { ...current.workspace, ...patch }, { recordAgent })
     if (written) return written
   }
   throw new HttpError(409, 'The workspace changed. Try again.')

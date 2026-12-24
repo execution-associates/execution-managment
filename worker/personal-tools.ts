@@ -4,7 +4,7 @@ import { financeRole, financeSummary } from './finance'
 import { draftDestination } from './tiktok-destination'
 import { providerFields, providerGuide, type Provider } from '../src/providers'
 import { draftRules, parseSuggestion } from '../src/assistant'
-import type { PersonalTool } from '../src/mcp-policy'
+import { isCollectionTool, isPlaybookTool, type PersonalTool } from '../src/mcp-policy'
 import type { Message, Workspace } from '../src/model'
 import { socialPlatforms, type SocialPlatform } from '../src/social'
 import { scopeWorkspace } from './access'
@@ -15,6 +15,9 @@ import { writeWorkspace, type Env } from './platform'
 import { addRecords, contactForEmail, dealPage } from './records'
 import { agentReport } from './reports'
 import { draftLandingPage, websiteCopy } from './site'
+import { runCollectionTool } from './collection-tools'
+import { runDashboardTool } from './dashboard-tools'
+import { runPlaybookTool } from './playbook-tools'
 
 const missing = () => new HttpError(404, 'Record unavailable.')
 const invalid = () => new HttpError(400, 'Check the tool inputs.')
@@ -40,14 +43,25 @@ export async function runPersonalTool(
 ) {
   const { member, state } = grant
   if (!grant.grants.includes(name)) throw missing()
+  if (name === 'dashboard_schema' || name === 'preview_dashboard' || name === 'draft_dashboard')
+    return runDashboardTool(env, grant, name, args)
   const ws = state.workspace
   const key = keyGuard(grant)
   const guard = {
     sql: key.sql + ' AND EXISTS(SELECT 1 FROM workspace_state WHERE id=1 AND revision=?)',
     params: [...key.params, state.revision],
   }
+  if (isCollectionTool(name)) return runCollectionTool(env, grant, name, args, guard)
+  if (isPlaybookTool(name)) return runPlaybookTool(env, grant, name, args, guard)
   const save = async (patch: Partial<Workspace>) => {
-    if (!(await writeWorkspace(env, state, { ...ws, ...patch }, { condition: key })))
+    if (
+      !(await writeWorkspace(
+        env,
+        state,
+        { ...ws, ...patch },
+        { condition: key, recordAgent: { id: member.id, source: grant.oauth ? 'oauth' : 'key' } },
+      ))
+    )
       throw new HttpError(409, 'Access or workspace changed. Review again.')
   }
   const offset =

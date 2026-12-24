@@ -1,0 +1,55 @@
+.cleanup,
+.cleanup .field :is(select, input) {
+  min-width: 0;
+  max-width: 100%;
+}
+.cleanup p {
+  margin: 0;
+  line-height: 1.5;
+}
+.cleanup-hint,
+.cleanup small {
+  color: var(--muted);
+  font-size: 13px;
+}
+.cleanup-warning {
+  color: var(--danger);
+}
+.cleanup-card {
+  display: grid;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.cleanup-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+.cleanup-row > .cleanup-hint {
+  margin-right: auto;
+}
+.cleanup-person {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  cursor: pointer;
+}
+.cleanup-person > span,
+.cleanup-change {
+  display: grid;
+}
+.cleanup-change {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.cleanup-notes {
+  white-space: pre-wrap;
+}

@@ -1,4 +1,17 @@
 import { calendarRoute, serveCalendar } from './calendar-links'
+import { teamViews } from './team-views'
+import { dashboardDraftRoute } from './dashboard-tools'
+import { calendarNativeSyncRoute, syncNativeCalendarAccounts } from './calendar-native-sync'
+import { calendarNativeSyncCallback } from './calendar-native-sync-oauth'
+import { mailSyncCallback, mailSyncRoute, syncMailAccounts } from './mail-sync'
+import { playbooksRoute, dispatchPlaybooks } from './workflow-playbooks'
+import { destinationsRoute } from './workflow-destinations'
+import { collectionsRoute } from './collections'
+import { contactCleanupRoute, pruneContactCleanup } from './contact-cleanup'
+import { moduleRoute } from './modules'
+import { recordAuditRoute } from './record-audit'
+import { undoAssistantCustomization } from './assistant-undo'
+import { mcpOAuthPublic, mcpOAuthRoute, pruneMcpOAuth, withMcpChallenge } from './mcp-oauth'
 import { zoomCallback, zoomRoute } from './zoom'
 import { drafts } from './mail-drafts'
 import { recovery, recoveryAdmin } from './recovery'
@@ -187,6 +200,9 @@ async function workspaceRoute(request: Request, env: Env, auth: AuthContext) {
 }
 
 async function api(request: Request, env: Env, pathname: string, ctx?: ExecutionContext) {
+  if (pathname === '/api/mail-sync/callback') return mailSyncCallback(request, env)
+  if (/^\/api\/calendar-native-sync\/(google|microsoft)\/callback$/.test(pathname))
+    return calendarNativeSyncCallback(request, env)
   if (pathname === '/api/zoom/callback') return zoomCallback(request, env)
   const voice = pathname.match(/^\/api\/voice\/(twilio|vonage)\/(answer|turn)$/)
   if (voice)
@@ -227,6 +243,20 @@ async function api(request: Request, env: Env, pathname: string, ctx?: Execution
   }
 
   const auth = await authenticate(request, env)
+  if (pathname === '/api/reports/dashboard-draft') return dashboardDraftRoute(request, env, auth)
+  if (pathname === '/api/mail-sync') return mailSyncRoute(request, env, auth)
+  if (pathname === '/api/calendar-native-sync') return calendarNativeSyncRoute(request, env, auth)
+  if (pathname === '/api/workflow-playbooks') return playbooksRoute(request, env, auth)
+  if (pathname === '/api/workflow-destinations') return destinationsRoute(request, env, auth)
+  if (pathname === '/api/team-views') return teamViews(request, env, auth)
+  if (pathname === '/api/collections' || pathname.startsWith('/api/collections/'))
+    return collectionsRoute(request, env, auth)
+  if (pathname === '/api/contact-cleanup' || pathname.startsWith('/api/contact-cleanup/'))
+    return contactCleanupRoute(request, env, auth)
+  if (pathname === '/api/modules') return moduleRoute(request, env, auth)
+  if (pathname === '/api/record-audit') return recordAuditRoute(request, env, auth)
+  if (pathname === '/api/assistant/undo') return undoAssistantCustomization(request, env, auth)
+  if (pathname === '/api/mcp-oauth') return mcpOAuthRoute(request, env, auth)
   if (pathname === '/api/calendar-links') return calendarRoute(request, env, auth)
   if (pathname === '/api/zoom') return zoomRoute(request, env, auth)
   if (pathname === '/api/mail/drafts') return drafts(request, env, auth)
@@ -277,7 +307,7 @@ async function api(request: Request, env: Env, pathname: string, ctx?: Execution
     return uploadRoute(request, env, auth)
   if (pathname === '/api/drive') return driveRoute(request, env, auth)
   const sharing = pathname.match(/^\/api\/files\/([\w.-]{1,100})\/sharing$/)
-  if (sharing) return fileSharing(request,env,auth,sharing[1])
+  if (sharing) return fileSharing(request, env, auth, sharing[1])
   const replace = pathname.match(/^\/api\/files\/([\w.-]{1,100})\/replace$/)
   if (replace && request.method === 'POST') return replaceFile(request, env, auth, replace[1])
   if (pathname === '/api/files') {
@@ -312,6 +342,11 @@ export async function runScheduled(env: Env) {
   const jobs: Promise<unknown>[] = [pruneAuth(env), pruneFiles(env), pruneStudio(env), pruneDiagnostics(env)]
   if (state)
     jobs.push(
+      pruneMcpOAuth(env),
+      pruneContactCleanup(env),
+      dispatchPlaybooks(env),
+      syncNativeCalendarAccounts(env),
+      syncMailAccounts(env),
       prepareMonthlyDrafts(env),
       dispatchCampaigns(env),
       pruneVoice(env),
@@ -326,7 +361,11 @@ export async function runScheduled(env: Env) {
       dispatchSocialPosts(env, state.workspace, (update) => mutateWorkspace(env, update)),
       pruneSocialMedia(env, state.workspace),
     )
-  await Promise.all(jobs)
+  // Let unrelated jobs finish before reporting the failed tick to the scheduler.
+  const completed = await Promise.allSettled(jobs)
+  const failures = completed.filter((job) => job.status === 'rejected')
+  if (failures.length)
+    throw new Error(failures.length + ' scheduled workspace jobs failed. Check migrations and configuration.')
 }
 
 export default {
@@ -367,7 +406,9 @@ export default {
           },
         })
       }
-      if (pathname === '/mcp') return await handleMcp(request, env)
+      const oauth = await mcpOAuthPublic(request, env)
+      if (oauth) return oauth
+      if (pathname === '/mcp') return withMcpChallenge(request, await handleMcp(request, env))
       if (pathname === '/api' || pathname.startsWith('/api/'))
         return await api(request, env, pathname, _context)
       return env.ASSETS ? await env.ASSETS.fetch(request) : new Response('Not found', { status: 404 })

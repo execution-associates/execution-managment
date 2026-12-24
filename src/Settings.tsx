@@ -62,7 +62,9 @@ export default function Settings({
 }: PageProps & {
   setup: () => void
   openId?: string
-  openStudio: (which: Connection | 'assistant' | 'website' | 'marketplace' | 'support' | 'voice') => void
+  openStudio: (
+    which: Connection | 'assistant' | 'website' | 'marketplace' | 'support' | 'voice' | 'audit',
+  ) => void
 }) {
   const [company, setCompany] = useState(data.company)
   const [name, setName] = useState(me.name)
@@ -119,7 +121,16 @@ export default function Settings({
         ) : (
           <MailSettings data={data} me={me} notify={notify} refresh={refresh} />
         ))}
-      {tab === 'Diagnostics' && me.role === 'admin' && <Diagnostics demo={demo} />}
+      {tab === 'Diagnostics' && me.role === 'admin' && (
+        <>
+          {!demo && !hostedDemo && (
+            <button className="btn" onClick={() => openStudio('audit')}>
+              Record history
+            </button>
+          )}
+          <Diagnostics demo={demo} />
+        </>
+      )}
       {tab === 'General' && (
         <div className="settings-stack">
           <section className="card inset stack">
@@ -214,8 +225,8 @@ export default function Settings({
           </h2>
           {!hostedDemo && !demo && (
             <p>
-              <strong>Using your own AI app?</strong> Connect from Profile → Personal MCP.
-              Tools follow your role. Administrators can adjust them in Team → MCP access.
+              <strong>Using your own AI app?</strong> Connect from Profile → Personal MCP. Tools follow your
+              role. Administrators can adjust them in Team → MCP access.
             </p>
           )}
           <AIConnections demo={demo} choose={openStudio} />

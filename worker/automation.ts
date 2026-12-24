@@ -31,6 +31,8 @@ export interface AutomationEnv extends ProviderEnv, WorkflowChatEnv {
   AUTOMATION_PUBLIC_URL?: string
   AUTOMATION_UNSUBSCRIBE_SECRET?: string
   SOCIAL_PUBLISH_ENABLED?: string
+  /** Comma-separated hostnames that the server operator allows playbook webhooks to reach. */
+  AUTOMATION_WEBHOOK_HOSTS?: string
 }
 
 export interface AutomationEvent {
@@ -232,6 +234,48 @@ export async function prepareAutomationStatements(
       )
     }),
   )
+}
+
+/**
+ * Starts matching playbooks in the same transaction as the record change.
+ * One statement covers every event in the write. A deal can enter a playbook
+ * through a stage change once a day, so playbooks that move deals can't loop.
+ */
+export function preparePlaybookStarts(
+  env: Pick<AutomationEnv, 'DB'>,
+  events: readonly AutomationEvent[],
+  writeId: string,
+): D1PreparedStatement[] {
+  if (!events.length) return []
+  const now = Date.now()
+  const rows = events.map((event) => ({
+    id: event.id,
+    trigger: event.trigger,
+    contactId: event.contactId,
+    dealId: event.dealId ?? '',
+    stageId: event.stageId ?? '',
+    amount: event.amount ?? null,
+  }))
+  return [
+    env.DB.prepare(
+      `
+      INSERT INTO workflow_runs (id, playbook_id, event_key, record_key, definition, contact_id, deal_id, amount,
+        status, due_at, created_at, updated_at)
+      SELECT lower(hex(randomblob(16))), p.id, json_extract(e.value,'$.id'),
+        coalesce(nullif(json_extract(e.value,'$.dealId'),''), json_extract(e.value,'$.contactId')), p.definition,
+        json_extract(e.value,'$.contactId'), json_extract(e.value,'$.dealId'), json_extract(e.value,'$.amount'),
+        'queued', ?, ?, ?
+      FROM json_each(?) e JOIN workflow_playbooks p
+        ON p.status = 'active' AND p.trigger = json_extract(e.value,'$.trigger')
+      WHERE (p.stage_id = '' OR p.stage_id = json_extract(e.value,'$.stageId'))
+        AND EXISTS (SELECT 1 FROM workspace_state WHERE id = 1 AND last_write = ?)
+        AND NOT (p.trigger = 'deal.stage_changed' AND EXISTS (
+          SELECT 1 FROM workflow_runs r WHERE r.playbook_id = p.id
+            AND r.record_key = json_extract(e.value,'$.dealId') AND r.created_at > ?))
+      ON CONFLICT (playbook_id, event_key) DO NOTHING
+    `,
+    ).bind(now, now, now, JSON.stringify(rows), writeId, now - 86_400_000),
+  ]
 }
 
 export async function enqueueAutomation(

@@ -88,6 +88,7 @@ const connections = [
 ] as const
 import { formatMail } from '../mail-format'
 import { MailDevice } from './MailDevice'
+import { MailSyncButton, mailSyncNames, useMailSync } from './MailSync'
 type ComposeDraft = {
   from?: string
   draftId?: string
@@ -199,6 +200,9 @@ export default function Inbox({
         .catch(() => {})
   }, [demo, me.id])
   const [editSignature, setEditSignature] = useState(false)
+  const mailSync = useMailSync(!demo, me.id, notify)
+  // Reply all must not copy the member's own synced mailboxes.
+  const ownAddresses = [...identities, ...(mailSync.status?.accounts ?? []).map((account) => account.address)]
 
   async function saveSignature(text: string) {
     const saved = await signature.save(text)
@@ -330,11 +334,12 @@ export default function Inbox({
   const hidden = sent ? ((message as MailMessage | undefined)?.bcc ?? []) : []
   const everyone =
     message && !sms && !message.workflow
-      ? replyAllRecipients(message, me.email, full ? [...full.to, ...full.cc] : [], identities)
+      ? replyAllRecipients(message, me.email, full ? [...full.to, ...full.cc] : [], ownAddresses)
       : undefined
   const canReplyAll = Boolean(everyone?.cc.length)
+  const syncedFrom = message?.sourceFolders && mailSyncNames[message.provider ?? '']
   const provider =
-    message?.provider === 'gmail' ? 'Gmail' : message?.provider && names[message.provider as Provider]
+    syncedFrom ? syncedFrom : message?.provider === 'gmail' ? 'Gmail' : message?.provider && names[message.provider as Provider]
   const gmailAvailable = !demo && me.role === 'admin' && hasGmail && !compose?.reply && !compose?.forward
   const gmail = !!(gmailAvailable && compose?.gmail)
   const canSend = gmail || demo || sendingStatus === 'ready'
@@ -503,7 +508,7 @@ export default function Inbox({
     }
     const recipients =
       mode === 'replyAll'
-        ? replyAllRecipients(source, me.email, opened ? [...opened.to, ...opened.cc] : [], identities)
+        ? replyAllRecipients(source, me.email, opened ? [...opened.to, ...opened.cc] : [], ownAddresses)
         : { to: bareAddress(source.replyTo ?? source.from), cc: [] }
     setCompose({
       ...blank,
@@ -801,6 +806,14 @@ export default function Inbox({
             <Plus size={16} />
             Connect accounts
           </button>
+        )}
+        {!demo && (
+          <MailSyncButton
+            sync={mailSync}
+            admin={me.role === 'admin'}
+            notify={notify}
+            onSynced={refresh}
+          />
         )}
         {!demo && <MailDevice />}
         <button
@@ -1306,7 +1319,7 @@ export default function Inbox({
               )}
 
               {message.sourceFolders && (
-                <p className="work-small work-muted">Imported · {message.sourceFolders.join(' · ')}</p>
+                <p className="work-small work-muted">{syncedFrom ? 'Synced' : 'Imported'} · {message.sourceFolders.join(' · ')}</p>
               )}
               <MailThread
                 key={lastReply}
@@ -1365,6 +1378,11 @@ export default function Inbox({
               {me.email && !gmail && identities.length <= 1 && (
                 <p className="work-small">
                   <span className="work-muted">From</span> {me.email}
+                </p>
+              )}
+              {!gmail && compose.reply && syncedFrom && inline && (
+                <p className="work-small" role="note">
+                  This goes from {compose.from || me.email}, not from your {syncedFrom} account.
                 </p>
               )}
               {!gmail && sendingNotice && (

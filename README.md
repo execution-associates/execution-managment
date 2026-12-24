@@ -23,6 +23,12 @@ Use the [interactive setup guide](https://execution.associates/crm) or [copy one
 
 This is an early release. Try the sample workspace before connecting real providers. Keep your private deployment configuration and all credentials outside public repositories.
 
+## Make the CRM fit your business
+
+Track memberships, equipment or applications with **Contacts → Custom objects**. Give each role access to the records and fields it needs. Save a table, board or calendar layout, review duplicate contacts and let your assistant draft a playbook for approval.
+
+[Try a membership workflow and see the v0.15 upgrade guide](docs/platform-0.15.md). The guide also covers importing from Twenty, connecting an assistant through browser sign-in and syncing individual Google and Microsoft accounts.
+
 ## Try it locally
 
 Use Node 24.15 or newer. From this directory run

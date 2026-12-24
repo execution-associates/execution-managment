@@ -1,7 +1,7 @@
 import { financeRole } from './finance'
 import { projectBrief } from '../src/project-health'
 import { draftDestination } from './tiktok-destination'
-import { permissions, type PersonalTool } from '../src/mcp-policy'
+import { isCollectionTool, isPlaybookTool, permissions, type PersonalTool } from '../src/mcp-policy'
 import { identifyMember, recordCall, sharedEnabled } from './member-mcp'
 import { projectDate, runPersonalTool } from './personal-tools'
 import { operationsData, operationQuestion } from './operations'
@@ -19,6 +19,9 @@ import { pairedTool } from './paired'
 import { draftLandingPage } from './site'
 import { agentBrief, catalog, operationsGuide, reportGuide } from '../src/module-catalog'
 import { voiceGuide, voiceOptions } from '../src/voice'
+import { CollectionToolConflict, collectionToolSchemas } from './collection-tools'
+import { dashboardToolSchemas } from './dashboard-tools'
+import { playbookToolSchemas } from './playbook-tools'
 
 const versions = ['2025-11-25', '2025-06-18', '2025-03-26']
 const string = { type: 'string' }
@@ -284,6 +287,26 @@ function personalDefinition(name: PersonalTool) {
     (name === 'draft_workflows'
       ? '. Use email only. Example rule {"name":"Welcome","trigger":"contact.created","channel":"email","provider":"cloudflare","subject":"Welcome","body":"Hello","delayMinutes":0}. Stage filters require list_pipeline.'
       : '')
+  if (isPlaybookTool(name)) {
+    const { properties, required } = playbookToolSchemas[name]
+    return tool(name, label, properties, required)
+  }
+  if (name === 'dashboard_schema' || name === 'preview_dashboard' || name === 'draft_dashboard') {
+    const schema = dashboardToolSchemas[name]
+    return tool(name, label, schema.properties, 'required' in schema ? schema.required : [])
+  }
+  if (isCollectionTool(name)) {
+    const { properties, required } = collectionToolSchemas[name]
+    const instructions =
+      name === 'manage_collection_schema'
+        ? '. Create objects and fields with changes. For edits and archives include the current object revision. To restore, update with changes.archived=false. See the custom objects schema for valid changes.'
+        : name === 'bulk_edit_collection_records' || name === 'revert_collection_record'
+          ? '. Call with mode=preview, review the result, then send the same change with mode=apply and the returned receipt.'
+          : name === 'list_collections'
+            ? '. Omit object to list. Use archived=true as an administrator to include archived definitions.'
+            : ''
+    return tool(name, label + instructions, properties, required)
+  }
   const integer = { type: 'integer', minimum: 0 }
   const id = { id: string }
   switch (name) {
@@ -493,16 +516,20 @@ async function runTool(env: Env, name: string, args: Record<string, unknown>, or
       smsConsent: false,
       emailConsent: false,
     }
-    await mutateWorkspace(env, async (workspace) => {
-      if (
-        contact.email &&
-        (workspace.contacts.some((item) => item.email.toLowerCase() === contact.email.toLowerCase()) ||
-          (await contactForEmail(env, contact.email)))
-      ) {
-        throw new HttpError(409, 'A contact with this email address already exists.')
-      }
-      return { contacts: [...workspace.contacts, contact] }
-    })
+    await mutateWorkspace(
+      env,
+      async (workspace) => {
+        if (
+          contact.email &&
+          (workspace.contacts.some((item) => item.email.toLowerCase() === contact.email.toLowerCase()) ||
+            (await contactForEmail(env, contact.email)))
+        ) {
+          throw new HttpError(409, 'A contact with this email address already exists.')
+        }
+        return { contacts: [...workspace.contacts, contact] }
+      },
+      { id: null, source: 'shared' },
+    )
     return callResult(contact)
   }
 
@@ -731,6 +758,8 @@ export async function handleMcp(request: Request, env: Env) {
         }
         return respond(await runTool(env, chosen.name, args, new URL(request.url).origin))
       } catch (error) {
+        if (error instanceof CollectionToolConflict)
+          return respond(callResult({ error: error.message, conflicts: error.conflicts }, true))
         if (error instanceof HttpError) return respond(callResult({ error: error.message }, true))
         return rpcError(id, -32603, 'The tool failed.')
       }

@@ -1,6 +1,7 @@
 import type { Contact, Deal, Member, Workspace } from '../src/model'
 import type { Env, WorkspaceState } from './platform'
 import { HttpError } from './http'
+import { recordAuditPrune, recordAuditWrite } from './record-audit'
 
 export const written = 'EXISTS(SELECT 1 FROM workspace_state WHERE id=1 AND last_write=?)'
 type Collection = 'contacts' | 'deals'
@@ -195,8 +196,11 @@ export async function recordWrites(
   next: Workspace,
   now: string,
   writeId: string,
+  sessionHash?: string,
+  agent?: import('./record-audit').RecordAgent,
 ) {
   const statements: D1PreparedStatement[] = []
+  let audit = false
   const before = current.workspace
   const removedStages = before.stages
     .filter((stage) => !next.stages.some((s) => s.id === stage.id))
@@ -254,6 +258,20 @@ export async function recordWrites(
       key === 'contacts' ? changedRows(before.contacts, next.contacts) : changes
     const table = 'crm_' + key
     if (key === 'contacts') await inUse('contact_id', removed, 'contact')
+    const embeddedBefore = current.embedded ? before[key] : undefined
+    if (added.length)
+      statements.push(
+        recordAuditWrite(env, key, 'created', added, now, writeId, sessionHash, undefined, agent),
+      )
+    if (updated.length)
+      statements.push(
+        recordAuditWrite(env, key, 'updated', updated, now, writeId, sessionHash, embeddedBefore, agent),
+      )
+    if (removed.length)
+      statements.push(
+        recordAuditWrite(env, key, 'deleted', removed, now, writeId, sessionHash, embeddedBefore, agent),
+      )
+    audit ||= Boolean(added.length || updated.length || removed.length)
     if (current.embedded) {
       // First write of an older demo seed moves its complete arrays.
       if (next[key].length) statements.push(insertRows(env, key, next[key], now, writeId))
@@ -317,5 +335,6 @@ export async function recordWrites(
         )
     }
   }
+  if (audit) statements.push(recordAuditPrune(env, now, writeId))
   return statements
 }

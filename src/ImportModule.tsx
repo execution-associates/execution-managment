@@ -48,6 +48,7 @@ import {
   systemLabels,
   systemName,
   targetLabels,
+  type ApiSource,
   type Checkpoint,
   type CrmSystem,
   type CsvAnalysis,
@@ -69,7 +70,7 @@ type Props = {
 }
 type Step = 'source' | 'plan' | 'data' | 'map' | 'organize' | 'review' | 'run'
 type Method = 'csv' | 'api'
-type ApiSource = 'highlevel' | 'hubspot'
+type ConnectionStatus = { connected: boolean; locationId?: string; twentyOrigin?: string }
 type CsvSlot = { file: File; analysis: CsvAnalysis; mapping: Mapping; stageCols: string }
 type BatchResult = {
   imported: number
@@ -99,6 +100,7 @@ const csvSteps: typeof crmSteps = [
 const systemBlurb: Record<CrmSystem, string> = {
   highlevel: 'CSV export or API connection',
   hubspot: 'CSV export or private app connection',
+  twenty: 'CSV export or API key connection',
   salesforce: 'Report or data export CSV files',
   other: 'Any CRM that exports CSV',
 }
@@ -116,6 +118,11 @@ const keySteps: Record<ApiSource, string[]> = {
     'Open Development > Keys > Service keys and create a key. An existing legacy private app token also works.',
     'Add only the read scopes crm.objects.contacts.read, crm.objects.deals.read and crm.schemas.deals.read.',
     'Copy the key (it starts with pat-). HubSpot menu names can vary by account.',
+  ],
+  twenty: [
+    'In Twenty, open Settings > Developers > API and create an API key.',
+    'Assign a role with read access to People and, if you want to import deals, Opportunities. Copy the key when it is shown.',
+    'For a self-hosted workspace, ask your server operator to approve its HTTPS origin. Use a CSV export if a read-only key or an approved connection is unavailable.',
   ],
 }
 
@@ -183,9 +190,10 @@ export default function ImportModule({ onClose, refresh, ask, demo, csvOnly = fa
   const [slots, setSlots] = useState<Partial<Record<Entity, CsvSlot>>>({})
   const [analyzing, setAnalyzing] = useState<Partial<Record<Entity, number>>>({})
   const [tab, setTab] = useState<Entity>('contacts')
-  const [connected, setConnected] = useState<{ connected: boolean; locationId?: string }>()
+  const [connected, setConnected] = useState<ConnectionStatus>()
   const [key, setKey] = useState('')
   const [locationId, setLocationId] = useState('')
+  const [twentyOrigin, setTwentyOrigin] = useState('')
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [apiPreview, setApiPreview] = useState<Partial<Record<Entity, Record<string, string>[]>>>({})
@@ -218,7 +226,7 @@ export default function ImportModule({ onClose, refresh, ask, demo, csvOnly = fa
   useEffect(() => {
     if (step !== 'review') setConfirmed(false)
   }, [step])
-  const canApi = apiSystems.includes(system)
+  const canApi = apiSystems.some((candidate) => candidate === system)
   const apiSource = system as ApiSource
   const source = csvOnly
     ? 'contact-csv' + sourceIdentity('other', customName).slice(5, 67)
@@ -365,7 +373,7 @@ export default function ImportModule({ onClose, refresh, ask, demo, csvOnly = fa
     if (step !== 'data' || method !== 'api' || demo) return
     let live = true
     setConnected(undefined)
-    sourceCall<{ connected: boolean; locationId?: string }>({ action: 'status' })
+    sourceCall<ConnectionStatus>({ action: 'status' })
       .then((r) => live && setConnected(r))
       .catch((e) => live && (setConnected({ connected: false }), setError(e.message)))
     return () => {
@@ -377,10 +385,11 @@ export default function ImportModule({ onClose, refresh, ask, demo, csvOnly = fa
     setBusy('connect')
     setError('')
     try {
-      const r = await sourceCall<{ connected: boolean; locationId?: string }>({
+      const r = await sourceCall<ConnectionStatus>({
         action: 'connect',
         key: key.trim(),
         ...(apiSource === 'highlevel' ? { locationId: locationId.trim() } : {}),
+        ...(apiSource === 'twenty' ? { twentyOrigin: twentyOrigin.trim() } : {}),
       })
       setConnected(r)
       if (!r.connected) setError('The connection was not accepted. Check the key and its scopes.')
@@ -1234,7 +1243,8 @@ export default function ImportModule({ onClose, refresh, ask, demo, csvOnly = fa
                 <div className="imp-connected">
                   <p>
                     <CircleCheck size={16} /> Connected
-                    {connected.locationId ? ' to location ' + connected.locationId : ''}. The key is stored on
+                    {connected.locationId ? ' to location ' + connected.locationId : ''}
+                    {connected.twentyOrigin ? ' to ' + connected.twentyOrigin : ''}. The key is stored on
                     the server only.
                   </p>
                   <button
@@ -1256,7 +1266,7 @@ export default function ImportModule({ onClose, refresh, ask, demo, csvOnly = fa
                 >
                   <label className="field">
                     <span>
-                      {apiSource === 'highlevel' ? 'Private integration token' : 'Private app access token'}
+                      {apiSource === 'highlevel' ? 'Private integration token' : apiSource === 'twenty' ? 'API key' : 'Private app access token'}
                     </span>
                     <input
                       type="password"
@@ -1279,6 +1289,21 @@ export default function ImportModule({ onClose, refresh, ask, demo, csvOnly = fa
                       />
                     </label>
                   )}
+                  {apiSource === 'twenty' && (
+                    <label className="field">
+                      <span>Self-hosted HTTPS origin (optional)</span>
+                      <input
+                        type="url"
+                        placeholder="https://crm.example.com"
+                        autoComplete="off"
+                        spellCheck={false}
+                        value={twentyOrigin}
+                        disabled={demo}
+                        onChange={(e) => setTwentyOrigin(e.target.value)}
+                      />
+                      <small>Leave blank for Twenty Cloud. Your server operator must approve self-hosted origins.</small>
+                    </label>
+                  )}
                   <button
                     className="btn primary"
                     disabled={
@@ -1294,6 +1319,12 @@ export default function ImportModule({ onClose, refresh, ask, demo, csvOnly = fa
               Records are read 100 at a time and imported in order: contacts first, then deals. Nothing is
               changed in {name}.
             </p>
+            {apiSource === 'twenty' && (
+              <p className="imp-hint">
+                Direct import offers Twenty’s standard opportunity stages. Choose CSV on the Source step to
+                import custom stage labels or company names.
+              </p>
+            )}
           </section>
         )}
 

@@ -1,7 +1,7 @@
-# API import sources: GoHighLevel and HubSpot
+# API import sources
 
 `worker/import-sources.ts` reads contacts, deals and pipelines from a customer's GoHighLevel
-(LeadConnector) or HubSpot account so the CRM import can ingest them page by page. It was written from
+(LeadConnector), HubSpot or Twenty account so the CRM import can ingest them page by page. It was written from
 the providers' public documentation only (checked 2026-12-18). No live call was made and no credential
 was used, so every behaviour marked **unverified** below must be confirmed once with a real key.
 
@@ -20,14 +20,14 @@ Request body:
 
 ```json
 { "action": "connect|status|disconnect|page|pipelines",
-  "source": "highlevel|hubspot",
-  "key": "...", "locationId": "...", "cursor": "...", "entity": "contacts|deals" }
+  "source": "highlevel|hubspot|twenty",
+  "key": "...", "locationId": "...", "twentyOrigin": "...", "cursor": "...", "entity": "contacts|deals" }
 ```
 
 | Action | Needs | Returns |
 | --- | --- | --- |
-| `connect` | `key`; `locationId` for GoHighLevel | `{connected: true, locationId?}` after one read-only check |
-| `status` | | `{connected, locationId?}` from the stored credential, with no provider call |
+| `connect` | `key`; `locationId` for GoHighLevel; optional `twentyOrigin` for self-hosted Twenty | `{connected: true, locationId?, twentyOrigin?}` after one read-only check |
+| `status` | | `{connected, locationId?, twentyOrigin?}` from the stored credential, with no provider call |
 | `disconnect` | | `{connected: false}` |
 | `page` | optional `cursor`, `entity` (default `contacts`) | `{rows: Record<string,string>[], next?}` |
 | `pipelines` | | `{pipelines: {id, name, stages: {id, name}[]}[]}` (deal pipelines) |
@@ -112,6 +112,7 @@ The key is sealed with the existing AES-GCM scheme in `provider_credentials` (`s
 | --- | --- | --- |
 | GoHighLevel | `IMPORT_SOURCE_HIGHLEVEL` | `{"key", "locationId"}` |
 | HubSpot | `IMPORT_SOURCE_HUBSPOT` | `{"key"}` |
+| Twenty | `IMPORT_SOURCE_TWENTY` | `{"key", "twentyOrigin"}` |
 
 These names are not in the list that `withCredentials()` loads, so the key never enters the Worker
 environment, the assistant, a model prompt or a response. `connect` makes one read-only check first and
@@ -187,3 +188,40 @@ and 5 requests per second.
   (`results[{id,label,displayOrder,stages[]}]`) follow the v3 API; the fetched guides did not print them.
 - **GoHighLevel Location ID location** in the UI (see above).
 - No live call was made for any of this.
+
+## Twenty
+
+1. In Twenty, open **Settings → Developers → API** and create an API key. Assign a role with read
+   permission for **People**. Add **Opportunities** read permission to import deals. Choose an
+   expiration date and copy the key when it is displayed. Custom API-key roles on Twenty Cloud
+   require the Organization plan. [Twenty API documentation](https://docs.twenty.com/developers/extend/api)
+2. Select **Twenty** and **API connection** in the import wizard. Paste the key. Leave the origin
+   blank for Twenty Cloud, which uses `https://api.twenty.com`.
+3. For self-hosted Twenty, the server operator sets `TWENTY_IMPORT_ALLOWED_ORIGINS` to a comma-separated
+   list of exact, lowercase HTTPS DNS origins such as `https://crm.example.com`. Approve only trusted
+   public HTTPS endpoints whose DNS and TLS configuration the operator has verified. Ports other than
+   the HTTPS default, credentials, IP literals, paths, query strings and fragments are rejected.
+   The browser selects an already approved origin. The server checks the allowlist on each read and
+   refuses redirects.
+
+The connector calls `GET /rest/people` and `GET /rest/opportunities`, sorted by record ID, with up to
+100 rows per request. It passes Twenty's opaque `pageInfo.endCursor` as `starting_after` when
+`hasNextPage` is true. A Twenty cursor is valid only for the entity that produced it. Twenty Cloud
+documents a limit of 100 requests per minute per workspace. A 429 pauses on the same page.
+
+People import with their primary email and phone. The Companies relation ID is available as an
+extra field. Company names, notes and custom Twenty objects are outside the direct import.
+Opportunities link by Point of Contact ID. Amounts are converted from micros to the original currency
+units. The destination uses a single amount field, so review any currency differences before import.
+The connector proposes a single **Twenty Opportunities** pipeline with Twenty's standard New,
+Screening, Meeting, Proposal and Customer stages. Custom stage codes can match existing destination
+stages by name. Unmatched stages go to the Imported stage.
+
+If you need company names, custom stage labels, or cannot create an appropriate API key, use the
+CSV path. Use **Export View** on the People and Opportunities list views separately with the visible
+columns and filters you need. Include People IDs and Opportunity Point of Contact IDs to preserve
+links. Add a Pipeline column if needed and map it alongside Stage and Amount. Twenty stops exports
+that exceed 1 GB or one hour, so use filtered batches for larger views. [Twenty export guide](https://docs.twenty.com/user-guide/data-migration/how-tos/export-your-data)
+
+Twenty was checked against its public API documentation and mock fixtures. Live workspace behavior
+and self-hosted version compatibility remain unverified.
