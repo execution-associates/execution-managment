@@ -33,6 +33,8 @@ A branch that adds another kind of binding, such as a queue or KV, fails to depl
 
 To deploy or remove one by hand, run the **Cloudflare preview** workflow with the pull request number.
 
+The files in `preview/` are always taken from `main`, so a pull request that changes them does not see the change in its own preview. Sample data for a new feature is added there.
+
 ## Cost and limits
 
 The account is on Workers Paid, so previews add no fixed cost. Requests, D1 and R2 use draws on the plan's included amounts, and a handful of idle previews is far inside them. The limits that apply are per account: 500 Workers and 250 cron triggers.
