@@ -4,7 +4,7 @@
 
 Back up first. Apply `0045_team_chat.sql` and `0047_chat_alerts.sql` on D1 before publishing the Worker. VM startup applies them automatically. They only add tables. [Chat](chat.md) stays off until an administrator turns it on in **Create → Module marketplace**.
 
-**Cloudflare needs one configuration change for live messages.** The automatic updater pauses because `wrangler.jsonc` changed. Keep your own IDs, routes and secrets, and add these top-level entries.
+**Cloudflare needs one configuration change for live messages.** The automatic updater pauses because `wrangler.jsonc` changed. Keep your own IDs, routes and secrets, and add these top-level entries. If your file already has either key, add to its list.
 
 ```json
 "durable_objects": { "bindings": [{ "name": "CHAT_HUB", "class_name": "ChatHub" }] },
@@ -15,7 +15,21 @@ Behind a proxy other than Caddy, allow WebSocket upgrades on `/api/chat/live`. W
 
 **Sign-in change for everyone.** Using the CRM now keeps you signed in for up to 30 days after signing in. Seven days without use still signs you out. Suspending someone or signing them out in Team still takes effect at once.
 
-To roll back, deploy the older version and keep the migrations. Older versions ignore Chat. On Cloudflare, keep the `ChatHub` entries and class until you no longer need the newer version, because a Worker cannot drop a Durable Object class without its own migration.
+To roll back, deploy the older version and keep the database migrations. Older versions ignore Chat.
+
+**On Cloudflare, adding those entries ends one-click rollback.** `wrangler rollback` and the dashboard cannot return to a version from before a Durable Object was added. To keep that option at first, publish this version without the two entries. Chat then checks for messages on a timer. Add them in a separate `wrangler deploy` once you are happy with the release.
+
+After adding them, go back by deploying the older code with no `CHAT_HUB` binding and this `migrations` list. The object holds only open connections, so no messages are lost.
+
+```json
+"migrations": [
+  { "tag": "chat-hub", "new_sqlite_classes": ["ChatHub"] },
+  { "tag": "chat-hub-removed", "deleted_classes": ["ChatHub"] }
+]
+```
+
+To return to Chat later, keep both entries, append `{ "tag": "chat-hub-2", "new_sqlite_classes": ["ChatHub"] }` and restore the binding.
+
 ## v0.15.0 Signatures
 
 Back up the database and files. Apply `0044_signatures.sql` after `0043_file_shares.sql` on D1 before publishing. The VM applies it on startup. Deploy the server and web files together: the server reads its document fonts from the web files. Nothing is sent by the upgrade.
