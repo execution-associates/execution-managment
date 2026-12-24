@@ -140,6 +140,9 @@ export function pdfResponse(bytes: Uint8Array, name?: string) {
     },
   })
 }
+// The record says when an AI app acted for someone.
+const actor = (auth: AuthContext) =>
+  'By ' + auth.member.name + (auth.key ? ', through a connected AI app' : '')
 export const signedName = (title: string) =>
   fileName(Array.from(title).slice(0, 180).join('') + ' (signed).pdf')
 
@@ -359,21 +362,17 @@ async function send(request: Request, env: Env, auth: AuthContext, row: RequestR
     throw new HttpError(429, 'You reached the hourly limit for signing emails. Try again later.')
   const next = crypto.randomUUID()
   const guard = atRevision(row.id, next)
+  // Access can end while this runs, so the write itself checks it again.
+  const access = auth.key ?? {
+    sql: 'EXISTS(SELECT 1 FROM member_sessions WHERE token_hash=? AND revoked_at IS NULL AND expires_at>?)',
+    params: [auth.sessionHash, new Date(now).toISOString()],
+  }
   const first = row.ordered ? signers.slice(0, 1) : signers
   const result = await env.DB.batch([
     env.DB.prepare(
-      `UPDATE sign_requests SET status='sent',sent_at=?,expires_at=?,revision=? WHERE id=? AND revision=? AND status='draft'
-       AND EXISTS(SELECT 1 FROM member_sessions WHERE token_hash=? AND revoked_at IS NULL AND expires_at>?)`,
-    ).bind(
-      now,
-      now + row.days * day,
-      next,
-      row.id,
-      String(revision ?? ''),
-      auth.sessionHash,
-      new Date(now).toISOString(),
-    ),
-    addEvent(env, { requestId: row.id, kind: 'sent', request, detail: 'By ' + member.name, at: now }, guard),
+      `UPDATE sign_requests SET status='sent',sent_at=?,expires_at=?,revision=? WHERE id=? AND revision=? AND status='draft' AND ${access.sql}`,
+    ).bind(now, now + row.days * day, next, row.id, String(revision ?? ''), ...access.params),
+    addEvent(env, { requestId: row.id, kind: 'sent', request, detail: actor(auth), at: now }, guard),
     ...first.map((s) => queueMail(env, { requestId: row.id, signerId: s.id, kind: 'invite' }, guard)),
   ])
   if (result[0].meta.changes !== 1) throw conflict()
@@ -482,7 +481,7 @@ export async function signatures(request: Request, env: Env, auth: AuthContext, 
   else if (body.action === 'send') await send(request, env, auth, row, body.revision)
   else if (body.action === 'remind') await remind(env, auth, row, body.signerId)
   else if (body.action === 'cancel') {
-    const [result] = await closeRequest(env, row, 'cancelled', request, 'By ' + member.name)
+    const [result] = await closeRequest(env, row, 'cancelled', request, actor(auth))
     if (result.meta.changes !== 1) throw conflict()
   } else if (body.action === 'discard') {
     const [, result] = await env.DB.batch([
