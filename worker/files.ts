@@ -54,6 +54,7 @@ export async function pruneFiles(env: Env) {
     AND NOT EXISTS (SELECT 1 FROM workspace_files WHERE coalesce(blob_id,workspace_files.id) = file_cleanup.id)
     AND NOT EXISTS (SELECT 1 FROM file_recovery WHERE blob_id=file_cleanup.id)
     AND NOT EXISTS (SELECT 1 FROM file_sources WHERE blob_id=file_cleanup.id)
+    AND NOT EXISTS (SELECT 1 FROM sign_requests WHERE blob_id=file_cleanup.id)
     ORDER BY delete_after LIMIT 25`,
   )
     .bind(new Date().toISOString())
@@ -61,7 +62,7 @@ export async function pruneFiles(env: Env) {
   await Promise.all(due.results.map(({ id }) => cleanFile(env, id)))
 }
 
-async function readUpload(request: Request, limit = maxUpload) {
+export async function readUpload(request: Request, limit = maxUpload) {
   const type = request.headers.get('Content-Type')
   if (!type?.toLowerCase().startsWith('multipart/form-data;'))
     throw new HttpError(415, 'Expected a multipart file upload.')
@@ -155,7 +156,7 @@ async function storedFile(env: Env, id: string, ownerId: string, expectedRevisio
   return file
 }
 
-async function discardStaged(env: Env, blobId: string) {
+export async function discardStaged(env: Env, blobId: string) {
   const committed = await env.DB.prepare(
     'SELECT id FROM workspace_files WHERE coalesce(blob_id,id)=? UNION ALL SELECT id FROM file_recovery WHERE blob_id=?',
   )
@@ -279,7 +280,7 @@ export function fileRange(value: string | null, size: number) {
   return { offset, length: end - offset + 1 }
 }
 
-const inlineTypes = new Set([
+export const inlineTypes = new Set([
   'image/png',
   'image/jpeg',
   'image/gif',
@@ -349,6 +350,8 @@ export async function deleteFile(env: Env, auth: AuthContext, id: string, reques
   const blobId = file.blob_id ?? id
   if (await attached(env, id))
     throw new HttpError(409, 'This file is attached to a sent or pending email. Keep the original in Files.')
+  if (await env.DB.prepare('SELECT 1 FROM sign_requests WHERE final_file_id=?').bind(id).first())
+    throw new HttpError(409, 'This is a completed signed document. It stays in Files as the record of the agreement.')
   const next = await writeWorkspace(
     env,
     state,

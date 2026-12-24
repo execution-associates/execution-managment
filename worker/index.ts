@@ -41,7 +41,12 @@ import { credentialsRoute } from './credentials'
 import { deleteFile, downloadFile, pruneFiles, receiveEmail, replaceFile, uploadFile } from './files'
 import { listFiles } from './file-catalog'
 import { fileSharing } from './file-sharing'
+import { signatures, signatureJobs } from './signatures'
+import { publicSign } from './sign'
 import { uploadRoute } from './file-uploads'
+import { chatRoute } from './team-chat'
+import { pruneChat } from './chat-files'
+import { emailMissedChat } from './chat-notify'
 import { adoptFiles } from './file-adopt'
 import { driveRoute } from './drive'
 import { HttpError, json, readJsonObject, requireSameOrigin } from './http'
@@ -217,6 +222,7 @@ async function api(request: Request, env: Env, pathname: string, ctx?: Execution
     return json({ ok: true })
   }
   if (pathname === '/api/recovery') return recovery(request, env, ctx)
+  if (pathname === '/api/sign') return publicSign(request, env)
   if (pathname === '/api/login') {
     if (request.method !== 'POST') throw new HttpError(405, 'Use POST.')
     return login(request, env)
@@ -265,6 +271,7 @@ async function api(request: Request, env: Env, pathname: string, ctx?: Execution
     return sendMail(request, env, auth)
   }
   if (pathname === '/api/workspace') return workspaceRoute(request, env, auth)
+  if (pathname.startsWith('/api/chat/')) return chatRoute(request, env, auth, pathname, ctx)
   if (pathname.startsWith('/api/providers/')) return credentialsRoute(request, env, auth)
   if (pathname === '/api/social/media') {
     if (request.method !== 'POST') throw new HttpError(405, 'Use POST.')
@@ -276,6 +283,8 @@ async function api(request: Request, env: Env, pathname: string, ctx?: Execution
   if (pathname === '/api/files/uploads' || pathname.startsWith('/api/files/uploads/'))
     return uploadRoute(request, env, auth)
   if (pathname === '/api/drive') return driveRoute(request, env, auth)
+  if (pathname === '/api/signatures' || pathname.startsWith('/api/signatures/'))
+    return signatures(request, env, auth, pathname)
   const sharing = pathname.match(/^\/api\/files\/([\w.-]{1,100})\/sharing$/)
   if (sharing) return fileSharing(request,env,auth,sharing[1])
   const replace = pathname.match(/^\/api\/files\/([\w.-]{1,100})\/replace$/)
@@ -309,11 +318,13 @@ async function api(request: Request, env: Env, pathname: string, ctx?: Execution
 
 export async function runScheduled(env: Env) {
   const state = await readWorkspace(env)
-  const jobs: Promise<unknown>[] = [pruneAuth(env), pruneFiles(env), pruneStudio(env), pruneDiagnostics(env)]
+  const jobs: Promise<unknown>[] = [pruneAuth(env), pruneFiles(env), pruneStudio(env), pruneDiagnostics(env), pruneChat(env)]
   if (state)
     jobs.push(
       prepareMonthlyDrafts(env),
       dispatchCampaigns(env),
+      emailMissedChat(env, state.workspace),
+      signatureJobs(env),
       pruneVoice(env),
       dispatchSupport(env),
       dispatchAutomation(env, state.workspace, {

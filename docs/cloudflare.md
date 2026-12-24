@@ -83,6 +83,8 @@ Open `wrangler.jsonc` in a text editor. For a first deployment **without email**
   "r2_buckets": [
     { "binding": "FILES", "bucket_name": "execution-managment-files" }
   ],
+  "durable_objects": { "bindings": [{ "name": "CHAT_HUB", "class_name": "ChatHub" }] },
+  "migrations": [{ "tag": "chat-hub", "new_sqlite_classes": ["ChatHub"] }],
   "triggers": { "crons": ["* * * * *"] },
   "vars": {
     "ENVIRONMENT": "production",
