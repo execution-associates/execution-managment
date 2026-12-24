@@ -41,6 +41,17 @@ export function personalPrompt(endpoint: string, client: DesktopClient) {
     'Verify the registered connection with tools/list only. Never call business tools during setup. Report the domain, client and available tool names, distinguishing a verified key from a connected client. If access is missing, name the needed grant in Team → MCP access. For missing or unsupported software offer Profile → Personal MCP → Check key and a compatible desktop app. For login problems offer the app’s sign-in screen and retry the same endpoint.'
   )
 }
+export function browserPrompt(endpoint: string) {
+  return (
+    'Connect my external assistant to my personal CRM tools at ' +
+    endpoint +
+    ' using browser sign-in. ' +
+    'Add it yourself as a remote MCP server over Streamable HTTP with OAuth, named for this workspace, and start its sign-in so my browser opens. Never ask me to open a terminal or run a command. ' +
+    'I will sign in and choose the permissions in the browser. Never ask for my CRM password, a personal key or a sign-in link in chat. ' +
+    'Do not change unrelated connections. When I return, verify with tools/list only and report the domain and tool names. ' +
+    'If this app does not support OAuth for remote MCP servers, say so and point me to Profile → Personal MCP to use a personal key instead.'
+  )
+}
 export function chatPrompt(origin: string, client: 'codex' | 'claude') {
   return (
     'Pair ' +

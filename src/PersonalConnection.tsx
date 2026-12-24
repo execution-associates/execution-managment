@@ -45,7 +45,7 @@ export function PersonalConnection({
   const prompt = personalPrompt(endpoint, client)
   return (
     <section className="mcp-status stack">
-      <h3>Connect my AI app</h3>
+      <h3>Connect with a personal key</h3>
       <p>
         Use your CRM tools from your own assistant. Paste the instructions into your desktop agent. Enter your
         key only when a private field opens for <strong>{location.host}</strong>.
@@ -124,7 +124,7 @@ export function PersonalConnection({
         <p>
           Open the app’s MCP connections, add a Streamable HTTP server at <code>{endpoint}</code>, choose
           Bearer and enter your personal key in its secure field. Refresh tools. If the app only supports
-          OAuth, use a compatible client or contact your admin.
+          OAuth, use browser sign-in above.
         </p>
       </details>
     </section>

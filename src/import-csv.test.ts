@@ -10,6 +10,7 @@ import {
   CsvParser,
   defaultMapping,
   detectDelimiter,
+  exportInstructions,
   fromApiRow,
   loadCheckpoint,
   normalizeHeaders,
@@ -23,6 +24,14 @@ import {
   MAX_BATCH_BYTES,
   type Checkpoint,
 } from './import-csv'
+
+it('maps Twenty People and Opportunity CSV exports for linked imports', () => {
+  expect(defaultMapping(['Person ID', 'Name First Name', 'Name Last Name', 'Emails Primary Email'], 'contacts', 'twenty'))
+    .toEqual({ 'Person ID': 'externalId', 'Name First Name': 'firstName', 'Name Last Name': 'lastName', 'Emails Primary Email': 'email' })
+  expect(defaultMapping(['Opportunity ID', 'Name', 'Point of Contact ID', 'Stage', 'Amount'], 'deals', 'twenty'))
+    .toEqual({ 'Opportunity ID': 'externalId', Name: 'title', 'Point of Contact ID': 'contactExternalId', Stage: 'stage', Amount: 'value' })
+  expect(exportInstructions('twenty')).toContain('People and Opportunities')
+})
 
 /** Feed text through the parser in pieces of `size` characters. */
 function chunked(text: string, size: number) {

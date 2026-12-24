@@ -1,0 +1,63 @@
+.oauth-page {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 72px 16px 24px;
+}
+.oauth-card {
+  width: min(100%, 560px);
+  box-sizing: border-box;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 24px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.oauth-card h1 {
+  font-size: 24px;
+  margin: 0 0 12px;
+}
+.oauth-warning {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 12px;
+  margin: 12px 0;
+}
+.oauth-tools {
+  border: 0;
+  border-top: 1px solid var(--line);
+  padding: 8px 0;
+  margin: 12px 0 0;
+  min-width: 0;
+}
+.oauth-tools legend {
+  font-weight: 600;
+  padding-right: 8px;
+}
+.oauth-tools label {
+  display: grid;
+  grid-template-columns: 18px 1fr;
+  gap: 8px;
+  align-items: start;
+  padding: 6px 0;
+  font-weight: 400;
+}
+.oauth-tools input {
+  width: 16px;
+  height: 16px;
+  margin: 3px 0;
+}
+.oauth-connections {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.oauth-connections li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 0;
+}

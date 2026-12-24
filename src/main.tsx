@@ -1,5 +1,7 @@
+import { I18nProvider, useI18n } from './i18n'
 import { useFinance } from './finance/useFinance'
 import McpAccess from './McpAccess'
+import { isMcpOAuthRequest, McpOAuthConsent } from './McpOAuthConsent'
 import { lazy, Suspense, useState, useEffect, useRef, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
@@ -46,7 +48,7 @@ import Workflows from './Workflows'
 import Settings, { Payments } from './Settings'
 
 import { AppearanceOptions, MenuSwitch, ThemeSwitch, useAppearance } from './Appearance'
-import { icons, Navigation, sectionTitle as title } from './Navigation'
+import { icons, Navigation, usePageTitle } from './Navigation'
 import './shell.css'
 import Assistant from './AssistantPanel'
 import type { PageChoice } from './WebsiteHome'
@@ -56,6 +58,9 @@ import type { Question } from './reports/operations'
 const OperationsCenter = lazy(() => import('./reports/OperationsCenter'))
 const Reports = lazy(() => import('./reports/Reports'))
 const Finance = lazy(() => import('./finance/Finance'))
+const Collections = lazy(() => import('./Collections'))
+const PersonalModules = lazy(() => import('./Marketplace').then((m) => ({ default: m.PersonalModules })))
+const RecordAudit = lazy(() => import('./RecordAudit'))
 const Marketplace = lazy(() => import('./Marketplace'))
 const SupportDesk = lazy(() => import('./SupportDesk'))
 const OfficePage = lazy(() => import('./modules/OfficePage'))
@@ -88,6 +93,8 @@ type Overlay =
   | 'reports'
   | 'operations'
   | 'marketplace'
+  | 'modules'
+  | 'audit'
   | 'support'
   | 'voice'
 const demoKey = 'execution-managment.sample.v2'
@@ -158,10 +165,27 @@ function useModulePreference(key: string, notify: (message: string) => void) {
   return [enabledKey === key, toggle] as const
 }
 function App() {
+  const state = useState<Snapshot>()
+  const sampleState = useState(false)
+  return (
+    <I18nProvider memberId={state[0]?.memberId} demo={sampleState[0]}>
+      <WorkspaceApp state={state} sampleState={sampleState} />
+    </I18nProvider>
+  )
+}
+function WorkspaceApp({
+  state,
+  sampleState,
+}: {
+  state: [Snapshot | undefined, React.Dispatch<React.SetStateAction<Snapshot | undefined>>]
+  sampleState: [boolean, React.Dispatch<React.SetStateAction<boolean>>]
+}) {
+  const { t } = useI18n()
+  const title = usePageTitle()
   const checkout = new URLSearchParams(location.search).get('checkout')
-  const [snapshot, setSnapshot] = useState<Snapshot>()
+  const [snapshot, setSnapshot] = state
   const [loading, setLoading] = useState(true)
-  const [demo, setDemo] = useState(false)
+  const [demo, setDemo] = sampleState
   const [office, openOffice] = useState(officeRoute)
   const [section, setSection] = useState<Section>(
     () => sections.find((s) => s === location.hash.slice(1)) ?? 'Overview',
@@ -312,7 +336,10 @@ function App() {
   }, [demo, snapshot])
   useEffect(() => {
     if (checkout === 'success' || checkout === 'canceled') return
-    const onboarding = location.hash.startsWith('#access=') || location.hash.startsWith('#invite=') || location.hash === '#first'
+    const onboarding =
+      location.hash.startsWith('#access=') ||
+      location.hash.startsWith('#invite=') ||
+      location.hash === '#first'
     if (
       !onboarding &&
       (sessionStorage.getItem('execution-sample') === '1' ||
@@ -436,7 +463,7 @@ function App() {
             sessionStorage.removeItem('execution-sample')
             setDemo(false)
             setSnapshot(s)
-            if (!office) go(section==='Inbox'?'Inbox':'Overview')
+            if (!office) go(section === 'Inbox' ? 'Inbox' : 'Overview')
           }}
           tryDemo={() => {
             explore()
@@ -597,14 +624,22 @@ function App() {
         setup={() => setSetup(true)}
       />
     ),
-    Contacts: (
-      <Contacts
-        {...props}
-        openId={openId}
-        openImport={() => setOverlay('import')}
-        openCsv={() => setOverlay('csv')}
-      />
-    ),
+    Contacts:
+      openId === 'collections' ? (
+        <Suspense fallback={<div role="status">Loading custom objects…</div>}>
+          <button className="link" onClick={() => go('Contacts')}>
+            ← {t(['Contacts', 'Contactos', 'Contacts'])}
+          </button>
+          <Collections {...props} />
+        </Suspense>
+      ) : (
+        <Contacts
+          {...props}
+          openId={openId}
+          openImport={() => setOverlay('import')}
+          openCsv={() => setOverlay('csv')}
+        />
+      ),
     Pipeline: <Pipeline {...props} openId={openId} />,
     Projects: <Projects {...props} openId={openId} />,
     Files: (
@@ -663,9 +698,13 @@ function App() {
                 Sample workspace
               </button>
             )}
-            <button className="finder" onClick={() => setOverlay('search')} aria-label="Search workspace">
+            <button
+              className="finder"
+              onClick={() => setOverlay('search')}
+              aria-label={t(['Search workspace', 'Buscar en el espacio', 'Rechercher dans l’espace'])}
+            >
               <Search size={16} />
-              <span>Search</span>
+              <span>{t(['Search', 'Buscar', 'Rechercher'])}</span>
               <kbd>{navigator.platform.includes('Mac') ? '\u2318' : 'Ctrl'} K</kbd>
             </button>
             {hasStudio(me) && (
@@ -712,6 +751,8 @@ function App() {
           </div>
         }
       >
+        {overlay === 'modules' && <PersonalModules demo={demo} onClose={close} />}
+        {overlay === 'audit' && me.role === 'admin' && !demo && <RecordAudit {...props} close={close} />}
         {me.role === 'admin' && (overlay === 'import' || overlay === 'csv') && (
           <ImportModule
             key={overlay}
@@ -801,6 +842,7 @@ function App() {
             {...props}
             onClose={close}
             appearance={appearance}
+            websitePage={choice.slug}
             initialMessage={brief.text}
             preferConnected={brief.preferConnected}
             initialConnection={overlay === 'assistant' ? undefined : overlay}
@@ -809,12 +851,19 @@ function App() {
           />
         )}
       {overlay === 'search' && (
-        <Modal title="Search workspace" onClose={close}>
+        <Modal
+          title={t(['Search workspace', 'Buscar en el espacio', 'Rechercher dans l’espace'])}
+          onClose={close}
+        >
           <input
             autoFocus
             type="search"
             aria-label="Search workspace"
-            placeholder="Search records, files, pages and shortcuts"
+            placeholder={t([
+              'Search records, files, pages and shortcuts',
+              'Buscar registros, archivos, páginas y accesos',
+              'Rechercher fiches, fichiers, pages et raccourcis',
+            ])}
             value={search}
             onKeyDown={(e) => {
               const first = e.currentTarget.nextElementSibling?.querySelector('button')
@@ -879,6 +928,18 @@ function App() {
               </button>
             )}
             {!demo && !hostedDemo && me.email && <PasswordSettings email={me.email} />}
+            {!demo && !hostedDemo && (
+              <>
+                <button className="btn" onClick={() => setOverlay('modules')}>
+                  {t(['My modules', 'Mis módulos', 'Mes modules'])}
+                </button>
+                {me.role === 'admin' && (
+                  <button className="btn" onClick={() => setOverlay('audit')}>
+                    {t(['Record history', 'Historial de registros', 'Historique des fiches'])}
+                  </button>
+                )}
+              </>
+            )}
             <AppearanceOptions appearance={appearance} />
             {me.role !== 'admin' && hasStudio(me) && (
               <button className="btn" onClick={() => setOverlay('assistant')}>
@@ -889,7 +950,7 @@ function App() {
             {can('Settings') && (
               <button className="btn" onClick={() => go('Settings')}>
                 <Gear />
-                Workspace settings
+                {t(['Workspace settings', 'Configuración del espacio', 'Paramètres de l’espace'])}
               </button>
             )}
             {demo && (
@@ -980,4 +1041,4 @@ function App() {
     </div>
   )
 }
-createRoot(document.getElementById('root')!).render(<App />)
+createRoot(document.getElementById('root')!).render(isMcpOAuthRequest() ? <McpOAuthConsent /> : <App />)

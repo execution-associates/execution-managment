@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react'
 import type { PageProps, Section } from './model'
+import { useI18n, type Messages } from './i18n'
 import { useMedia } from './Appearance'
 
 export const icons = {
@@ -41,6 +42,24 @@ const groups: [string, Section[]][] = [
 const primary: Section[] = ['Overview', 'Inbox', 'Calendar', 'Pipeline', 'Contacts', 'Projects']
 const compact = matchMedia('(max-width: 1000px)')
 export const sectionTitle = (s: Section) => (s === 'Social' ? 'Social calendar' : s)
+const labels: Record<Section, Messages> = {
+  Overview: ['Overview', 'Vista general', 'Vue d’ensemble'],
+  Inbox: ['Inbox', 'Bandeja', 'Réception'],
+  Calendar: ['Calendar', 'Calendario', 'Calendrier'],
+  Pipeline: ['Pipeline', 'Ventas', 'Ventes'],
+  Contacts: ['Contacts', 'Contactos', 'Contacts'],
+  Projects: ['Projects', 'Proyectos', 'Projets'],
+  Files: ['Files', 'Archivos', 'Fichiers'],
+  Social: ['Social calendar', 'Calendario social', 'Calendrier social'],
+  Workflows: ['Workflows', 'Flujos', 'Automatisations'],
+  Payments: ['Payments', 'Pagos', 'Paiements'],
+  Team: ['Team', 'Equipo', 'Équipe'],
+  Settings: ['Settings', 'Ajustes', 'Paramètres'],
+}
+export function usePageTitle() {
+  const { t } = useI18n()
+  return (section: Section) => t(labels[section])
+}
 type NavProps = Pick<PageProps, 'go' | 'section' | 'me' | 'data'> & {
   position: 'top' | 'side'
   finance?: boolean
@@ -49,7 +68,10 @@ type NavProps = Pick<PageProps, 'go' | 'section' | 'me' | 'data'> & {
 }
 
 export function Navigation({ position, section, go, can, unread, data, me, finance }: NavProps) {
-  const labelFor = (s: Section) => (finance && s === 'Payments' ? 'Finance' : sectionTitle(s))
+  const { t } = useI18n()
+  const title = usePageTitle()
+  const labelFor = (s: Section) =>
+    finance && s === 'Payments' ? t(['Finance', 'Finanzas', 'Finances']) : title(s)
   const small = useMedia(compact)
   const [more, setMore] = useState(false)
   const menu = useRef<HTMLDivElement>(null)
@@ -98,7 +120,7 @@ export function Navigation({ position, section, go, can, unread, data, me, finan
       <button
         key={s}
         aria-current={section === s ? 'page' : undefined}
-        aria-label={rail && s === 'Social' ? sectionTitle(s) : undefined}
+        aria-label={rail && s === 'Social' ? title(s) : undefined}
         onClick={() => visit(s)}
       >
         <Icon aria-hidden="true" />
@@ -113,7 +135,13 @@ export function Navigation({ position, section, go, can, unread, data, me, finan
       return (
         links.length > 0 && (
           <div key={name} className="nav-group">
-            <h3>{name}</h3>
+            <h3>
+              {name === 'Workspace'
+                ? t([name, 'Espacio', 'Espace'])
+                : name === 'Business'
+                  ? t([name, 'Negocio', 'Activité'])
+                  : t([name, 'Administración', 'Administration'])}
+            </h3>
             {links.map(link)}
           </div>
         )
@@ -181,7 +209,7 @@ export function Navigation({ position, section, go, can, unread, data, me, finan
               className={extra.includes(section) ? 'current-more' : ''}
               onClick={() => setMore(!more)}
             >
-              More <ChevronDown size={14} />
+              {t(['More', 'Más', 'Plus'])} <ChevronDown size={14} />
             </button>
             {more && (
               <div id="more-pages" className="nav-popup">

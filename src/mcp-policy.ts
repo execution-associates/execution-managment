@@ -24,7 +24,68 @@ const define = (
   section?: Section,
   admin = false,
 ): Entry => ({ group, mode, label, section, admin })
+export const collectionPermissions = {
+  list_collections: define('Custom objects', 'Read', 'Discover visible custom objects and fields'),
+  query_collection: define('Custom objects', 'Read', 'Search and filter visible custom records'),
+  get_collection_record: define('Custom objects', 'Read', 'Read one visible custom record'),
+  collection_record_history: define('Custom objects', 'Read', 'Read visible custom record history'),
+  create_collection_record: define('Custom objects', 'Write', 'Create a custom record'),
+  update_collection_record: define('Custom objects', 'Write', 'Edit a custom record'),
+  change_collection_record_state: define(
+    'Custom objects',
+    'Write',
+    'Move a custom record to or from the trash',
+  ),
+  bulk_edit_collection_records: define(
+    'Custom objects',
+    'Write',
+    'Preview and apply a revision-checked bulk edit',
+  ),
+  revert_collection_record: define(
+    'Custom objects',
+    'Write',
+    'Preview and restore editable values from record history',
+  ),
+  manage_collection_schema: define(
+    'Custom objects',
+    'Write',
+    'Create, edit, archive or restore objects and fields',
+    undefined,
+    true,
+  ),
+  collection_audit: define(
+    'Custom objects',
+    'Read',
+    'Read administrative custom object audit history',
+    undefined,
+    true,
+  ),
+} as const
+export type CollectionTool = keyof typeof collectionPermissions
+export const isCollectionTool = (name: PersonalTool): name is CollectionTool =>
+  Object.hasOwn(collectionPermissions, name)
+
+const playbookPermissions = {
+  playbook_schema: define('Automations', 'Read', 'Discover playbook triggers, steps and limits', undefined, true),
+  preview_playbook: define('Automations', 'Read', 'Dry-run a playbook with synthetic records', undefined, true),
+  draft_playbook: define('Automations', 'Write', 'Save a new inactive playbook draft', undefined, true),
+} as const
+export type PlaybookTool = keyof typeof playbookPermissions
+export const isPlaybookTool = (name: PersonalTool): name is PlaybookTool =>
+  Object.hasOwn(playbookPermissions, name)
+
 export const permissions = {
+  ...collectionPermissions,
+  ...playbookPermissions,
+  dashboard_schema: define(
+    'Analytics',
+    'Read',
+    'Discover dashboard card types and formulas',
+    undefined,
+    true,
+  ),
+  preview_dashboard: define('Analytics', 'Read', 'Calculate and preview dashboard cards', undefined, true),
+  draft_dashboard: define('Analytics', 'Review', 'Propose a dashboard for browser review', undefined, true),
   list_contacts: define('Contacts', 'Read', 'Search names and companies', 'Contacts'),
   get_contact: define('Contacts', 'Read', 'Contact details, notes and custom fields', 'Contacts'),
   create_contact: define('Contacts', 'Write', 'Create contacts with consent off', 'Contacts'),
@@ -66,6 +127,7 @@ export type PersonalTool = keyof typeof permissions
 export const personalTools = Object.keys(permissions) as PersonalTool[]
 export function eligible(member: Pick<Member, 'role' | 'access' | 'active'>, tool: PersonalTool) {
   const item = permissions[tool]
+  if (isCollectionTool(tool) && member.role !== 'admin' && !member.access.includes('Contacts')) return false
   return (
     member.active &&
     (member.role === 'admin' || (!item.admin && (!item.section || member.access.includes(item.section))))
@@ -91,6 +153,15 @@ export function roleTools(member: Member, roles: CustomRole[] = []) {
   return personalTools.filter((key) => {
     if (!eligible(member, key)) return false
     if (member.customRoleId) return custom?.base === member.role && custom.tools.includes(key)
+    // New capabilities require an explicitly configured grant, even for administrators.
+    if (
+      isCollectionTool(key) ||
+      isPlaybookTool(key) ||
+      key === 'dashboard_schema' ||
+      key === 'preview_dashboard' ||
+      key === 'draft_dashboard'
+    )
+      return false
     if (member.role === 'admin') return true
     const tool = permissions[key]
     return !!tool.section && (tool.mode === 'Read' || member.role === 'manager')

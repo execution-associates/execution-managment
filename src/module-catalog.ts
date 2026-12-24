@@ -198,3 +198,5 @@ export function kitAlert(item: Listing): Rule {
     delayMinutes: 0,
   }
 }
+
+export { declarativeCatalog } from './modules/catalog'

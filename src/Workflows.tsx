@@ -31,6 +31,7 @@ import {
   workflowTriggers,
 } from './workflow-template'
 import WorkflowDesigner from './WorkflowDesigner'
+import WorkflowPlaybooks from './WorkflowPlaybooks'
 import WorkflowReplies, { replyLabel } from './WorkflowReplies'
 import ContactSelect from './ContactSelect'
 import type { Contact } from './model'
@@ -605,6 +606,15 @@ function OptOutEditor({ demo, close, notify }: Pick<PageProps, 'demo' | 'notify'
   )
 }
 
+/** Matches the server's check for the playbook endpoints. */
+function canUsePlaybooks(me: PageProps['me']) {
+  return (
+    me.role === 'admin' ||
+    (me.role === 'manager' &&
+      (['Workflows', 'Contacts', 'Pipeline'] as const).every((section) => me.access.includes(section)))
+  )
+}
+
 export default function Workflows(
   props: PageProps & {
     describe: () => void
@@ -617,13 +627,22 @@ export default function Workflows(
   const { data, me, save, demo, go, notify, designerRequested, onDesignerOpened } = props
   const [designer, setDesigner] = useState<{ flow: Flow; loadedIds: string[] }>()
   const [deletingFlow, setDeletingFlow] = useState<Flow>()
-  const [tab, setTab] = useState<'rules' | 'outbox'>(props.openId === 'outbox' ? 'outbox' : 'rules')
+  const [tab, setTab] = useState<'rules' | 'playbooks' | 'outbox'>(() =>
+    props.openId === 'outbox'
+      ? 'outbox'
+      : props.openId === 'playbooks' && canUsePlaybooks(me)
+        ? 'playbooks'
+        : 'rules',
+  )
   useEffect(() => {
     if (props.openId === 'outbox') {
       setDesigner(undefined)
       setTab('outbox')
+    } else if (props.openId === 'playbooks' && canUsePlaybooks(me)) {
+      setDesigner(undefined)
+      setTab('playbooks')
     }
-  }, [props.openId])
+  }, [props.openId, me])
   const [editor, setEditor] = useState<Rule | 'new' | undefined>(() =>
     me.role === 'admin' && props.openId?.startsWith('rule:')
       ? data.rules.find((r) => r.id === props.openId?.slice(5))
@@ -651,7 +670,7 @@ export default function Workflows(
   }, [designerRequested, canManage, onDesignerOpened])
 
   useEffect(() => {
-    if (demo) return
+    if (demo || tab === 'playbooks') return
     let current = true
     setLoading(true)
     setReadError('')
@@ -744,7 +763,7 @@ export default function Workflows(
     <div className="workflows-page">
       <PageHeader
         title="Workflows"
-        description="Send email, SMS, or team chat notifications when a CRM event occurs."
+        description="Send messages and update records when a CRM event occurs."
         actions={
           <>
             <CampaignButton me={me} demo={demo} />
@@ -780,6 +799,15 @@ export default function Workflows(
           >
             Rules
           </button>
+          {canUsePlaybooks(me) && (
+            <button
+              aria-current={tab === 'playbooks' ? 'page' : undefined}
+              className={tab === 'playbooks' ? 'selected' : ''}
+              onClick={() => setTab('playbooks')}
+            >
+              Playbooks
+            </button>
+          )}
           <button
             aria-current={tab === 'outbox' ? 'page' : undefined}
             className={tab === 'outbox' ? 'selected' : ''}
@@ -809,6 +837,7 @@ export default function Workflows(
           </button>
         </div>
       )}
+      {tab === 'playbooks' && <WorkflowPlaybooks page={props} />}
       {tab === 'rules' && flows.length > 0 && (
         <section className="card wf-list wf-flows" aria-label="Visual flows">
           <div className="wf-list-header">
@@ -977,7 +1006,7 @@ export default function Workflows(
             })
           )}
         </section>
-      ) : (
+      ) : tab === 'outbox' ? (
         <section className="card wf-list" aria-label="Workflow delivery log">
           <div className="wf-list-header">
             <h2>Delivery log</h2>
@@ -1062,7 +1091,7 @@ export default function Workflows(
             </div>
           )}
         </section>
-      )}
+      ) : null}
       {editor && (
         <RuleEditor
           existing={editor === 'new' ? undefined : editor}

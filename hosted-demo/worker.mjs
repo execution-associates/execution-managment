@@ -156,6 +156,9 @@ export default {
         path,
       ) ||
       path === '/api/mcp-access' ||
+      /^\/api\/(?:mcp-oauth|calendar-native-sync|mail-sync|modules|collections|workflow-destinations|contact-cleanup|record-audit|team-views)(?:\/|$)/.test(
+        path,
+      ) ||
       (path === '/api/calendar-links' && !get) ||
       path.startsWith('/api/calendar-feed/') ||
       path === '/api/assistant/apply' ||

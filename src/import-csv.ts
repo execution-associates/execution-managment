@@ -3,17 +3,19 @@ import { planBrief, type Plan, type Preferences } from './cutover'
 // mapping with smart defaults, request batching, AI planning prompts and the
 // non-secret resume checkpoint. Nothing here touches the network or React.
 
-export type CrmSystem = 'highlevel' | 'hubspot' | 'salesforce' | 'other'
+export type CrmSystem = 'highlevel' | 'hubspot' | 'twenty' | 'salesforce' | 'other'
 export type Entity = 'contacts' | 'deals'
 
 export const systemLabels: Record<CrmSystem, string> = {
   highlevel: 'GoHighLevel',
   hubspot: 'HubSpot',
+  twenty: 'Twenty',
   salesforce: 'Salesforce',
   other: 'Another CRM',
 }
 /** Systems that have a server-side API adapter in addition to CSV. */
-export const apiSystems: CrmSystem[] = ['highlevel', 'hubspot']
+export const apiSystems = ['highlevel', 'hubspot', 'twenty'] as const satisfies readonly CrmSystem[]
+export type ApiSource = (typeof apiSystems)[number]
 
 export const MAX_ROWS_PER_BATCH = 200
 /** Request body budget. The backend accepts 500KB; keep headroom for the envelope. */
@@ -436,9 +438,21 @@ const dealAliases: Alias[] = [
 const systemColumn =
   /\b(created|updated|modified|last (activity|modified|contacted|viewed)|date added|owner|assigned|user id|create date|close date|timezone|time zone|source url|ip address|dnd|unsubscribed|opt ?in|opt ?out|consent|marketing (status|email)|lifecycle|lead status)\b/
 
+const twentyAliases: Record<Entity, Alias[]> = {
+  contacts: [
+    ['externalId', ['person id']],
+    ['firstName', ['name first name']],
+    ['lastName', ['name last name']],
+    ['email', ['emails primary email']],
+    ['phone', ['phones primary phone number']],
+  ],
+  deals: [['contactExternalId', ['point of contact id', 'pointofcontactid']]],
+}
+
 /** Suggest a mapping from column names alone. Unknown customer columns become custom fields for contacts. */
-export function defaultMapping(headers: string[], entity: Entity, _system: CrmSystem = 'other'): Mapping {
-  const aliases = entity === 'contacts' ? contactAliases : dealAliases
+export function defaultMapping(headers: string[], entity: Entity, system: CrmSystem = 'other'): Mapping {
+  const defaults = entity === 'contacts' ? contactAliases : dealAliases
+  const aliases = system === 'twenty' ? [...defaults, ...twentyAliases[entity]] : defaults
   const mapping: Mapping = {}
   const used = new Set<Target>()
   // Exact alias matches first, so "Email" beats "Email Opt Out" regardless of order.
@@ -793,6 +807,8 @@ const exportSteps: Record<CrmSystem, string> = {
     'In GoHighLevel, contacts export from Contacts > Smart Lists (select all, then Export) and opportunities from Opportunities (list view, then Export). Menus vary by agency plan.',
   hubspot:
     'In HubSpot, export from the Contacts and Deals index pages (Export view, include all properties, CSV). Pipelines and stages appear in the deal export as columns.',
+  twenty:
+    'In Twenty, open People and Opportunities and choose Export View from each view menu. Exports use visible fields and active filters. Include People IDs and Opportunity Point of Contact IDs to link deals, plus the opportunity name, stage and amount. Use filtered batches for large exports.',
   salesforce:
     'In Salesforce, build a Contacts report and an Opportunities report (include Contact ID, Opportunity Name, Stage, Amount) and export each as CSV, or use Setup > Data Export.',
   other: 'Export contacts and deals (or opportunities) as two CSV files with a header row.',

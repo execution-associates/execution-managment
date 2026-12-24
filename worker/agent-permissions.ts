@@ -1,4 +1,5 @@
 import { allowed, hasStudio } from '../src/agent-permissions'
+import { reviewedStages, sameReviewValue } from '../src/assistant-review'
 import { parseSuggestion, systemPrompt, workflowSpec, type Suggestion } from '../src/assistant'
 import type { Member, Workspace } from '../src/model'
 import { canAccess, validateMembers } from './access'
@@ -73,6 +74,11 @@ export async function applyAgentAction(request: Request, env: Env, auth: AuthCon
     if (error instanceof HttpError) throw error
     throw new HttpError(400, 'Check the proposal and try again.')
   }
+  if (
+    body.stages !== undefined &&
+    !sameReviewValue(body.stages, reviewedStages(ws, proposal.rules).map((stage) => stage ?? null))
+  )
+    throw new HttpError(409, 'A reviewed stage changed. Ask for an updated proposal.')
   return commitReviewedProposal(env, auth, proposal, body.memberId)
 }
 export async function commitReviewedProposal(
@@ -87,6 +93,7 @@ export async function commitReviewedProposal(
   const { team, rules } = proposal
   const next = { ...ws }
   let invitation: { token: string; expiresAt: string } | undefined
+  let addedRules: Workspace['rules'] | undefined
   let writes: ((writeId: string) => D1PreparedStatement[]) | undefined
   if (team?.type === 'onboard') {
     const id = crypto.randomUUID()
@@ -121,7 +128,8 @@ export async function commitReviewedProposal(
     if (target.id === actor.id || target.role !== 'member' || target.agentAccess?.length) denied()
     next.members = ws.members.map((m) => (m.id === target.id ? { ...m, active: false } : m))
   } else if (rules?.length && rules.every((rule) => rule.channel === 'email' && !rule.enabled)) {
-    next.rules = [...ws.rules, ...rules.map((rule) => ({ ...rule, draftedBy: actor.id }))]
+    addedRules = rules.map((rule) => ({ ...rule, draftedBy: actor.id }))
+    next.rules = [...ws.rules, ...addedRules]
   } else denied()
   const saved = await writeWorkspace(env, auth.state, next, {
     sessionHash: auth.sessionHash,
@@ -143,5 +151,5 @@ export async function commitReviewedProposal(
     ],
   })
   if (!saved) throw new HttpError(409, 'The workspace changed. Refresh and review the proposal again.')
-  return json({ ok: true, invitation })
+  return json({ ok: true, invitation, addedRules })
 }

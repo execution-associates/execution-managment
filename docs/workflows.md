@@ -45,6 +45,67 @@ Saved flows appear under **Flows**, where you can reopen, duplicate, pause, or d
 
 The worker schedules each step independently from the trigger event. An earlier failure or skipped step leaves later steps on their original schedule. At delivery time the worker skips paused or deleted steps and rechecks the address, consent, and opt-outs. Only administrators can view or edit flows containing team chat or reply conditions. A flow can have up to 6 branches of 10 steps each, and a step can land up to 365 days after the trigger.
 
+## Playbooks
+
+**Workflows → Playbooks** changes records as well as reacting to them. A playbook is a flow of typed steps that run in order. Administrators, and managers with Workflows, Contacts and Pipeline access, can build them. Playbooks are separate from message rules and don't change how existing rules work.
+
+| Step          | What it does                                                                                                                                        |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Record action | Moves a deal, assigns its owner, adds or removes a contact tag, sets a contact custom field, adds a note, or creates a task in an existing project. |
+| Wait          | Continues after 1 minute to 90 days.                                                                                                                |
+| If / else     | Checks the stage, amount, tag, company, consent, a custom field or date, or an earlier AI answer, then takes the **Yes** or **No** path.            |
+| For each      | Repeats its steps for the contact's deals or for other contacts at the same company. It stops after the limit you set, up to 25 records.            |
+| AI review     | Asks a question about the fields you select. The model can only pick one of your 2–4 answers. Administrators only.                                  |
+| Webhook       | Sends the fields you select to an approved destination. Administrators only.                                                                        |
+
+A playbook can have 40 steps and four levels of nesting. A run can take up to 300 steps, and the builder rejects a design that could exceed that. There are no scripts, formulas or free-form URLs.
+
+### Example: membership renewals
+
+Choose **Membership example** for a working draft. It expects a contact custom field named `Renewal date`, such as `2027-03-31`, and a deal for each membership.
+
+1. When a membership deal changes stage, it checks whether `Renewal date` falls within the next 30 days. If not, it sets `Renewal status` to `Not due`.
+2. If the renewal is due, it tags the contact `renewal due`. An AI review reads the deal and contact notes and suggests **Ready to renew** or **Needs follow-up**. A person confirms the answer.
+3. For **Ready to renew**, it sets `Renewal status` and tags up to 10 other contacts at the same company.
+4. For **Needs follow-up**, it adds a tag, a note and, when the workspace has a project, a call task due in two days.
+
+To tell a membership system about confirmed renewals, add a **Webhook** step to the **Ready to renew** path. In a manager's copy, a `ready to renew` tag replaces the AI review.
+
+### Test and turn on
+
+**Test run** follows the same path logic as a live run, using copies of a real record. It writes nothing, sends nothing and calls no AI model. Choose an example answer for each AI review to see every path.
+
+New playbooks are saved as drafts. **Turn on** shows what the playbook will do. Pause it to edit it. Runs that already started keep the version they started with. The person who turned it on is its owner, and the worker checks that person's account and access before every step. If the access is gone, the playbook pauses with a notice.
+
+An event starts a playbook once. A deal can enter the same playbook through a stage change once in 24 hours, so playbooks that move deals can't loop. Website form submissions don't start playbooks. **Run** starts one record by hand. The daily limit caps how many runs can begin in 24 hours, and extra runs wait. Moving a deal also starts any message rules enabled for the new stage.
+
+### Approvals and problems
+
+Open a run under **Runs** to see each step. AI reviews and webhooks wait for a person by default. You can turn that off for each step.
+
+- An AI answer that isn't on your list always waits for a person, as does a review that fails four times.
+- An approval covers the exact webhook request shown. If the destination changes before it is sent, the request stops for review.
+- Each record change is saved together with its log entry, so a restart can't apply it twice.
+- If a webhook result is unclear, the run stops. Check the receiving system, then send again or skip the step. The worker never repeats an unclear request by itself.
+
+Finished and cancelled runs are deleted after 90 days.
+
+### Set up playbooks on the server
+
+Apply migration `0047_workflow_playbooks.sql`. Playbooks run only while `AUTOMATION_SEND_ENABLED=true`. Each minute's timer advances up to 12 steps.
+
+AI reviews use the OpenRouter or CheaperInference connection from [AI studio](studio.md). The selected fields go to that provider and use its credits.
+
+Webhooks need two approvals:
+
+1. The server operator sets `AUTOMATION_WEBHOOK_HOSTS` to a comma-separated list of exact hostnames, such as `hooks.example.com`. `CREDENTIALS_KEY` must also be set. IP addresses and wildcards are ignored.
+2. An administrator opens **Playbooks → Destinations** and adds an HTTPS URL on one of those hosts. The URL is stored encrypted and is not shown again. The signing secret appears once.
+
+Each request is a JSON `POST` with the playbook name, trigger, run ID, start time and selected fields. Redirects are not followed. Any 2xx response counts as accepted, and HTTP 429 is retried up to three times. The receiving system should do the following:
+
+- Verify `X-Workflow-Signature: t=<seconds>,v1=<hex>`. The signature is the HMAC-SHA256 of `<seconds>.<raw body>`, keyed with the signing secret. Reject old timestamps.
+- Store `Idempotency-Key` and ignore a key it has already handled. The key stays the same on every retry.
+
 ## Waiting for replies
 
 Apply migration `0024_workflow_conditions.sql`. As an administrator, edit an email or SMS step, set a delay of at least one minute from the trigger and choose a **Reply condition** and **Inbox for replies**. Select the active mailbox that actually receives inbound mail or Twilio texts. An outbound provider alone cannot report replies.

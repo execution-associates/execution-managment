@@ -1,3 +1,5 @@
+import { useI18n } from './i18n'
+import { LanguagePicker } from './LanguagePicker'
 import { Recovery } from './Recovery'
 import SourceGuide from './SourceGuide'
 import { hostedDemo } from './AIConnections'
@@ -20,12 +22,16 @@ function Frame({ children }: { children: ReactNode }) {
         </h1>
       </div>
       <div className="entry-side">
-        <div className="entry-form">{children}</div>
+        <div className="entry-form">
+          <LanguagePicker />
+          {children}
+        </div>
       </div>
     </div>
   )
 }
 export function PasswordSettings({ email }: { email: string }) {
+  const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -33,7 +39,15 @@ export function PasswordSettings({ email }: { email: string }) {
   if (!open)
     return (
       <>
-        {done && <p role="status">Password updated. Other devices have been signed out.</p>}
+        {done && (
+          <p role="status">
+            {t([
+              'Password updated. Other devices have been signed out.',
+              'Se actualizó la contraseña. Se cerraron las sesiones en otros dispositivos.',
+              'Mot de passe mis à jour. Les autres appareils ont été déconnectés.',
+            ])}
+          </p>
+        )}
         <button
           className="btn"
           onClick={() => {
@@ -42,7 +56,7 @@ export function PasswordSettings({ email }: { email: string }) {
             setOpen(true)
           }}
         >
-          Change password
+          {t(['Change password', 'Cambiar contraseña', 'Modifier le mot de passe'])}
         </button>
       </>
     )
@@ -54,7 +68,13 @@ export function PasswordSettings({ email }: { email: string }) {
         if (busy) return
         const values = new FormData(event.currentTarget)
         if (values.get('newPassword') !== values.get('confirm'))
-          return setError('The new passwords do not match.')
+          return setError(
+            t([
+              'The new passwords do not match.',
+              'Las contraseñas nuevas no coinciden.',
+              'Les nouveaux mots de passe ne correspondent pas.',
+            ]),
+          )
         setBusy(true)
         setError('')
         try {
@@ -72,10 +92,10 @@ export function PasswordSettings({ email }: { email: string }) {
       }}
     >
       <input type="text" hidden readOnly value={email} autoComplete="username" />
-      <Field label="Current password">
+      <Field label={t(['Current password', 'Contraseña actual', 'Mot de passe actuel'])}>
         <input type="password" name="currentPassword" required autoComplete="current-password" />
       </Field>
-      <Field label="New password">
+      <Field label={t(['New password', 'Nueva contraseña', 'Nouveau mot de passe'])}>
         <input
           type="password"
           name="newPassword"
@@ -85,17 +105,23 @@ export function PasswordSettings({ email }: { email: string }) {
           autoComplete="new-password"
         />
       </Field>
-      <small>Use at least 16 characters. Saving signs you out on other devices.</small>
-      <Field label="Confirm password">
+      <small>
+        {t([
+          'Use at least 16 characters. Saving signs you out on other devices.',
+          'Usa al menos 16 caracteres. Al guardar, se cierran las sesiones en otros dispositivos.',
+          'Utilisez au moins 16 caractères. L’enregistrement déconnecte les autres appareils.',
+        ])}
+      </small>
+      <Field label={t(['Confirm password', 'Confirmar contraseña', 'Confirmer le mot de passe'])}>
         <input type="password" name="confirm" required autoComplete="new-password" />
       </Field>
       {error && <div role="alert">{error}</div>}
       <div className="actions">
         <button className="btn primary" disabled={busy}>
-          Save password
+          {t(['Save password', 'Guardar contraseña', 'Enregistrer le mot de passe'])}
         </button>
         <button type="button" className="btn" disabled={busy} onClick={() => setOpen(false)}>
-          Cancel
+          {t(['Cancel', 'Cancelar', 'Annuler'])}
         </button>
       </div>
     </form>
@@ -103,6 +129,7 @@ export function PasswordSettings({ email }: { email: string }) {
 }
 
 export function Login({ onLogin, tryDemo }: { onLogin: (s: Snapshot) => void; tryDemo: () => void }) {
+  const { t } = useI18n()
   const [token, setToken] = useState(() =>
     location.hash.startsWith('#invite=') ? location.hash.slice(8) : '',
   )
@@ -135,24 +162,46 @@ export function Login({ onLogin, tryDemo }: { onLogin: (s: Snapshot) => void; tr
     )
   return (
     <Frame>
-      <span className="kicker">Workspace access</span>
+      <span className="kicker">
+        {t(['Workspace access', 'Acceso al espacio de trabajo', 'Accès à l’espace de travail'])}
+      </span>
       <h2>
         {first
-          ? 'Sign in to your workspace'
+          ? t([
+              'Sign in to your workspace',
+              'Inicia sesión en tu espacio de trabajo',
+              'Connectez-vous à votre espace de travail',
+            ])
           : mode === 'invite'
-            ? 'Join your team'
+            ? t(['Join your team', 'Únete a tu equipo', 'Rejoignez votre équipe'])
             : mode === 'token'
-              ? 'Administrator access'
-              : 'Welcome back'}
+              ? t(['Administrator access', 'Acceso de administrador', 'Accès administrateur'])
+              : t(['Welcome back', 'Te damos la bienvenida', 'Content de vous revoir'])}
       </h2>
       <p>
         {first
-          ? 'Use the email and password from the file your desktop agent saved. You can change your password anytime from your profile.'
+          ? t([
+              'Use the email and password from the file your desktop agent saved. You can change your password anytime from your profile.',
+              'Usa el correo y la contraseña del archivo que guardó tu agente de escritorio. Puedes cambiar tu contraseña desde tu perfil en cualquier momento.',
+              'Utilisez l’adresse e-mail et le mot de passe du fichier enregistré par votre agent de bureau. Vous pouvez modifier votre mot de passe à tout moment depuis votre profil.',
+            ])
           : mode === 'invite'
-            ? 'Choose a passphrase of at least 16 characters.'
+            ? t([
+                'Choose a passphrase of at least 16 characters.',
+                'Elige una frase de contraseña de al menos 16 caracteres.',
+                'Choisissez une phrase secrète d’au moins 16 caractères.',
+              ])
             : mode === 'token'
-              ? 'For recovery, use the administrator token from your vault. New installation? Choose First sign-in below.'
-              : 'Sign in with your work email and password.'}
+              ? t([
+                  'For recovery, use the administrator token from your vault. New installation? Choose First sign-in below.',
+                  'Para recuperar el acceso, usa el token de administrador de tu caja fuerte. Si es una instalación nueva, elige Primer inicio de sesión abajo.',
+                  'Pour récupérer l’accès, utilisez le jeton administrateur de votre coffre-fort. Pour une nouvelle installation, choisissez Première connexion ci-dessous.',
+                ])
+              : t([
+                  'Sign in with your work email and password.',
+                  'Inicia sesión con tu correo de trabajo y contraseña.',
+                  'Connectez-vous avec votre adresse e-mail professionnelle et votre mot de passe.',
+                ])}
       </p>
       <form
         className="stack"
@@ -179,7 +228,7 @@ export function Login({ onLogin, tryDemo }: { onLogin: (s: Snapshot) => void; tr
         }}
       >
         {(mode === 'email' || first) && (
-          <Field label="Email address">
+          <Field label={t(['Email address', 'Dirección de correo electrónico', 'Adresse e-mail'])}>
             <input
               required
               type="email"
@@ -190,7 +239,13 @@ export function Login({ onLogin, tryDemo }: { onLogin: (s: Snapshot) => void; tr
           </Field>
         )}
         {mode !== 'email' && !first && (
-          <Field label={mode === 'token' ? 'Admin token' : 'Invitation code'}>
+          <Field
+            label={
+              mode === 'token'
+                ? t(['Admin token', 'Token de administrador', 'Jeton administrateur'])
+                : t(['Invitation code', 'Código de invitación', 'Code d’invitation'])
+            }
+          >
             <input
               required
               type="password"
@@ -201,7 +256,13 @@ export function Login({ onLogin, tryDemo }: { onLogin: (s: Snapshot) => void; tr
           </Field>
         )}
         {mode !== 'token' && (
-          <Field label={mode === 'invite' ? 'Passphrase' : 'Password'}>
+          <Field
+            label={
+              mode === 'invite'
+                ? t(['Passphrase', 'Frase de contraseña', 'Phrase secrète'])
+                : t(['Password', 'Contraseña', 'Mot de passe'])
+            }
+          >
             <input
               required
               type="password"
@@ -214,21 +275,29 @@ export function Login({ onLogin, tryDemo }: { onLogin: (s: Snapshot) => void; tr
         )}
         {error && <div role="alert">{error}</div>}
         <button className="btn primary big" disabled={busy}>
-          {busy ? 'Signing in…' : mode === 'invite' ? 'Accept invitation' : 'Sign in'}
+          {busy
+            ? t(['Signing in…', 'Iniciando sesión…', 'Connexion…'])
+            : mode === 'invite'
+              ? t(['Accept invitation', 'Aceptar invitación', 'Accepter l’invitation'])
+              : t(['Sign in', 'Iniciar sesión', 'Se connecter'])}
           <ArrowRight />
         </button>
       </form>
       {mode === 'email' && (
         <button className="btn" onClick={() => setMode('recovery')}>
-          Email sign-in · Forgot password · Starter password
+          {t([
+            'Email sign-in · Forgot password · Starter password',
+            'Acceso por correo · Olvidé mi contraseña · Contraseña inicial',
+            'Connexion par e-mail · Mot de passe oublié · Mot de passe initial',
+          ])}
         </button>
       )}
       <div className="entry-links">
         {[
-          ['email', 'Member sign in'],
-          ['first', 'First sign-in'],
-          ['invite', 'Use an invitation'],
-          ['token', 'Admin sign in'],
+          ['email', t(['Member sign in', 'Acceso de miembros', 'Connexion des membres'])],
+          ['first', t(['First sign-in', 'Primer inicio de sesión', 'Première connexion'])],
+          ['invite', t(['Use an invitation', 'Usar una invitación', 'Utiliser une invitation'])],
+          ['token', t(['Admin sign in', 'Acceso de administrador', 'Connexion administrateur'])],
         ]
           .filter(([key]) => key !== mode)
           .map(([key, title]) => (
@@ -248,13 +317,19 @@ export function Login({ onLogin, tryDemo }: { onLogin: (s: Snapshot) => void; tr
           ))}
       </div>
       <button className="demo-link" onClick={tryDemo}>
-        Explore with sample data <ArrowRight size={15} />
+        {t([
+          'Explore with sample data',
+          'Explorar con datos de ejemplo',
+          'Explorer avec des données d’exemple',
+        ])}{' '}
+        <ArrowRight size={15} />
       </button>
     </Frame>
   )
 }
 
 export function AgentInstructions() {
+  const { t } = useI18n()
   const endpoint = location.origin + '/mcp'
   const prompt =
     'Use the Execution Managment MCP server at ' +
@@ -267,8 +342,11 @@ export function AgentInstructions() {
   return (
     <div className="stack">
       <p>
-        Connect your assistant to this remote MCP endpoint using the deployment’s MCP token as a bearer
-        credential.
+        {t([
+          'Connect your assistant to this remote MCP endpoint using the deployment’s MCP token as a bearer credential.',
+          'Conecta tu asistente a este endpoint MCP remoto con el token MCP del despliegue como credencial de acceso.',
+          'Connectez votre assistant à ce point de terminaison MCP distant à l’aide du jeton MCP du déploiement comme jeton d’accès.',
+        ])}
       </p>
       <div className="copy-line">
         <code>{endpoint}</code>
@@ -276,7 +354,10 @@ export function AgentInstructions() {
       </div>
       <div className="agent-prompt">{prompt}</div>
       <div>
-        <CopyButton label="Copy instructions" value={prompt} />
+        <CopyButton
+          label={t(['Copy instructions', 'Copiar instrucciones', 'Copier les instructions'])}
+          value={prompt}
+        />
       </div>
     </div>
   )
@@ -292,6 +373,7 @@ export function Setup({
   onDone,
   openImport,
 }: { onDone?: () => void; openImport?: () => void } & PageProps) {
+  const { t } = useI18n()
   const [mode, setMode] = useState<'guided' | 'agent' | 'choose' | 'review'>(
     data.proposal ? 'review' : 'choose',
   )
@@ -306,20 +388,32 @@ export function Setup({
   const options = [
     {
       icon: ListChecks,
-      title: 'Guide me through setup',
-      note: 'Answer a few questions about your team and sales process.',
+      title: t(['Guide me through setup', 'Configuración guiada', 'Configuration guidée']),
+      note: t([
+        'Answer a few questions about your team and sales process.',
+        'Responde unas preguntas sobre tu equipo y tu proceso de ventas.',
+        'Répondez à quelques questions sur votre équipe et votre processus de vente.',
+      ]),
       id: 'guided',
     },
     {
       icon: Bot,
-      title: 'Use my AI agent',
-      note: 'Bring your business context and review a proposal.',
+      title: t(['Use my AI agent', 'Usar mi agente de IA', 'Utiliser mon agent IA']),
+      note: t([
+        'Bring your business context and review a proposal.',
+        'Comparte el contexto de tu negocio y revisa una propuesta.',
+        'Ajoutez le contexte de votre entreprise et examinez une proposition.',
+      ]),
       id: 'agent',
     },
     {
       icon: SquareDashed,
-      title: 'Start blank',
-      note: 'Open an empty workspace and configure it in Settings.',
+      title: t(['Start blank', 'Empezar de cero', 'Partir de zéro']),
+      note: t([
+        'Open an empty workspace and configure it in Settings.',
+        'Abre un espacio vacío y configúralo en Ajustes.',
+        'Ouvrez un espace vide et configurez-le dans les paramètres.',
+      ]),
       id: 'blank',
     },
   ] as const
@@ -333,7 +427,14 @@ export function Setup({
   async function discardProposal() {
     if (busy || !data.proposal) return
     setBusy(true)
-    const ok = await save({ proposal: undefined }, 'Proposal discarded. Your agent can submit another.')
+    const ok = await save(
+      { proposal: undefined },
+      t([
+        'Proposal discarded. Your agent can submit another.',
+        'Se descartó la propuesta. Tu agente puede enviar otra.',
+        'Proposition abandonnée. Votre agent peut en soumettre une autre.',
+      ]),
+    )
     setBusy(false)
     if (!ok) return
     setCompany(data.company)
@@ -347,7 +448,13 @@ export function Setup({
       .map((x) => x.trim())
       .filter(Boolean)
     if (!blank && (!names.length || new Set(names).size !== names.length)) {
-      notify('Enter distinct stage names.')
+      notify(
+        t([
+          'Enter distinct stage names.',
+          'Usa un nombre distinto para cada etapa.',
+          'Saisissez un nom différent pour chaque étape.',
+        ]),
+      )
       return
     }
     const id = newId()
@@ -367,7 +474,7 @@ export function Setup({
               stages: [...data.stages, ...makeStages(names, id)],
             }),
       },
-      'Workspace ready',
+      t(['Workspace ready', 'El espacio de trabajo está listo', 'L’espace de travail est prêt']),
     )
     setBusy(false)
     if (ok) onDone?.()
@@ -375,13 +482,22 @@ export function Setup({
   }
   return (
     <Frame>
-      <span className="kicker">Workspace setup</span>
+      <span className="kicker">
+        {t([
+          'Workspace setup',
+          'Configuración del espacio de trabajo',
+          'Configuration de l’espace de travail',
+        ])}
+      </span>
       {mode === 'choose' ? (
         <>
-          <h2>Make it yours.</h2>
+          <h2>{t(['Make it yours.', 'Personaliza tu espacio.', 'Personnalisez votre espace.'])}</h2>
           <p>
-            Choose how you’d like to get started. After setup, select <b>Connect AI</b> on Overview to enter
-            an API key or sign in with Codex CLI or Claude Code.
+            {t([
+              'Choose how you’d like to get started. After setup, select Connect AI on Overview to enter an API key or sign in with Codex CLI or Claude Code.',
+              'Elige cómo quieres empezar. Después de la configuración, selecciona Conectar IA en Vista general para ingresar una clave de API o iniciar sesión con Codex CLI o Claude Code.',
+              'Choisissez comment commencer. Après la configuration, sélectionnez Connecter l’IA dans la vue d’ensemble pour saisir une clé API ou vous connecter avec Codex CLI ou Claude Code.',
+            ])}
           </p>
           <div className="stack">
             {openImport && !data.proposal && (
@@ -397,11 +513,19 @@ export function Setup({
               >
                 <Upload />
                 <div>
-                  <b>Move from another CRM</b>
+                  <b>{t(['Move from another CRM', 'Migrar desde otro CRM', 'Migrer depuis un autre CRM'])}</b>
                   <small>
                     {data.setupComplete
-                      ? 'Plan your cutover and import records.'
-                      : 'Open a blank workspace, choose what to keep and plan your final import.'}
+                      ? t([
+                          'Plan your cutover and import records.',
+                          'Planifica la migración e importa los registros.',
+                          'Planifiez la migration et importez les enregistrements.',
+                        ])
+                      : t([
+                          'Open a blank workspace, choose what to keep and plan your final import.',
+                          'Abre un espacio vacío, elige qué conservar y planifica la importación definitiva.',
+                          'Ouvrez un espace vide, choisissez les éléments à conserver et planifiez l’importation finale.',
+                        ])}
                   </small>
                 </div>
                 <ArrowRight size={17} />
@@ -426,18 +550,23 @@ export function Setup({
           {me.role === 'admin' && !demo && !hostedDemo && <SourceGuide />}
           {data.proposal && (
             <button className="btn" onClick={review}>
-              Review agent proposal
+              {t([
+                'Review agent proposal',
+                'Revisar la propuesta del agente',
+                'Examiner la proposition de l’agent',
+              ])}
             </button>
           )}
         </>
       ) : mode === 'agent' ? (
         <>
-          <h2>Bring your agent.</h2>
+          <h2>{t(['Bring your agent.', 'Conecta tu agente.', 'Connectez votre agent.'])}</h2>
           <AgentInstructions />
           <div className="entry-links">
             {data.proposal ? (
               <button onClick={review}>
-                Review proposal <ArrowRight size={15} />
+                {t(['Review proposal', 'Revisar la propuesta', 'Examiner la proposition'])}{' '}
+                <ArrowRight size={15} />
               </button>
             ) : (
               <button
@@ -445,19 +574,36 @@ export function Setup({
                   await refresh()
                   notify(
                     demo
-                      ? 'Connect an installed workspace to receive agent proposals.'
-                      : 'Checked for new proposals.',
+                      ? t([
+                          'Connect an installed workspace to receive agent proposals.',
+                          'Conecta un espacio de trabajo instalado para recibir propuestas de tu agente.',
+                          'Connectez un espace de travail installé pour recevoir les propositions de votre agent.',
+                        ])
+                      : t([
+                          'Checked for new proposals.',
+                          'Se buscaron propuestas nuevas.',
+                          'Recherche de nouvelles propositions terminée.',
+                        ]),
                   )
                 }}
               >
-                <RefreshCw size={15} /> Check for proposal
+                <RefreshCw size={15} />{' '}
+                {t(['Check for proposal', 'Buscar una propuesta', 'Rechercher une proposition'])}
               </button>
             )}
           </div>
         </>
       ) : (
         <>
-          <h2>{mode === 'review' ? 'Review your setup' : 'Tell us about your work.'}</h2>
+          <h2>
+            {mode === 'review'
+              ? t(['Review your setup', 'Revisa tu configuración', 'Vérifiez votre configuration'])
+              : t([
+                  'Tell us about your work.',
+                  'Cuéntanos sobre tu trabajo.',
+                  'Parlez-nous de votre activité.',
+                ])}
+          </h2>
           {mode === 'review' && data.proposal?.questions.map((q) => <p key={q}>{q}</p>)}
           <form
             className="stack"
@@ -466,23 +612,44 @@ export function Setup({
               void complete()
             }}
           >
-            <Field label="Company">
+            <Field label={t(['Company', 'Empresa', 'Entreprise'])}>
               <input required value={company} onChange={(e) => setCompany(e.target.value)} />
             </Field>
-            <Field label="Your name">
+            <Field label={t(['Your name', 'Tu nombre', 'Votre nom'])}>
               <input required value={name} onChange={(e) => setName(e.target.value)} />
             </Field>
-            <Field label="Your work email">
+            <Field
+              label={t(['Your work email', 'Tu correo de trabajo', 'Votre adresse e-mail professionnelle'])}
+            >
               <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
             </Field>
-            <Field label="What do you call your sales pipeline?">
+            <Field
+              label={t([
+                'What do you call your sales pipeline?',
+                '¿Cómo se llama tu embudo de ventas?',
+                'Comment s’appelle votre pipeline de vente ?',
+              ])}
+            >
               <input required value={pipeline} onChange={(e) => setPipeline(e.target.value)} />
             </Field>
-            <Field label="Stages, separated by commas">
+            <Field
+              label={t([
+                'Stages, separated by commas',
+                'Etapas separadas por comas',
+                'Étapes séparées par des virgules',
+              ])}
+            >
               <textarea required rows={2} value={stages} onChange={(e) => setStages(e.target.value)} />
             </Field>
             <button className="btn primary big" disabled={busy || !company.trim() || !pipeline.trim()}>
-              <Check /> {onDone ? 'Add pipeline and save' : 'Create workspace'}
+              <Check />{' '}
+              {onDone
+                ? t([
+                    'Add pipeline and save',
+                    'Añadir embudo y guardar',
+                    'Ajouter le pipeline et enregistrer',
+                  ])
+                : t(['Create workspace', 'Crear espacio de trabajo', 'Créer l’espace de travail'])}
             </button>
           </form>
         </>
@@ -490,15 +657,24 @@ export function Setup({
       <div className="entry-links">
         {mode === 'review' && data.proposal && (
           <button disabled={busy} onClick={() => void discardProposal()}>
-            Discard proposal
+            {t(['Discard proposal', 'Descartar la propuesta', 'Abandonner la proposition'])}
           </button>
         )}
         {mode !== 'choose' && (
           <button onClick={() => setMode('choose')}>
-            <ArrowLeft size={15} /> All setup options
+            <ArrowLeft size={15} />{' '}
+            {t([
+              'All setup options',
+              'Todas las opciones de configuración',
+              'Toutes les options de configuration',
+            ])}
           </button>
         )}
-        {onDone && <button onClick={onDone}>Back to workspace</button>}
+        {onDone && (
+          <button onClick={onDone}>
+            {t(['Back to workspace', 'Volver al espacio de trabajo', 'Retour à l’espace de travail'])}
+          </button>
+        )}
       </div>
     </Frame>
   )

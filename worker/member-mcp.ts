@@ -11,6 +11,7 @@ import { requireAdmin } from './auth'
 import { digest, HttpError, json, newToken, readJsonObject } from './http'
 import { requireWorkspace, type AuthContext, type Env, type WorkspaceState } from './platform'
 import { commitReviewedProposal } from './agent-permissions'
+import { accessGuard, carryAccess, findAccess, isAccessToken, recordAccess } from './mcp-oauth-token'
 
 interface Row {
   member_id: string
@@ -28,6 +29,9 @@ export interface PersonalGrant {
   hash: string
   version: string
   grants: PersonalTool[]
+  // Set when an app signed in through the browser. Its hash is an access token, not a key.
+  oauth?: true
+  oauthGrantId?: string
 }
 // A missing row or JSON null inherits. Existing arrays (including []) are explicit overrides.
 function effective(row: Row | null, member: Member, defaults: PersonalTool[]) {
@@ -41,12 +45,20 @@ function effective(row: Row | null, member: Member, defaults: PersonalTool[]) {
       (!member.customRoleId || defaults.includes(key)),
   )
 }
+export async function memberGrants(env: Env, member: Member, state: WorkspaceState) {
+  const row = await env.DB.prepare('SELECT * FROM member_mcp WHERE member_id=?').bind(member.id).first<Row>()
+  return {
+    version: row?.version ?? '',
+    grants: effective(row, member, roleTools(member, state.workspace.customRoles)),
+  }
+}
 const denied = () => new HttpError(403, 'This MCP action is not permitted.')
 const stale = () => new HttpError(409, 'Access changed. Reopen MCP access and try again.')
-const currentSession =
+export const currentSession =
   'EXISTS (SELECT 1 FROM member_sessions WHERE token_hash=? AND revoked_at IS NULL AND expires_at>?) AND EXISTS (SELECT 1 FROM workspace_state WHERE id=1 AND revision=?)'
 export const activeKey = 'EXISTS(SELECT 1 FROM member_mcp WHERE member_id=? AND version=? AND token_hash=?)'
 export function keyGuard(grant: PersonalGrant) {
+  if (grant.oauth) return accessGuard(grant.hash, grant.version)
   return { sql: activeKey, params: [grant.member.id, grant.version, grant.hash] }
 }
 export async function sharedEnabled(env: Env) {
@@ -55,7 +67,21 @@ export async function sharedEnabled(env: Env) {
       ?.block_shared === 0
   )
 }
+async function identifyApp(env: Env, token: string): Promise<PersonalGrant | null> {
+  const hash = await digest(token)
+  const access = await findAccess(env, hash)
+  if (!access) return null
+  const state = await requireWorkspace(env)
+  const member = state.workspace.members.find((m) => m.id === access.member_id && m.active)
+  if (!member) return null
+  const current = await memberGrants(env, member, state)
+  const approved: unknown[] = JSON.parse(access.tools)
+  const grants = current.grants.filter((tool) => approved.includes(tool))
+  if (current.version !== access.member_version || !grants.length) return null
+  return { hash, version: current.version, member, state, grants, oauth: true, oauthGrantId: access.id }
+}
 export async function identifyMember(env: Env, token: string): Promise<PersonalGrant | null> {
+  if (isAccessToken(token)) return identifyApp(env, token)
   if (!/^exa_mcp_[\w-]{43}$/.test(token)) return null
   const hash = await digest(token)
   const row = await env.DB.prepare('SELECT * FROM member_mcp WHERE token_hash=?').bind(hash).first<Row>()
@@ -68,6 +94,10 @@ export async function identifyMember(env: Env, token: string): Promise<PersonalG
   return { hash, version: row.version, member, state, grants }
 }
 export async function recordCall(env: Env, grant: PersonalGrant, name: string) {
+  if (grant.oauth) {
+    if (!(await recordAccess(env, grant.hash, grant.version, grant.state.revision, name))) throw stale()
+    return
+  }
   const updated = await env.DB.prepare(
     'UPDATE member_mcp SET last_tool=?,last_used=? WHERE member_id=? AND version=? AND token_hash=? AND EXISTS(SELECT 1 FROM workspace_state WHERE id=1 AND revision=?)',
   )
@@ -138,7 +168,7 @@ export async function memberMcpRoute(request: Request, env: Env, auth: AuthConte
       throw denied()
     const selected = personalTools.filter((k) => keys.includes(k))
     const disconnect = !selected.length || selected.some((k) => !grants.includes(k))
-    const result = await env.DB.prepare(
+    const update = env.DB.prepare(
       `INSERT INTO member_mcp(member_id,version,grants)
        SELECT ?,?,? WHERE ${currentSession} AND (?='' OR EXISTS(SELECT 1 FROM member_mcp WHERE member_id=? AND version=?))
        ON CONFLICT(member_id) DO UPDATE SET grants=excluded.grants,version=excluded.version,pending=NULL,
@@ -158,7 +188,10 @@ export async function memberMcpRoute(request: Request, env: Env, auth: AuthConte
         +disconnect,
         version,
       )
-      .run()
+    // App connections keep only tools they already had, so narrowing applies without a new sign-in.
+    const [result] = await env.DB.batch(
+      disconnect ? [update] : [update, carryAccess(env, memberId, version, next)],
+    )
     if (result.meta.changes !== 1) throw stale()
     return json({ ok: true })
   }
@@ -198,12 +231,15 @@ export async function memberMcpRoute(request: Request, env: Env, auth: AuthConte
   if (input.action !== 'issue' && input.action !== 'revoke') throw denied()
   if (input.action === 'issue' && (!self || !grants.length)) throw denied()
   const token = input.action === 'issue' ? 'exa_mcp_' + newToken() : null
-  const result = await env.DB.prepare(
+  const update = env.DB.prepare(
     'UPDATE member_mcp SET token_hash=?,issued_at=?,version=?,pending=NULL,last_used=NULL,last_tool=NULL WHERE member_id=? AND version=? AND ' +
       currentSession,
   )
     .bind(token ? await digest(token) : null, token ? now : null, next, memberId, version, ...guard)
-    .run()
+  // Members manage their key and apps separately. An administrator's revoke ends both.
+  const [result] = await env.DB.batch(
+    self ? [update, carryAccess(env, memberId, version, next)] : [update],
+  )
   if (result.meta.changes !== 1) throw stale()
   return json(token ? { token } : { ok: true })
 }

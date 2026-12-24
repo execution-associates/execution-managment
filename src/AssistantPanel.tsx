@@ -1,5 +1,5 @@
 import { allowed, agentRights, agentKeys, delegatedExamples } from './agent-permissions'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ArrowUp, Check, Code2, Globe, ImagePlus, KeyRound, RotateCcw, Sparkles, X } from 'lucide-react'
 import {
   AIConnections,
@@ -9,11 +9,24 @@ import {
   type Connection,
   type LiveClient,
 } from './AIConnections'
-import type { PageProps } from './model'
+import type { PageProps, Rule } from './model'
 import { api, CopyButton, Modal } from './ui'
 import type { useAppearance } from './Appearance'
 import { makeStages } from './CRM'
 import { workflowTriggers } from './workflow-template'
+import { defaultWebsite, type WebsiteSettings } from './website-template'
+import { AssistantReviewDiff } from './AssistantReviewDiff'
+import {
+  changesOnly,
+  reviewedStages,
+  sameReviewValue,
+  selectReviewValues,
+  undoCustomization,
+  type AddedCustomization,
+  type AppearancePatch,
+  type CustomizationUndo,
+  type WebsiteCopy,
+} from './assistant-review'
 import {
   gateways,
   localAppearance,
@@ -72,10 +85,12 @@ export default function Assistant({
   save,
   refresh,
   demo,
+  dealTotals,
   go,
   onClose,
   appearance,
   website,
+  websitePage = '',
   initialMessage = '',
   preferConnected = false,
   advanced = false,
@@ -87,7 +102,8 @@ export default function Assistant({
   initialConnection?: Connection
   onClose: () => void
   appearance: ReturnType<typeof useAppearance>
-  website: (copy?: Suggestion['website']) => void
+  website: (copy?: Partial<WebsiteCopy>) => void
+  websitePage?: string
 }) {
   const admin = me.role === 'admin'
   const validMode = (choice: string) =>
@@ -120,9 +136,18 @@ export default function Assistant({
   const [status, setStatus] = useState<Status>()
   const [error, fail] = useState('')
   const [pending, busy] = useState(false)
+  const acting = useRef(false)
   const [message, write] = useState(initialMessage)
   const [history, update] = useState<ChatTurn[]>([])
   const [review, propose] = useState<Suggestion>()
+  const [appearanceBefore, setAppearanceBefore] = useState<AppearancePatch>({})
+  const [stageBefore, setStageBefore] = useState<ReturnType<typeof reviewedStages>>([])
+  const [websiteBefore, setWebsiteBefore] = useState<{
+    review: Suggestion
+    values?: Partial<WebsiteCopy>
+    error?: string
+  }>()
+  const [receipt, setReceipt] = useState<CustomizationUndo>()
   const [image, attach] = useState<string>()
   const [settings, configure] = useState(false)
   const [prompt, setPrompt] = useState('')
@@ -134,6 +159,11 @@ export default function Assistant({
   const [model, setModel] = useState('')
   const [secret, setSecret] = useState('')
   const connection = provider && status?.connections[provider]
+  const currentAppearance = { accent: appearance.accent, theme: appearance.preference, menu: appearance.menu }
+  const latestAppearance = useRef(currentAppearance)
+  latestAppearance.current = currentAppearance
+  const websitePath = 'website' + (websitePage ? '?page=' + encodeURIComponent(websitePage) : '')
+  const websiteReview = websiteBefore?.review === review ? websiteBefore : undefined
   const showConnection = provider && (settings || !connection?.configured)
   const reset = () => {
     fail('')
@@ -241,8 +271,29 @@ export default function Assistant({
       void api(route, { action: 'cancel', code, id: turn, client }).catch(() => {})
     }
   }, [turn, code, client, route])
+  useEffect(() => {
+    if (!review?.website || !admin) return
+    const controller = new AbortController()
+    const defaults = defaultWebsite(data.company, me.id)
+    const loadDraft = demo
+      ? Promise.resolve(defaults)
+      : api<WebsiteSettings>(websitePath, undefined, 'GET', controller.signal)
+          .then(({ draft }) => draft ?? defaults)
+    void loadDraft.then(
+      (draft) => {
+        if (!controller.signal.aborted)
+          setWebsiteBefore({ review, values: selectReviewValues(draft, review.website!) })
+      },
+      () => {
+        if (!controller.signal.aborted)
+          setWebsiteBefore({ review, error: 'Could not load the saved website draft. Request a new review.' })
+      },
+    )
+    return () => controller.abort()
+  }, [review, admin, demo, data.company, me.id, websitePath])
   async function act(run: () => Promise<void>) {
-    if (pending) return
+    if (acting.current) return
+    acting.current = true
     fail('')
     report('')
     busy(true)
@@ -251,6 +302,7 @@ export default function Assistant({
     } catch (e) {
       fail((e as Error).message)
     } finally {
+      acting.current = false
       busy(false)
     }
   }
@@ -268,9 +320,14 @@ export default function Assistant({
             (m) => m.active && m.name.trim().toLowerCase() === action.team?.name.toLowerCase(),
           )
         : []
+    const eligible = matches[0]
     setTarget(
-      matches.length === 1 && matches[0].role === 'member' && matches[0].id !== me.id ? matches[0].id : '',
+      matches.length === 1 && eligible.role === 'member' && eligible.id !== me.id && !eligible.agentAccess?.length
+        ? eligible.id
+        : '',
     )
+    setAppearanceBefore(selectReviewValues(currentAppearance, action.appearance ?? {}))
+    setStageBefore(reviewedStages(data, action.rules))
     propose(
       action.appearance || action.rules || action.pipeline || action.website || action.team
         ? action
@@ -322,14 +379,23 @@ export default function Assistant({
   }
   async function apply() {
     if (!review) return
+    const stages = reviewedStages(data, review.rules)
+    if (
+      !sameReviewValue(stages, stageBefore) ||
+      review.rules?.some((rule, index) => rule.stageId && !stages[index])
+    )
+      throw Error('A reviewed stage changed. Ask for an updated proposal.')
     if (review.team || !admin) {
       if (demo || hostedDemo) throw Error('Save team actions on your own installation.')
-      const result = await api<{ invitation?: { token: string } }>('assistant/apply', {
+      const result = await api<{ invitation?: { token: string }; addedRules?: Rule[] }>('assistant/apply', {
         via: client || mode === 'paired' ? 'cli' : 'api',
         confirm: true,
         proposal: review,
         memberId: target,
+        stages: stageBefore.map((stage) => stage ?? null),
       })
+      if (result.addedRules?.length)
+        setReceipt({ memberId: me.id, added: { rules: result.addedRules }, before: {}, after: {} })
       if (result.invitation)
         setInvitation(
           new URL('/#invite=' + encodeURIComponent(result.invitation.token), location.origin).toString(),
@@ -347,34 +413,86 @@ export default function Assistant({
       await refresh()
       return
     }
-    if (review.website) return website(review.website)
+    if (review.website) {
+      if (!websiteReview?.values) throw Error('Load the current website draft before opening the preview.')
+      if (!demo) {
+        const { draft } = await api<WebsiteSettings>(websitePath)
+        const current = selectReviewValues(draft ?? defaultWebsite(data.company, me.id), review.website)
+        if (!sameReviewValue(current, websiteReview.values)) {
+          setWebsiteBefore({ review, values: current })
+          throw Error('The saved website draft changed. Review the updated differences before opening the preview.')
+        }
+      }
+      return website(changesOnly(websiteReview.values, review.website))
+    }
     const { pipeline, rules, appearance: look } = review
-    const id = crypto.randomUUID()
-    if (rules?.some((r) => r.stageId && !data.stages.some((s) => s.id === r.stageId)))
-      throw Error('The stage changed. Ask for a new draft.')
-    if (pipeline || rules) {
+    const after = changesOnly(appearanceBefore, look ?? {})
+    const before = selectReviewValues(appearanceBefore, after)
+    if (!sameReviewValue(appearanceBefore, selectReviewValues(latestAppearance.current, look ?? {}))) {
+      setAppearanceBefore(selectReviewValues(latestAppearance.current, look ?? {}))
+      throw Error('Your appearance settings changed. Review the updated differences before applying.')
+    }
+    const id = pipeline ? crypto.randomUUID() : ''
+    const added: AddedCustomization = {
+      ...(pipeline
+        ? {
+            pipelines: [{ id, name: pipeline.name }],
+            stages: makeStages(pipeline.stages, id),
+          }
+        : {}),
+      ...(rules?.length ? { rules: rules.map((rule) => ({ ...rule, enabled: false })) } : {}),
+    }
+    if (added.pipelines || added.rules) {
       const ok = await save({
-        ...(pipeline
-          ? {
-              pipelines: [...data.pipelines, { id, name: pipeline.name }],
-              stages: [...data.stages, ...makeStages(pipeline.stages, id)],
-            }
-          : {}),
-        ...(rules ? { rules: [...data.rules, ...rules] } : {}),
+        ...(added.pipelines ? { pipelines: [...data.pipelines, ...added.pipelines] } : {}),
+        ...(added.stages ? { stages: [...data.stages, ...added.stages] } : {}),
+        ...(added.rules ? { rules: [...data.rules, ...added.rules] } : {}),
       })
       if (!ok) return
     }
-    if (look?.accent) appearance.chooseAccent(look.accent)
-    if (look?.theme) appearance.choose(look.theme)
-    if (look?.menu) appearance.chooseMenu(look.menu)
+    const applyAppearance = sameReviewValue(before, selectReviewValues(latestAppearance.current, before))
+    if (applyAppearance) chooseAppearance(after)
+    const savedAppearance = applyAppearance && !!Object.keys(after).length
+    if (savedAppearance || Object.keys(added).length) {
+      setReceipt({
+        memberId: me.id,
+        added,
+        before: applyAppearance ? before : {},
+        after: applyAppearance ? after : {},
+      })
+    }
     report(
       [
-        look ? 'Appearance saved on this device.' : '',
+        savedAppearance ? 'Appearance saved on this device.' : '',
+        !applyAppearance ? 'Appearance changed while saving. Your current preferences were kept.' : '',
         pipeline ? 'Pipeline added.' : '',
         rules ? 'Drafts saved. Review and enable each step in Workflows.' : '',
-      ].join(' '),
+      ].filter(Boolean).join(' ') || 'The proposed settings already match.',
     )
     propose(undefined)
+  }
+  function chooseAppearance(values: AppearancePatch) {
+    if (values.accent) appearance.chooseAccent(values.accent)
+    if (values.theme) appearance.choose(values.theme)
+    if (values.menu) appearance.chooseMenu(values.menu)
+  }
+  async function undo() {
+    if (!receipt || receipt.memberId !== me.id) return
+    const patch = admin ? undoCustomization(receipt, me.id, data, latestAppearance.current, dealTotals) : {}
+    if (Object.keys(receipt.added).length) {
+      if (demo) {
+        if (!(await save(patch))) return
+      } else {
+        await api('assistant/undo', { ...receipt.added, confirm: true })
+        await refresh()
+      }
+    }
+    const restore = sameReviewValue(receipt.after, selectReviewValues(latestAppearance.current, receipt.after))
+    if (restore) chooseAppearance(receipt.before)
+    setReceipt(undefined)
+    report(
+      restore ? 'Customization undone.' : 'Workspace changes undone. Your current appearance preferences were kept.',
+    )
   }
   function pick(file?: File) {
     if (!file) return
@@ -739,35 +857,34 @@ export default function Assistant({
                   </div>
                 )}
                 {review.website && (
-                  <p>
-                    <b>{review.website.headline}</b>
-                    <br />
-                    {review.website.introduction}
-                    <br />
-                    Preview in the website builder before saving or publishing.
-                  </p>
+                  <>
+                    {websiteReview?.values ? (
+                      <AssistantReviewDiff before={websiteReview.values} after={review.website} />
+                    ) : (
+                      <p role="status">{websiteReview?.error ?? 'Loading the saved website draft…'}</p>
+                    )}
+                    <p>Preview in the website builder before saving or publishing.</p>
+                  </>
                 )}
                 {review.appearance && (
-                  <p>
-                    {Object.entries(review.appearance)
-                      .map(([k, v]) => k + ' → ' + v)
-                      .join(' · ')}{' '}
-                    · This browser
-                  </p>
+                  <>
+                    <p>Appearance changes apply to this browser.</p>
+                    <AssistantReviewDiff before={appearanceBefore} after={review.appearance} />
+                  </>
                 )}
                 {review.pipeline && (
-                  <p>
-                    <b>{review.pipeline.name}</b>
-                    <br />
-                    {review.pipeline.stages.join(' → ')}
-                  </p>
+                  <div className="studio-step">
+                    <b>Add pipeline {review.pipeline.name}</b>
+                    <small>New stages in order</small>
+                    <ol>{review.pipeline.stages.map((stage) => <li key={stage}>{stage}</li>)}</ol>
+                  </div>
                 )}
-                {review.rules?.map((r) => (
+                {review.rules?.map((r, index) => (
                   <div key={r.id} className="studio-step">
                     <b>{r.name} · Paused</b>
                     <small>
                       {workflowTriggers[r.trigger]} ·{' '}
-                      {r.stageId ? data.stages.find((s) => s.id === r.stageId)?.name : 'Any stage'}{' '}
+                      {r.stageId ? stageBefore[index]?.name ?? 'Unavailable stage' : 'Any stage'}{' '}
                       {r.minimumAmount !== undefined ? ' · $' + r.minimumAmount + ' minimum' : ''}
                     </small>
                     <small>
@@ -778,9 +895,13 @@ export default function Assistant({
                     <p>{r.body}</p>
                   </div>
                 ))}
+                {review.rules?.length ? <p>Approval saves paused drafts. No messages are sent.</p> : null}
                 <div className="actions">
                   <button
-                    disabled={pending || !!turn || (review.team?.type === 'offboard' && !target)}
+                    disabled={
+                      pending || !!turn || (review.team?.type === 'offboard' && !target) ||
+                      (!!review.website && !websiteReview?.values)
+                    }
                     className="btn primary"
                     onClick={() => void act(apply)}
                   >
@@ -980,6 +1101,11 @@ export default function Assistant({
               </button>
             )}
           </p>
+        )}
+        {receipt?.memberId === me.id && (admin || allowed(me, 'email')) && (
+          <button className="btn small" disabled={pending || !!turn} onClick={() => void act(undo)}>
+            Undo last customization
+          </button>
         )}
         <small>
           Keep keys and private data out of messages and screenshots. Closing this panel clears the chat.

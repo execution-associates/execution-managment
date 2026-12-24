@@ -160,6 +160,60 @@ it('email-only saves paused validated drafts and rechecks permissions before con
   await edit((w) => (w.members[1].agentAccess = ['api']))
   expect((await apply(user, proposal)).status).toBe(403)
 })
+it('Studio undo removes only confirmed, unedited paused drafts belonging to the requester', async () => {
+  const user = await create('Jordan', ['email', 'api'])
+  const colleague = await create('Rae', ['email', 'api'])
+  const { addedRules } = await (await apply(user, email)).json()
+  const undo = (cookie, extra = {}) =>
+    api(cookie, 'assistant/undo', { confirm: true, rules: addedRules, ...extra })
+  expect(addedRules).toEqual((await get()).workspace.rules)
+  expect(addedRules[0]).toMatchObject({ draftedBy: 'Jordan', enabled: false })
+  expect((await undo(user, { confirm: false })).status).toBe(400)
+  expect((await undo(colleague)).status).toBe(403)
+  expect((await undo(colleague, { rules: [{ ...addedRules[0], draftedBy: 'Rae' }] })).status).toBe(409)
+  await edit((workspace) => (workspace.rules[0].enabled = true))
+  expect((await undo(user)).status).toBe(409)
+  await edit((workspace) => (workspace.rules[0].enabled = false))
+  const other = await (await apply(colleague, email)).json()
+  expect((await undo(user)).status).toBe(200)
+  expect((await get()).workspace.rules).toEqual(other.addedRules)
+  expect((await undo(user)).status).toBe(409)
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it('Studio undo preserves a pipeline referenced by a saved website draft', async () => {
+  const pipelines = [{ id: 'studio-pipeline', name: 'Studio fixture' }]
+  const stages = [{ id: 'studio-stage', pipelineId: 'studio-pipeline', name: 'New', outcome: 'open', color: '#123456' }]
+  await edit((workspace) => {
+    workspace.pipelines.push(...pipelines)
+    workspace.stages.push(...stages)
+  })
+  await env.DB.prepare('INSERT INTO website_settings (id, revision, draft) VALUES (1, 1, ?)').bind(
+    JSON.stringify({ dealStageId: 'studio-stage' }),
+  ).run()
+  const undo = () => api(owner, 'assistant/undo', { confirm: true, pipelines, stages })
+  expect((await undo()).status).toBe(409)
+  expect((await get()).workspace.stages).toContainEqual(stages[0])
+  await env.DB.prepare('DELETE FROM website_settings WHERE id=1').run()
+  expect((await undo()).status).toBe(200)
+  expect((await get()).workspace.stages).not.toContainEqual(stages[0])
+  expect(fetch).not.toHaveBeenCalled()
+})
+it('Studio undo leaves a paused draft with delivery history intact', async () => {
+  const { addedRules } = await (await apply(owner, email)).json()
+  await env.DB.prepare(`
+    INSERT INTO automation_outbox (
+      id, event_id, rule_id, rule_name, contact_id, channel, provider, recipient, subject, body,
+      status, due_at, created_at, updated_at
+    ) VALUES ('fixture', 'fixture', ?, 'Welcome', 'contact', 'email', 'cloudflare',
+      'fixture@example.org', 'Welcome', 'Hello', 'accepted', 0, 0, 0)
+  `).bind(addedRules[0].id).run()
+  const response = await api(owner, 'assistant/undo', { confirm: true, rules: addedRules })
+  expect(response.status).toBe(409)
+  expect((await get()).workspace.rules).toEqual(addedRules)
+  expect(fetch).not.toHaveBeenCalled()
+})
+
 it('separates onboarding from suspension, protects privileged accounts and revokes sessions and invites', async () => {
   const recruiter = await create('Jordan', ['api', 'onboard'])
   const operator = await create('Rae', ['api', 'offboard'])

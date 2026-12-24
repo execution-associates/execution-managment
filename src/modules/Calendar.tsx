@@ -1,4 +1,10 @@
-import { CalendarLinks, useCalendarLinks, type VisibleEvent } from '../CalendarLinks'
+import { CalendarLinks, useCalendarLinks } from '../CalendarLinks'
+import {
+  CalendarNativeSync,
+  saveNativeEvent,
+  useNativeCalendars,
+  type NativeEvent,
+} from '../CalendarNativeSync'
 import { hostedDemo } from '../AIConnections'
 import { useEffect, useState, type FormEvent } from 'react'
 import {
@@ -47,7 +53,7 @@ const postStatuses: Record<SocialPost['status'], { label: string; tone: string }
   review: { label: 'Needs review', tone: 'brass' },
 }
 
-type Entry = { type: 'event'; value: VisibleEvent } | { type: 'post'; value: SocialPost }
+type Entry = { type: 'event'; value: NativeEvent } | { type: 'post'; value: SocialPost }
 type CalendarProps = PageProps & { openId?: string; askPublisher?: (prompt: string) => void }
 
 function localInput(value: string) {
@@ -192,6 +198,14 @@ function CalendarScreen({
     new Date(+days[0] - 86400000),
     new Date(+days[days.length - 1] + 2 * 86400000),
   )
+  const [showNative, setShowNative] = useState(false)
+  const native = useNativeCalendars(
+    me.id,
+    !social && !demo && !hostedDemo,
+    new Date(+days[0] - 86400000),
+    new Date(+days[days.length - 1] + 2 * 86400000),
+    notify,
+  )
   const [opening, setOpening] = useState(openId?.startsWith('linked:') ? openId : '')
   useEffect(() => {
     if (!opening) return
@@ -204,7 +218,7 @@ function CalendarScreen({
   }, [opening, links.events])
   const entries: Entry[] = social
     ? data.posts.map((value) => ({ type: 'post', value }))
-    : [...data.events, ...links.events]
+    : [...data.events, ...links.events, ...native.events]
         .filter((item) => scope === 'all' || (scope === 'personal' ? item.memberId === me.id : item.shared))
         .map((value) => ({ type: 'event', value }))
   const entriesByDay = new Map<string, Entry[]>()
@@ -236,7 +250,7 @@ function CalendarScreen({
   const editable =
     !!editor &&
     (editor.type === 'event'
-      ? !editor.value.source && editor.value.memberId === me.id
+      ? (!editor.value.source || !!editor.value.native?.editable) && editor.value.memberId === me.id
       : !['published', 'publishing', 'review'].includes(viewedPost!.status))
   const connected =
     post?.provider && post.provider !== 'composio'
@@ -344,6 +358,18 @@ function CalendarScreen({
           setError('Enter an event title and an end time after the start time.')
           return
         }
+        if (editor.value.native) {
+          try {
+            await saveNativeEvent(editor.value, { title, start, end })
+            notify('Event saved in ' + editor.value.source)
+            selectDay(new Date(start))
+            setEditor(null)
+          } catch (cause) {
+            setError((cause as Error).message)
+          }
+          native.refresh()
+          return
+        }
         const next: CalendarEvent = {
           ...editor.value,
           title,
@@ -417,6 +443,17 @@ function CalendarScreen({
     if (!editor || !editable || working) return
     setWorking(true)
     try {
+      if (editor.type === 'event' && editor.value.native) {
+        try {
+          await saveNativeEvent(editor.value, null)
+          notify('Event removed from ' + editor.value.source)
+          setEditor(null)
+        } catch (cause) {
+          setError((cause as Error).message)
+        }
+        native.refresh()
+        return
+      }
       const id = editor.value.id
       const patch =
         editor.type === 'post'
@@ -499,6 +536,12 @@ function CalendarScreen({
                 <Network size={16} /> Calendar sync
               </button>
             )}
+            {!social && !demo && !hostedDemo && (
+              <button className="btn" onClick={() => setShowNative(true)}>
+                <CalendarDays size={16} /> Google &amp; Microsoft
+                {native.attention && <span className="work-badge">Review</span>}
+              </button>
+            )}
             {!social && !demo && <ZoomConnection zoom={zoom} notify={notify} admin={me.role === 'admin'} />}
             {social && me.role === 'admin' && (
               <button className="btn" onClick={() => setConnecting('choose')}>
@@ -514,6 +557,15 @@ function CalendarScreen({
       />
       {showLinks && <CalendarLinks links={links} close={() => setShowLinks(false)} />}
       {links.warning && <p role="alert">{links.warning}</p>}
+      {showNative && (
+        <CalendarNativeSync
+          calendars={native}
+          admin={me.role === 'admin'}
+          close={() => setShowNative(false)}
+          synced={() => void refresh()}
+        />
+      )}
+      {native.warning && <p role="alert">{native.warning}</p>}
       <div className="work-toolbar">
         {!social ? (
           <div className="work-tabs" aria-label="Calendar visibility">
@@ -712,24 +764,32 @@ function CalendarScreen({
                         required
                       />
                     </label>
-                    <label className="field span-2">
-                      Notes
-                      <textarea name="notes" rows={3} defaultValue={editor.value.notes} />
-                    </label>
-                    <label className="work-inline work-small span-2">
-                      <input name="shared" type="checkbox" defaultChecked={editor.value.shared} /> Share with
-                      the team
-                    </label>
-                    {!demo && (
-                      <ZoomEvent
-                        key={editor.value.id}
-                        zoom={zoom}
-                        event={editor.value}
-                        owner
-                        notify={notify}
-                        working={working}
-                        setWorking={setWorking}
-                      />
+                    {editor.value.native ? (
+                      <p className="work-small work-muted span-2">
+                        Saved in your {editor.value.source}. Only you can see it here.
+                      </p>
+                    ) : (
+                      <>
+                        <label className="field span-2">
+                          Notes
+                          <textarea name="notes" rows={3} defaultValue={editor.value.notes} />
+                        </label>
+                        <label className="work-inline work-small span-2">
+                          <input name="shared" type="checkbox" defaultChecked={editor.value.shared} /> Share
+                          with the team
+                        </label>
+                        {!demo && (
+                          <ZoomEvent
+                            key={editor.value.id}
+                            zoom={zoom}
+                            event={editor.value}
+                            owner
+                            notify={notify}
+                            working={working}
+                            setWorking={setWorking}
+                          />
+                        )}
+                      </>
                     )}
                   </>
                 ) : (
@@ -866,7 +926,7 @@ function CalendarScreen({
                 {editor.type === 'event' && editor.value.notes && (
                   <p className="work-small work-muted work-prewrap">{editor.value.notes}</p>
                 )}
-                {editor.type === 'event' && !demo && (
+                {editor.type === 'event' && !demo && !editor.value.native && (
                   <ZoomEvent
                     key={editor.value.id}
                     zoom={zoom}

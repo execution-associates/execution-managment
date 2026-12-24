@@ -86,3 +86,9 @@ node scripts/report-sync.mjs /path/to/weekly-pipeline.csv
 Each run requests the report once and replaces the local file only after a valid CSV response. If the refresh fails, the previous copy remains. Use your scheduler to set the refresh cadence, check exit codes and monitor expiry. Limit access to the output directory. A downloaded copy remains available after revocation.
 
 Point a Tableau text-file data source to the refreshed CSV. For [Looker database connections](https://docs.cloud.google.com/looker/docs/connecting-to-your-db), load the CSV with your existing warehouse job, then query the table from Looker. The CRM does not provision a warehouse, create a LookML model or synchronize a vendor account. A report feed cannot query arbitrary columns or retrieve individual contact records.
+
+## Review an MCP dashboard draft
+
+An admin with explicitly granted dashboard tools can discover chart fields with `dashboard_schema`, preview aggregate values with `preview_dashboard`, and submit up to 24 chart definitions with `draft_dashboard`. The tools use supported Reporting studio sources, periods and formulas. Their groupings exclude owner and company labels. Preview accepts up to six charts at a time and returns up to 100 groups per chart.
+
+Enable Reporting studio in your browser and choose **Review agent draft**. The latest draft belongs to the submitting admin and expires after 24 hours. Review its titles, calculations and current chart totals, then choose **Add draft charts** to append them to your private browser dashboard. **Undo agent draft** restores the previous dashboard while the studio is open and the saved charts still match the appended version. Drafts contain chart definitions. The browser dashboard stays in member-specific browser storage.

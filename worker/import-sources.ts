@@ -2,27 +2,29 @@ import { type AuthContext, type Env } from './platform'
 import { HttpError, isObject, json, readJsonObject, requireSameOrigin } from './http'
 import { readSecret, seal } from './credentials'
 
-// Read-only API import sources for GoHighLevel (LeadConnector) and HubSpot.
+// Read-only API import sources for GoHighLevel (LeadConnector), HubSpot and Twenty.
 // See docs/import-sources.md for the documented contract, scopes and limits.
 
-export type ImportSource = 'highlevel' | 'hubspot'
+export type ImportSource = 'highlevel' | 'hubspot' | 'twenty'
 type Entity = 'contacts' | 'deals'
 type Row = Record<string, string>
-type SourceEnv = Env & { CREDENTIALS_KEY?: string }
-type Connection = { key: string; locationId?: string }
+type SourceEnv = Env & { TWENTY_IMPORT_ALLOWED_ORIGINS?: string }
+type Connection = { key: string; locationId?: string; twentyOrigin?: string }
 type Pipeline = { id: string; name: string; stages: { id: string; name: string }[] }
 type Page = { rows: Row[]; next?: string }
 
 const origins: Record<ImportSource, string> = {
   highlevel: 'https://services.leadconnectorhq.com',
   hubspot: 'https://api.hubapi.com',
+  twenty: 'https://api.twenty.com',
 }
-const labels: Record<ImportSource, string> = { highlevel: 'GoHighLevel', hubspot: 'HubSpot' }
+const labels: Record<ImportSource, string> = { highlevel: 'GoHighLevel', hubspot: 'HubSpot', twenty: 'Twenty' }
 // Stored in the existing encrypted provider_credentials table. These names are not in the list that
 // withCredentials() loads, so a stored key never reaches the Worker environment or any other module.
 const secretNames: Record<ImportSource, string> = {
   highlevel: 'IMPORT_SOURCE_HIGHLEVEL',
   hubspot: 'IMPORT_SOURCE_HUBSPOT',
+  twenty: 'IMPORT_SOURCE_TWENTY',
 }
 const scopes = {
   highlevel: { contacts: 'contacts.readonly', deals: 'opportunities.readonly' },
@@ -60,6 +62,17 @@ export const importSourceSetup = {
       'Without the deals scopes, contacts still import but deals and pipelines are unavailable.',
     ],
   },
+  twenty: {
+    label: 'Twenty',
+    fields: ['key', 'twentyOrigin'],
+    scopes: ['People read', 'Opportunities read'],
+    steps: [
+      'In Twenty, go to Settings > Developers > API and create an API key.',
+      'Assign a role with read access to People and, for deals, Opportunities.',
+      'Copy the key when it is shown. For a self-hosted workspace, enter its HTTPS origin after the server operator has approved it.',
+      'If you cannot create a suitably scoped key, export People and Opportunities as CSV instead.',
+    ],
+  },
 } as const
 
 // A failure that is safe to show. Provider text is never put in the message.
@@ -73,7 +86,8 @@ class ImportError extends Error {
   }
 }
 
-const isSource = (value: unknown): value is ImportSource => value === 'highlevel' || value === 'hubspot'
+const isSource = (value: unknown): value is ImportSource =>
+  value === 'highlevel' || value === 'hubspot' || value === 'twenty'
 
 function text(value: unknown, max = 500) {
   const raw = typeof value === 'string' ? value : typeof value === 'number' && Number.isFinite(value) ? String(value) : ''
@@ -150,7 +164,7 @@ function rateLimited(source: ImportSource, headers: Headers, body: unknown): Imp
       seconds,
     )
   }
-  const policy = isObject(body) && typeof body.policyName === 'string' ? body.policyName : ''
+  const policy = source === 'hubspot' && isObject(body) ? body.policyName : undefined
   if (policy === 'DAILY')
     return new ImportError(
       `${label}'s daily API limit for this account is used up. It resets at midnight in the account's time zone. Resume the import from the same page after that.`,
@@ -169,11 +183,12 @@ async function send(
   source: ImportSource,
   key: string,
   path: string,
-  options: { query?: Record<string, string>; body?: object; need: string },
+  options: { query?: Record<string, string>; body?: object; need: string; origin?: string },
 ): Promise<Record<string, unknown>> {
   const label = labels[source]
-  const url = new URL(path, origins[source])
-  if (url.origin !== origins[source]) throw new ImportError('Import request was blocked.', 400)
+  const origin = options.origin ?? origins[source]
+  const url = new URL(path, origin)
+  if (url.origin !== origin) throw new ImportError('Import request was blocked.', 400)
   for (const [name, value] of Object.entries(options.query ?? {})) if (value) url.searchParams.set(name, value)
   let response: Response
   let data: unknown
@@ -561,6 +576,104 @@ async function hubspotDeals(conn: Connection, cursor: string | undefined): Promi
   return next ? { rows, next } : { rows }
 }
 
+// ---------------------------------------------------------------------- Twenty
+
+// The operator controls the exact HTTPS DNS origins. Check again before each read
+// so removing an origin also revokes access for existing stored connections.
+function twentyOrigin(env: SourceEnv, input: unknown): string {
+  if (input === undefined || input === '') return origins.twenty
+  if (typeof input === 'string') {
+    const candidate = input.trim().toLowerCase().replace(/\/$/, '')
+    if (candidate === origins.twenty) return candidate
+    const url = URL.parse(candidate)
+    const bareDnsOrigin = url && url.origin === candidate &&
+      /^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(candidate)
+    const allowed = env.TWENTY_IMPORT_ALLOWED_ORIGINS?.split(',').some((entry) => entry.trim() === candidate)
+    if (bareDnsOrigin && allowed) return candidate
+  }
+  throw new ImportError('Use Twenty Cloud or an HTTPS origin approved by your server operator.', 400)
+}
+
+const twentyPipeline = 'Twenty Opportunities'
+const twentyStages = new Map([
+  ['NEW', 'New'],
+  ['SCREENING', 'Screening'],
+  ['MEETING', 'Meeting'],
+  ['PROPOSAL', 'Proposal'],
+  ['CUSTOMER', 'Customer'],
+])
+
+function twentyContact(person: Record<string, unknown>, externalId: string) {
+  const name = isObject(person.name) ? person.name : {}
+  const emails = isObject(person.emails) ? person.emails : {}
+  const phones = isObject(person.phones) ? person.phones : {}
+  const firstName = text(name.firstName, 120)
+  const lastName = text(name.lastName, 120)
+  const email = text(emails.primaryEmail, 320)
+  const phone = text(phones.primaryPhoneNumber, 60)
+  const callingCode = text(phones.primaryPhoneCallingCode, 8)
+  return row({
+    externalId, name: fullName(firstName, lastName) || email,
+    company: '', phone: phone && !phone.startsWith('+') ? callingCode + phone : phone,
+    email, notes: '', tags: '',
+  }, {
+    firstName, lastName, jobTitle: text(person.jobTitle, 120), city: text(person.city, 120),
+    companyId: text(person.companyId, 100), additionalEmails: joined(emails.additionalEmails),
+    createdAt: text(person.createdAt, 60), updatedAt: text(person.updatedAt, 60),
+  })
+}
+
+function twentyDeal(opportunity: Record<string, unknown>, externalId: string) {
+  const amount = isObject(opportunity.amount) ? opportunity.amount : {}
+  const micros = text(amount.amountMicros, 40)
+  const stage = text(opportunity.stage, 100)
+  const parts = /^(-?)(\d+)$/.exec(micros)
+  const digits = parts?.[2].padStart(7, '0') ?? ''
+  const value = parts ? parts[1] + digits.slice(0, -6) + '.' + digits.slice(-6) : ''
+  return row({
+    externalId, contactExternalId: text(opportunity.pointOfContactId, 100), title: text(opportunity.name, 300),
+    pipeline: twentyPipeline, stage: twentyStages.get(stage) ?? stage, value, notes: '',
+  }, {
+    stageId: stage, currencyCode: text(amount.currencyCode, 10),
+    closeDate: text(opportunity.closeDate, 60), companyId: text(opportunity.companyId, 100),
+    createdAt: text(opportunity.createdAt, 60), updatedAt: text(opportunity.updatedAt, 60),
+  })
+}
+
+const twentyId = (value: unknown): value is string =>
+  typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
+const twentyMarker = (value: unknown): value is string =>
+  typeof value === 'string' && /^[A-Za-z0-9+/=_-]{1,320}$/.test(value)
+
+async function twentyPage(env: SourceEnv, conn: Connection, entity: Entity, cursor?: string, limit = pageSize): Promise<Page> {
+  const position = readCursor(cursor)
+  if (position !== undefined && (!isObject(position) || position.e !== entity || !twentyMarker(position.a)))
+    throw badCursor()
+  const after = isObject(position) ? String(position.a) : ''
+  const contacts = entity === 'contacts'
+  const collection = contacts ? 'people' : 'opportunities'
+  const origin = twentyOrigin(env, conn.twentyOrigin)
+  const data = await send('twenty', conn.key, '/rest/' + collection, {
+    origin,
+    query: {
+      limit: String(limit), order_by: 'id[AscNullsLast]', starting_after: after, depth: '0',
+      fields: contacts
+        ? 'id,name,emails,phones,jobTitle,city,company,createdAt,updatedAt'
+        : 'id,name,stage,amount,closeDate,pointOfContact,company,createdAt,updatedAt',
+    },
+    need: contacts ? 'People read' : 'Opportunities read',
+  })
+  const payload = isObject(data.data) ? data.data : {}
+  const records = list(payload[collection], collection, 'twenty')
+  const info = isObject(data.pageInfo) ? data.pageInfo : {}
+  const end = info.endCursor
+  if (typeof info.hasNextPage !== 'boolean' || (info.hasNextPage && (!records.length || !twentyMarker(end) || end === after)))
+    throw new ImportError('Twenty returned an invalid import position. Try again or use a CSV export.', 502)
+  const map = contacts ? twentyContact : twentyDeal
+  const rows = records.slice(0, limit).flatMap((record) => twentyId(record.id) ? [map(record, record.id)] : [])
+  return info.hasNextPage ? { rows, next: base64({ e: entity, a: end }) } : { rows }
+}
+
 // --------------------------------------------------------------------- storage
 
 async function load(env: SourceEnv, source: ImportSource): Promise<Connection | null> {
@@ -576,7 +689,11 @@ async function load(env: SourceEnv, source: ImportSource): Promise<Connection | 
   try {
     const value: unknown = JSON.parse(stored)
     if (isObject(value) && typeof value.key === 'string' && value.key)
-      return { key: value.key, ...(typeof value.locationId === 'string' ? { locationId: value.locationId } : {}) }
+      return {
+        key: value.key,
+        ...(typeof value.locationId === 'string' ? { locationId: value.locationId } : {}),
+        ...(typeof value.twentyOrigin === 'string' ? { twentyOrigin: value.twentyOrigin } : {}),
+      }
   } catch {
     // Fall through to not connected.
   }
@@ -586,6 +703,7 @@ async function load(env: SourceEnv, source: ImportSource): Promise<Connection | 
 const status = (conn: Connection | null) => ({
   connected: Boolean(conn),
   ...(conn?.locationId ? { locationId: conn.locationId } : {}),
+  ...(conn?.twentyOrigin ? { twentyOrigin: conn.twentyOrigin } : {}),
 })
 
 async function connect(env: SourceEnv, source: ImportSource, input: Record<string, unknown>) {
@@ -599,13 +717,16 @@ async function connect(env: SourceEnv, source: ImportSource, input: Record<strin
     locationId = typeof input.locationId === 'string' ? input.locationId.trim() : ''
     if (!/^[A-Za-z0-9_-]{8,64}$/.test(locationId)) throw new ImportError('Enter the GoHighLevel Location ID.', 400)
   }
-  const conn: Connection = { key, ...(locationId ? { locationId } : {}) }
+  const origin = source === 'twenty' ? twentyOrigin(env, input.twentyOrigin) : undefined
+  const conn: Connection = { key, ...(locationId ? { locationId } : {}), ...(origin ? { twentyOrigin: origin } : {}) }
   // One read-only request proves the key (and Location ID) before anything is stored.
   if (source === 'highlevel')
     await send('highlevel', key, '/contacts/search', {
       body: { locationId, pageLimit: 1 },
       need: scopes.highlevel.contacts,
     })
+  else if (source === 'twenty')
+    await twentyPage(env, conn, 'contacts', undefined, 1)
   else
     await send('hubspot', key, '/crm/v3/objects/contacts', {
       query: { limit: '1' },
@@ -617,7 +738,7 @@ async function connect(env: SourceEnv, source: ImportSource, input: Record<strin
 
 async function action(env: SourceEnv, input: Record<string, unknown>) {
   const source = input.source
-  if (!isSource(source)) throw new HttpError(400, 'Choose GoHighLevel or HubSpot.')
+  if (!isSource(source)) throw new HttpError(400, 'Choose GoHighLevel, HubSpot or Twenty.')
   const name = input.action
   if (name === 'connect') return connect(env, source, input)
   if (name === 'disconnect') {
@@ -631,6 +752,14 @@ async function action(env: SourceEnv, input: Record<string, unknown>) {
   if (!conn) throw new ImportError(`Connect ${labels[source]} first.`, 409)
   if (input.locationId !== undefined && input.locationId !== null && input.locationId !== '' && input.locationId !== conn.locationId)
     throw new ImportError('The Location ID does not match the connected account.', 400)
+  if (name === 'pipelines' && source === 'twenty') {
+    twentyOrigin(env, conn.twentyOrigin)
+    return {
+      pipelines: [{ id: 'twenty-opportunities', name: twentyPipeline,
+        stages: Array.from(twentyStages, ([id, name]) => ({ id, name })),
+      }],
+    }
+  }
   if (name === 'pipelines')
     return { pipelines: source === 'highlevel' ? await highlevelPipelines(conn) : await hubspotPipelines(conn) }
 
@@ -639,6 +768,7 @@ async function action(env: SourceEnv, input: Record<string, unknown>) {
   if (!entity) throw new HttpError(400, 'Import contacts or deals.')
   if (input.cursor !== undefined && (typeof input.cursor !== 'string' || input.cursor.length > 600)) throw badCursor()
   const cursor = typeof input.cursor === 'string' && input.cursor ? input.cursor : undefined
+  if (source === 'twenty') return twentyPage(env, conn, entity, cursor)
   if (source === 'highlevel')
     return entity === 'contacts' ? highlevelContacts(conn, cursor) : highlevelDeals(conn, cursor)
   return entity === 'contacts' ? hubspotContacts(conn, cursor) : hubspotDeals(conn, cursor)

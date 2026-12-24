@@ -13,13 +13,30 @@ import {
   Check,
   Search,
 } from 'lucide-react'
-import { agentBrief, catalog, kitAlert, type Listing, type ModuleTarget } from './module-catalog'
+import {
+  agentBrief,
+  catalog,
+  declarativeCatalog,
+  kitAlert,
+  type Listing,
+  type ModuleTarget,
+} from './module-catalog'
+import { ModulePanel } from './modules/ModulePanel'
+import type { ModuleManifest } from './modules/manifest'
 import { CopyButton, Modal } from './ui'
 import type { PageProps } from './model'
 import { makeStages } from './CRM'
 import './launch.css'
 
-const groups = ['All', 'Reporting', 'Industry kits', 'Websites', 'Automation', 'Integrations']
+const groups = [
+  'All',
+  'Personal modules',
+  'Reporting',
+  'Industry kits',
+  'Websites',
+  'Automation',
+  'Integrations',
+]
 const badges = {
   Reporting: ChartColumn,
   'Industry kits': Building2,
@@ -41,6 +58,59 @@ const buttons: Record<ModuleTarget, string> = {
   custom: 'Prepare code change',
   kit: 'Add starter kit',
 }
+
+function ModuleCard({ manifest, open }: { manifest: ModuleManifest; open: () => void }) {
+  return (
+    <button className="launch-card" onClick={open}>
+      <span>
+        <Blocks size={17} /> Personal module <ArrowUpRight size={15} />
+      </span>
+      <strong>{manifest.name}</strong>
+      <small>{manifest.summary}</small>
+    </button>
+  )
+}
+
+function ModuleDetails({
+  manifest,
+  demo,
+  back,
+}: {
+  manifest: ModuleManifest
+  demo: boolean
+  back: () => void
+}) {
+  return (
+    <>
+      <div>
+        <button className="btn small" onClick={back}>
+          <ArrowLeft size={15} /> All modules
+        </button>
+      </div>
+      <ModulePanel key={manifest.id} manifest={manifest} demo={demo} />
+    </>
+  )
+}
+
+export function PersonalModules({ onClose, demo }: { onClose: () => void; demo: boolean }) {
+  const [active, setActive] = useState<ModuleManifest>()
+  return (
+    <Modal title="Personal modules" wide onClose={onClose}>
+      <div className="launch">
+        {active ? (
+          <ModuleDetails manifest={active} demo={demo} back={() => setActive(undefined)} />
+        ) : (
+          <div className="launch-grid">
+            {declarativeCatalog.map((manifest) => (
+              <ModuleCard key={manifest.id} manifest={manifest} open={() => setActive(manifest)} />
+            ))}
+          </div>
+        )}
+      </div>
+    </Modal>
+  )
+}
+
 export function AgentLinks({ item, brief = agentBrief(item) }: { item: Listing; brief?: string }) {
   return (
     <div className="launch-agent">
@@ -83,6 +153,7 @@ export default function Marketplace({
   ask: (brief: string, advanced?: boolean) => void
 }) {
   const [active, select] = useState<Listing>()
+  const [activeModule, selectModule] = useState<ModuleManifest>()
   const [group, filter] = useState('All')
   const [search, query] = useState('')
   const [title, setTitle] = useState('')
@@ -102,6 +173,11 @@ export default function Marketplace({
     (m) =>
       (group === 'All' || m.category === group) &&
       (m.name + ' ' + m.summary).toLowerCase().includes(search.trim().toLowerCase()),
+  )
+  const personalMatches = declarativeCatalog.filter(
+    (manifest) =>
+      (group === 'All' || group === 'Personal modules') &&
+      (manifest.name + ' ' + manifest.summary).toLowerCase().includes(search.trim().toLowerCase()),
   )
   async function changeFinance(enable: boolean) {
     if (busy) return
@@ -164,7 +240,9 @@ export default function Marketplace({
   return (
     <Modal title="Module marketplace" wide onClose={onClose}>
       <div className="launch">
-        {!active ? (
+        {activeModule ? (
+          <ModuleDetails manifest={activeModule} demo={demo} back={() => selectModule(undefined)} />
+        ) : !active ? (
           <>
             <div className="launch-banner">
               <Blocks />
@@ -192,6 +270,9 @@ export default function Marketplace({
               ))}
             </div>
             <div className="launch-grid">
+              {personalMatches.map((manifest) => (
+                <ModuleCard key={manifest.id} manifest={manifest} open={() => selectModule(manifest)} />
+              ))}
               {matches.map((item) => {
                 const Icon = badges[item.category]
                 return (
@@ -216,7 +297,7 @@ export default function Marketplace({
                 )
               })}
             </div>
-            {!matches.length && <p>Nothing matches yet. Try a custom module.</p>}
+            {!matches.length && !personalMatches.length && <p>Nothing matches yet. Try a custom module.</p>}
             <small>
               Included with this installation. External services can charge separately. Community additions go
               through source review.

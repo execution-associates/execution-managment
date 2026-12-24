@@ -35,6 +35,69 @@ beforeEach(()=>{
 })
 afterEach(()=>{vi.unstubAllGlobals();env.DB.close();rmSync(directory,{recursive:true,force:true})})
 
+const twenty='https://api.twenty.com'
+const twentyKey='twenty-fixture-key-only'
+const personId='01922e62-e666-7bfd-80ce-757dce1022dd'
+const dealId='01922e62-e666-7bfd-80ce-757dce1022ee'
+const twentyAfter=btoa(JSON.stringify({id:personId}))
+const twentyPage=(collection,rows,hasNextPage=false,endCursor=null)=>json({
+ data:{[collection]:rows},pageInfo:{hasNextPage,endCursor},
+ nextPageUrl:'https://unexpected.example/path',
+})
+const twentyRequest=(action,body={})=>post({source:'twenty',action,...body})
+
+it('imports Twenty People and Opportunities using stable, entity-specific REST cursors',async()=>{
+ const person={id:personId,name:{firstName:'Ada',lastName:'Lovelace'},emails:{primaryEmail:'ada@example.com'},
+  phones:{primaryPhoneCallingCode:'+44',primaryPhoneNumber:'12345678'}}
+ routes['GET '+twenty+'/rest/people']=(_,u)=>u.searchParams.has('starting_after')
+  ?twentyPage('people',[])
+  :twentyPage('people',[person],true,twentyAfter)
+ routes['GET '+twenty+'/rest/opportunities']=()=>twentyPage('opportunities',[
+  {id:dealId,name:'Pilot',pointOfContactId:personId,stage:'PROPOSAL',amount:{amountMicros:'125500000',currencyCode:'GBP'}},
+ ])
+ expect(await (await twentyRequest('connect',{key:twentyKey})).json()).toEqual({connected:true,twentyOrigin:twenty})
+ expect(calls[0].query.get('limit')).toBe('1')
+ expect(calls[0].init.headers.Authorization).toBe('Bearer '+twentyKey)
+ expect(calls[0].init.redirect).toBe('error')
+ expect(await stored()).not.toContain(twentyKey)
+ const first=await (await twentyRequest('page')).json()
+ expect(first.rows[0]).toMatchObject({externalId:personId,name:'Ada Lovelace',phone:'+4412345678',email:'ada@example.com'})
+ expect(calls[1].query.get('order_by')).toBe('id[AscNullsLast]')
+ expect(await (await twentyRequest('page',{cursor:first.next})).json()).toEqual({rows:[]})
+ expect(calls[2].query.get('starting_after')).toBe(twentyAfter)
+ expect((await twentyRequest('page',{entity:'deals',cursor:first.next})).status).toBe(400)
+ expect(calls).toHaveLength(3)
+ const deals=await (await twentyRequest('page',{entity:'deals'})).json()
+ expect(deals.rows[0]).toMatchObject({
+  externalId:dealId,contactExternalId:personId,stage:'Proposal',value:'125.500000',currencyCode:'GBP',
+ })
+ const {pipelines}=await (await twentyRequest('pipelines')).json()
+ expect(pipelines[0].name).toBe(deals.rows[0].pipeline)
+ expect(pipelines[0].stages).toContainEqual({id:'PROPOSAL',name:'Proposal'})
+ routes['GET '+twenty+'/rest/people']=()=>twentyPage('people',[person],true,twentyAfter)
+ expect((await twentyRequest('page',{cursor:first.next})).status).toBe(502)
+})
+
+it('restricts Twenty self-hosted reads to exact operator origins and keeps provider errors private',async()=>{
+ const allowed='https://twenty.example.org'
+ env.TWENTY_IMPORT_ALLOWED_ORIGINS=allowed+',https://127.0.0.1'
+ for(const twentyOrigin of [allowed+'/rest',allowed+'?x=y',allowed+'.evil.example','http://twenty.example.org',
+  'https://127.0.0.1','https://twenty.example.org@evil.example','https://unlisted.example.org']){
+  expect((await twentyRequest('connect',{key:twentyKey,twentyOrigin})).status).toBe(400)
+ }
+ expect(calls).toHaveLength(0)
+ routes['GET '+allowed+'/rest/people']=()=>twentyPage('people',[])
+ expect((await twentyRequest('connect',{key:twentyKey,twentyOrigin:allowed+'/'})).status).toBe(200)
+ routes['GET '+allowed+'/rest/people']=()=>json({message:'private '+twentyKey},403)
+ const denied=await twentyRequest('page',{twentyOrigin:twenty})
+ expect(calls.at(-1).url).toMatch(/^https:\/\/twenty\.example\.org\/rest\/people\?/)
+ expect(denied.status).toBe(422)
+ expect(await denied.text()).not.toContain(twentyKey)
+ env.TWENTY_IMPORT_ALLOWED_ORIGINS=''
+ expect((await twentyRequest('page')).status).toBe(400)
+ expect(calls).toHaveLength(2)
+})
+
 const ghlContacts=[
  {id:'c1',firstName:'Ada',lastName:'Lovelace',contactName:'Ada Lovelace',companyName:'Analytical Engines',email:'ada@example.com',phone:'+15551230001',tags:['vip','lead'],source:'web',city:'London',postalCode:'N1',customFields:[{id:'f',value:'x'}],searchAfter:[1730700000000,'c1']},
  {firstName:'No id'},

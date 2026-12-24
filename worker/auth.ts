@@ -13,6 +13,7 @@ import {
   requiredText,
   toHex,
 } from './http'
+import { endAccess } from './mcp-oauth-token'
 import { initializeWorkspace, type AuthContext, type Env, readWorkspace, fullSnapshot } from './platform'
 
 const sessionCookie = 'execution_session'
@@ -245,6 +246,10 @@ export async function login(request: Request, env: Env) {
         `UPDATE member_sessions SET revoked_at = ? WHERE member_id = ? AND revoked_at IS NULL
         AND EXISTS (SELECT 1 FROM member_invites WHERE id = ? AND used_session_hash = ?)`,
       ).bind(now, member.id, invitation.id, sessionHash),
+      ...endAccess(env, member.id, {
+        sql: 'EXISTS (SELECT 1 FROM member_invites WHERE id = ? AND used_session_hash = ?)',
+        params: [invitation.id, sessionHash],
+      }),
       env.DB.prepare(
         `INSERT INTO member_sessions (token_hash, member_id, member_email, created_at, expires_at)
       SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM member_invites WHERE id = ? AND used_session_hash = ?)`,
@@ -316,6 +321,10 @@ export async function changePassword(request: Request, env: Env, auth: AuthConte
     env.DB.prepare(
       'UPDATE member_sessions SET revoked_at=? WHERE member_id=? AND token_hash<>? AND revoked_at IS NULL AND EXISTS (SELECT 1 FROM member_credentials WHERE member_id=? AND passphrase_hash=?)',
     ).bind(now, auth.member.id, auth.sessionHash, auth.member.id, hash),
+    ...endAccess(env, auth.member.id, {
+      sql: 'EXISTS (SELECT 1 FROM member_credentials WHERE member_id=? AND passphrase_hash=?)',
+      params: [auth.member.id, hash],
+    }),
   ])
   if (updated.meta.changes !== 1)
     throw new HttpError(409, 'Your sign-in changed. Sign in again before changing your password.')

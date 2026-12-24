@@ -1,0 +1,21 @@
+﻿{
+  "schemaVersion": 1,
+  "id": "weekly-review",
+  "version": 1,
+  "name": "Weekly review checklist",
+  "summary": "Keep track of your weekly CRM review with a personal checklist.",
+  "permissions": ["checklist:write"],
+  "components": [
+    { "type": "text", "text": "Review these items each week. Clear the checks when you start a new review." },
+    {
+      "type": "checklist",
+      "label": "Weekly review",
+      "action": "set-checked",
+      "items": [
+        { "id": "pipeline", "label": "Review open opportunities" },
+        { "id": "follow-ups", "label": "Check upcoming follow-ups" },
+        { "id": "projects", "label": "Review project deadlines" }
+      ]
+    }
+  ]
+}
