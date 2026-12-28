@@ -344,12 +344,22 @@ export async function downloadFile(request: Request, env: Env, auth: AuthContext
     (await env.DB.prepare('SELECT id FROM mailbox WHERE member_id=? AND id=?').bind(member.id, id).first())
   if (!entry && !mail) throw new HttpError(404, 'File not found.')
   const file = await storedFile(env, id, entry?.ownerId ?? member.id, auth.state.revision)
-  return sendStoredFile(request, env, file, file.blob_id ?? id, {
+  const response = await sendStoredFile(request, env, file, file.blob_id ?? id, {
     'X-Workspace-Revision': String(auth.state.revision),
     ...(entry && entry.ownerId === member.id
       ? { 'X-File-Version': await fileVersion(entry, file.blob_id ?? id, file.sharing) }
       : {}),
   })
+  // Members can ask for a PDF in the browser's own viewer. It stays sandboxed and only the CRM may frame
+  // it. Every other request, public links included, still gets a download.
+  const query = new URL(request.url).searchParams
+  if (response.ok && file.media_type === 'application/pdf' && query.has('preview') && !query.has('download')) {
+    const { headers } = response
+    headers.set('Content-Type', 'application/pdf')
+    headers.set('Content-Disposition', headers.get('Content-Disposition')!.replace(/^attachment/, 'inline'))
+    headers.set('Content-Security-Policy', "default-src 'none'; sandbox; frame-ancestors 'self'")
+  }
+  return response
 }
 
 export async function deleteFile(env: Env, auth: AuthContext, id: string, request?: Request) {

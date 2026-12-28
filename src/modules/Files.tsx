@@ -1,4 +1,14 @@
-import { lazy, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState, type DragEvent, type FormEvent } from 'react'
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type FormEvent,
+} from 'react'
 import {
   ChevronRight,
   Clock,
@@ -15,6 +25,7 @@ import {
   HardDrive,
   History,
   LayoutGrid,
+  Link2,
   List,
   LockKeyhole,
   MoreHorizontal,
@@ -34,6 +45,8 @@ import { hostedDemo } from '../AIConnections'
 import { uploadLarge, type UploadProgress } from '../file-upload'
 import FileRecovery from './FileRecovery'
 import FileSharing from './FileSharing'
+import FileLink from './FileLink'
+import FilePreview, { canPreview } from './FilePreview'
 import {
   demoDrive,
   descendantIds,
@@ -166,6 +179,8 @@ export default function Files({
   const [working, setWorking] = useState(false)
   const [error, setError] = useState('')
   const [removing, setRemoving] = useState<FileEntry | null>(null)
+  const [preview, setPreview] = useState<FileEntry>()
+  const [linkFile, setLinkFile] = useState<FileEntry>()
   const [sharing, setSharing] = useState<FileEntry | null>(null)
   const [removingFolder, setRemovingFolder] = useState<DriveFolder | null>(null)
   const [folderDialog, setFolderDialog] = useState<FolderDialog | null>(null)
@@ -525,7 +540,9 @@ export default function Files({
     if (event.type === 'dragover') {
       transfer.dropEffect = blocked ? 'none' : 'copy'
       setDropFolder(blocked ? undefined : folder)
-      setDropHint(blocked || 'Drop into ' + folderName(target) + (team || shared ? ' · Team shared' : ' · Private'))
+      setDropHint(
+        blocked || 'Drop into ' + folderName(target) + (team || shared ? ' · Team shared' : ' · Private'),
+      )
       return
     }
     setDropHint('')
@@ -807,6 +824,34 @@ export default function Files({
     )
   }
 
+  function linkAllowed(file: FileEntry) {
+    return !demo && !hostedDemo && file.ownerId === me.id
+  }
+  function linkAction(file: FileEntry) {
+    return (
+      linkAllowed(file) && (
+        <button
+          className="drive-copy-link"
+          type="button"
+          aria-label={'Copy link for ' + file.name}
+          onClick={() => setLinkFile(file)}
+        >
+          <Link2 size={15} /> Copy link
+        </button>
+      )
+    )
+  }
+  function previewProps(file: FileEntry) {
+    if (demo || officeKind(file.name) || !canPreview(file)) return {}
+    return {
+      'data-preview': true,
+      onClick: (event: React.MouseEvent) => {
+        if (event.target instanceof Element && !event.target.closest('a,button,.drive-actions'))
+          setPreview(file)
+      },
+    }
+  }
+
   function fileTitle(file: FileEntry) {
     const kind = officeKind(file.name)
     if (kind && !demo)
@@ -820,6 +865,12 @@ export default function Files({
         >
           <strong>{file.name}</strong>
         </a>
+      )
+    if (!demo && canPreview(file))
+      return (
+        <button className="office-open" aria-label={'Preview ' + file.name} onClick={() => setPreview(file)}>
+          <strong>{file.name}</strong>
+        </button>
       )
     return kind ? (
       <button
@@ -886,6 +937,25 @@ export default function Files({
           {dropHint}
         </div>
       )}
+      {preview && (
+        <FilePreview
+          file={preview}
+          onClose={() => setPreview(undefined)}
+          onCopyLink={linkAllowed(preview) ? () => setLinkFile(preview) : undefined}
+          onDownload={() => {
+            const a = document.createElement('a')
+            a.href = '/api/files/' + encodeURIComponent(preview.id) + '?download=1'
+            a.download = preview.name
+            a.click()
+          }}
+        />
+      )}
+      {linkFile && (
+        <Modal title="Copy link" onClose={() => setLinkFile(undefined)}>
+          <strong className="drive-link-name">{linkFile.name}</strong>
+          <FileLink key={linkFile.id} fileId={linkFile.id} notify={notify} quick />
+        </Modal>
+      )}
       {sharing && (
         <FileSharing
           file={sharing}
@@ -901,72 +971,77 @@ export default function Files({
       <PageHeader
         title="Files"
         description="Create documents and spreadsheets, organize folders and share files with teammates."
-        actions={view === 'received' ? (
-          <button className="btn" onClick={() => navigate('drive')}>Open My Drive</button>
-        ) : (
-          <>
-            {folders && manage && (
-              <button
-                className="btn"
-                disabled={working}
-                onClick={() => {
-                  setError('')
-                  setFolderDialog({ mode: 'create', parentId: uploadFolder })
-                }}
-              >
-                <FolderPlus size={16} /> New folder
-              </button>
-            )}
-            {!team &&
-              (['docx', 'xlsx'] as const).map((kind) => {
-                const title = kind === 'docx' ? 'New document' : 'New spreadsheet'
-                const Icon = kind === 'docx' ? FileText : Sheet
-                const folder = uploadFolder && !searching ? '?folder=' + encodeURIComponent(uploadFolder) : ''
-                return (
-                  <span key={kind} className="drive-new">
-                    {!demo && (
-                      <a
-                        className="btn"
-                        href={officeHref(kind) + folder}
-                        target="_blank"
-                        rel="noopener"
-                        aria-label={title + ' in a new tab'}
-                        title={title + ' in a new tab'}
-                      >
-                        <Icon size={16} />
-                        {title}
-                        <ExternalLink size={14} />
-                      </a>
-                    )}
-                    <button
-                      className={demo ? 'btn' : 'btn drive-tab-link'}
-                      disabled={working}
-                      onClick={() => setEditor(blankFile(kind))}
-                      aria-label={demo ? title : title + ' here'}
-                      title={demo ? title : 'Quick edit here'}
-                    >
-                      {demo ? (
-                        <>
+        actions={
+          view === 'received' ? (
+            <button className="btn" onClick={() => navigate('drive')}>
+              Open My Drive
+            </button>
+          ) : (
+            <>
+              {folders && manage && (
+                <button
+                  className="btn"
+                  disabled={working}
+                  onClick={() => {
+                    setError('')
+                    setFolderDialog({ mode: 'create', parentId: uploadFolder })
+                  }}
+                >
+                  <FolderPlus size={16} /> New folder
+                </button>
+              )}
+              {!team &&
+                (['docx', 'xlsx'] as const).map((kind) => {
+                  const title = kind === 'docx' ? 'New document' : 'New spreadsheet'
+                  const Icon = kind === 'docx' ? FileText : Sheet
+                  const folder =
+                    uploadFolder && !searching ? '?folder=' + encodeURIComponent(uploadFolder) : ''
+                  return (
+                    <span key={kind} className="drive-new">
+                      {!demo && (
+                        <a
+                          className="btn"
+                          href={officeHref(kind) + folder}
+                          target="_blank"
+                          rel="noopener"
+                          aria-label={title + ' in a new tab'}
+                          title={title + ' in a new tab'}
+                        >
                           <Icon size={16} />
                           {title}
-                        </>
-                      ) : (
-                        <Pencil size={14} />
+                          <ExternalLink size={14} />
+                        </a>
                       )}
-                    </button>
-                  </span>
-                )
-              })}
-            <button className="btn primary" disabled={working} onClick={() => picker.current?.click()}>
-              <Upload size={16} />{' '}
-              {working && !removing && !folderDialog && !moving && !removingFolder
-                ? 'Working…'
-                : team
-                  ? 'Upload shared files'
-                  : 'Upload files'}
-            </button>
-          </>
-        )}
+                      <button
+                        className={demo ? 'btn' : 'btn drive-tab-link'}
+                        disabled={working}
+                        onClick={() => setEditor(blankFile(kind))}
+                        aria-label={demo ? title : title + ' here'}
+                        title={demo ? title : 'Quick edit here'}
+                      >
+                        {demo ? (
+                          <>
+                            <Icon size={16} />
+                            {title}
+                          </>
+                        ) : (
+                          <Pencil size={14} />
+                        )}
+                      </button>
+                    </span>
+                  )
+                })}
+              <button className="btn primary" disabled={working} onClick={() => picker.current?.click()}>
+                <Upload size={16} />{' '}
+                {working && !removing && !folderDialog && !moving && !removingFolder
+                  ? 'Working…'
+                  : team
+                    ? 'Upload shared files'
+                    : 'Upload files'}
+              </button>
+            </>
+          )
+        }
       />
       <input
         ref={picker}
@@ -1010,7 +1085,9 @@ export default function Files({
         </div>
       )}
       {view === 'received' ? (
-        <p className="work-muted work-small">Shared with me does not accept uploads. Open My Drive to add files.</p>
+        <p className="work-muted work-small">
+          Shared with me does not accept uploads. Open My Drive to add files.
+        </p>
       ) : team ? (
         <p className="work-muted work-small">
           Everyone with Files access sees these folders and uploads. Managers organize folders. You can move
@@ -1218,6 +1295,7 @@ export default function Files({
                     <div
                       key={file.id}
                       className="drive-card"
+                      {...previewProps(file)}
                       {...dragProps(file.id)}
                       {...searchDestination(file.id === focusId)}
                     >
@@ -1229,6 +1307,7 @@ export default function Files({
                         {fileTitle(file)}
                       </div>
                       <div className="work-muted work-micro work-truncate">{fileMeta(file)}</div>
+                      {linkAction(file)}
                       <div className="drive-card-foot">
                         {accessBadge(file)}
                         {fileActions(file)}
@@ -1303,7 +1382,12 @@ export default function Files({
                     const { label, Icon } = fileKind(file)
                     const date = new Date(file.createdAt)
                     return (
-                      <tr key={file.id} {...dragProps(file.id)} {...searchDestination(file.id === focusId)}>
+                      <tr
+                        key={file.id}
+                        {...previewProps(file)}
+                        {...dragProps(file.id)}
+                        {...searchDestination(file.id === focusId)}
+                      >
                         <td>
                           <div className="work-file-name">
                             <span className="work-file-icon">
@@ -1323,6 +1407,7 @@ export default function Files({
                                 </span>
                                 {fileMeta(file)}
                               </div>
+                              {linkAction(file)}
                             </div>
                           </div>
                         </td>

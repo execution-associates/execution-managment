@@ -1,5 +1,6 @@
+import { decryptCredential, encryptCredential } from './credentials'
 import { sendStoredFile, viewable } from './files'
-import { digest, HttpError, json, newToken, readJsonObject } from './http'
+import { digest, equalDigest, HttpError, json, newToken, readJsonObject } from './http'
 import { canAccess, readWorkspace, type AuthContext, type Env } from './platform'
 
 // Public links to single Drive files. Whoever holds the address can open the file without signing in
@@ -9,7 +10,17 @@ const day = 86400_000
 const lifetimes = [7, 30, 90]
 const owned = 'id=? AND owner_id=? AND drive_shared IS NOT NULL'
 
-type LinkRow = { created_at: number; expires_at: number | null }
+const active = '(expires_at IS NULL OR expires_at>?)'
+// Ownership and team access must still be what this request was authorized against when it writes.
+const unchanged = 'EXISTS(SELECT 1 FROM workspace_state WHERE id=1 AND revision=?)'
+
+type LinkRow = {
+  token_hash: string
+  created_at: number
+  expires_at: number | null
+  iv: string | null
+  ciphertext: string | null
+}
 type LinkedFile = {
   id: string
   owner_id: string
@@ -19,8 +30,45 @@ type LinkedFile = {
   blob_id: string | null
 }
 
+const changed = () =>
+  new HttpError(409, 'This link or file access changed. Reload and check the current link.')
+const secretName = (id: string, tokenHash: string) => 'file-link:' + id + ':' + tokenHash
+
+// Identifies one link for compare and swap. Reveals neither the address nor the stored digest.
+const versionOf = (id: string, tokenHash: string) =>
+  digest(JSON.stringify(['file-link-version', id, tokenHash]))
+
+const describe = async (id: string, row: Pick<LinkRow, 'token_hash' | 'created_at' | 'expires_at'>) => ({
+  createdAt: row.created_at,
+  expiresAt: row.expires_at,
+  version: await versionOf(id, row.token_hash),
+})
+
+const activeLink = (env: Env, id: string) =>
+  env.DB.prepare(
+    'SELECT token_hash,created_at,expires_at,iv,ciphertext FROM file_links WHERE file_id=? AND ' + active,
+  )
+    .bind(id, Date.now())
+    .first<LinkRow>()
+
+// Older links have no saved address, and a changed CREDENTIALS_KEY makes one unreadable. The owner can
+// still see, restore, replace or end such a link, so neither case is an error.
+async function savedToken(env: Env, id: string, row: LinkRow) {
+  if (!row.iv || !row.ciphertext) return null
+  try {
+    const token = await decryptCredential(env, {
+      name: secretName(id, row.token_hash),
+      iv: row.iv,
+      ciphertext: row.ciphertext,
+    })
+    return equalDigest(await digest(token), row.token_hash) ? token : null
+  } catch {
+    return null
+  }
+}
+
 export async function fileLinkRoute(request: Request, env: Env, auth: AuthContext, id: string) {
-  const { member } = auth
+  const { member, state } = auth
   // Only the owner may see, create or end a link. Mail originals and receipts have no Drive visibility.
   const file =
     canAccess(member, 'Files') &&
@@ -28,39 +76,108 @@ export async function fileLinkRoute(request: Request, env: Env, auth: AuthContex
       .bind(id, member.id)
       .first())
   if (!file) throw new HttpError(404, 'File not found.')
-  const now = Date.now()
+  const base = env.PUBLIC_URL || request.url
+  const address = (token: string) => new URL('/share/' + token, base).href
+
   if (request.method === 'GET') {
-    const row = await env.DB.prepare(
-      'SELECT created_at,expires_at FROM file_links WHERE file_id=? AND (expires_at IS NULL OR expires_at>?)',
-    )
-      .bind(id, now)
-      .first<LinkRow>()
-    return json({ link: row && { createdAt: row.created_at, expiresAt: row.expires_at } })
+    const row = await activeLink(env, id)
+    if (!row) return json({ link: null })
+    const token = await savedToken(env, id, row)
+    return json({ link: await describe(id, row), ...(token && { url: address(token) }) })
   }
+
   if (request.method === 'DELETE') {
-    await env.DB.prepare('DELETE FROM file_links WHERE file_id=?').bind(id).run()
+    const version = new URL(request.url).searchParams.get('version')
+    if (version === null) {
+      await env.DB.prepare('DELETE FROM file_links WHERE file_id=?').bind(id).run()
+      return json({ link: null })
+    }
+    const row = await activeLink(env, id)
+    if (row) {
+      if ((await versionOf(id, row.token_hash)) !== version) throw changed()
+      await env.DB.prepare('DELETE FROM file_links WHERE file_id=? AND token_hash=?')
+        .bind(id, row.token_hash)
+        .run()
+      // Never report a link as off when another tab replaced it in the meantime.
+      if (await activeLink(env, id)) throw changed()
+    }
     return json({ link: null })
   }
+
   if (request.method !== 'POST') throw new HttpError(405, 'Use GET, POST or DELETE.')
-  const { days } = await readJsonObject(request)
-  if (days !== null && !lifetimes.includes(days as number))
+  const body = await readJsonObject(request)
+  const { days, version, restoreUrl } = body
+  const restoring = 'restoreUrl' in body
+  if (restoring && 'days' in body)
+    throw new HttpError(400, 'Restore a link or choose a new expiry, not both.')
+  if (!restoring && days !== null && !lifetimes.includes(days as number))
     throw new HttpError(400, 'Choose 7, 30 or 90 days, or no expiry.')
+  if ((restoring || 'version' in body) && (typeof version !== 'string' || !version))
+    throw new HttpError(400, 'Reload the link and try again.')
+
+  const current = await activeLink(env, id)
+  if (version ? !current || (await versionOf(id, current.token_hash)) !== version : current) throw changed()
+
+  if (restoring) {
+    const url = typeof restoreUrl === 'string' && restoreUrl.length <= 2048 ? URL.parse(restoreUrl) : null
+    const token = url?.origin === new URL(base).origin && url.pathname.match(fileLinkPath)?.[1]
+    if (!token || !equalDigest(await digest(token), current!.token_hash))
+      throw new HttpError(400, 'That address does not match the current public link for this file.')
+    const sealed = await encryptCredential(env, secretName(id, current!.token_hash), token)
+    // Saves the address only. The link, its digest and its expiry stay as they are.
+    const saved = await env.DB.prepare(
+      `UPDATE file_links SET iv=?, ciphertext=? WHERE file_id=? AND token_hash=? AND ${active}
+       AND EXISTS(SELECT 1 FROM workspace_files WHERE ${owned}) AND ${unchanged}`,
+    )
+      .bind(sealed.iv, sealed.ciphertext, id, current!.token_hash, Date.now(), id, member.id, state.revision)
+      .run()
+    if (!saved.meta.changes) throw changed()
+    return json({ link: await describe(id, current!), url: address(token) })
+  }
+
   const token = newToken()
+  const tokenHash = await digest(token)
+  // Encrypt first. Without a usable CREDENTIALS_KEY this throws and any existing link is left alone.
+  const { iv, ciphertext } = await encryptCredential(env, secretName(id, tokenHash), token)
+  const now = Date.now()
   const expiresAt = days === null ? null : now + (days as number) * day
-  // A new link replaces the old one, which stops working at once.
-  const saved = await env.DB.prepare(
-    `INSERT INTO file_links(file_id,token_hash,created_at,expires_at)
-     SELECT id,?,?,? FROM workspace_files WHERE ${owned}
-     ON CONFLICT(file_id) DO UPDATE SET token_hash=excluded.token_hash,
-       created_at=excluded.created_at, expires_at=excluded.expires_at`,
-  )
-    .bind(await digest(token), now, expiresAt, id, member.id)
-    .run()
-  if (!saved.meta.changes) throw new HttpError(404, 'File not found.')
+  const saved = current
+    ? // The old address stops working at once.
+      await env.DB.prepare(
+        `UPDATE file_links SET token_hash=?, created_at=?, expires_at=?, iv=?, ciphertext=?
+         WHERE file_id=? AND token_hash=? AND ${active}
+         AND EXISTS(SELECT 1 FROM workspace_files WHERE ${owned}) AND ${unchanged}`,
+      )
+        .bind(
+          tokenHash,
+          now,
+          expiresAt,
+          iv,
+          ciphertext,
+          id,
+          current.token_hash,
+          now,
+          id,
+          member.id,
+          state.revision,
+        )
+        .run()
+    : // Only an expired link may be overwritten here. One made by another tab in the meantime wins.
+      await env.DB.prepare(
+        `INSERT INTO file_links(file_id,token_hash,created_at,expires_at,iv,ciphertext)
+         SELECT id,?,?,?,?,? FROM workspace_files WHERE ${owned} AND ${unchanged}
+         ON CONFLICT(file_id) DO UPDATE SET token_hash=excluded.token_hash,
+           created_at=excluded.created_at, expires_at=excluded.expires_at,
+           iv=excluded.iv, ciphertext=excluded.ciphertext
+         WHERE file_links.expires_at<=?`,
+      )
+        .bind(tokenHash, now, expiresAt, iv, ciphertext, id, member.id, state.revision, now)
+        .run()
+  if (!saved.meta.changes) throw changed()
   return json(
     {
-      link: { createdAt: now, expiresAt },
-      url: new URL('/share/' + token, env.PUBLIC_URL || request.url).href,
+      link: await describe(id, { token_hash: tokenHash, created_at: now, expires_at: expiresAt }),
+      url: address(token),
     },
     201,
   )

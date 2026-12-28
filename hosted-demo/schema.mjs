@@ -46,6 +46,8 @@ import m46 from '../migrations/0051_modules.sql'
 import m47 from '../migrations/0052_record_audit.sql'
 import m48 from '../migrations/0053_team_views.sql'
 import m49 from '../migrations/0054_dashboard_drafts.sql'
+import m50 from '../migrations/0055_file_links.sql'
+import m51 from '../migrations/0056_recoverable_file_links.sql'
 import m33 from '../migrations/0036_mail_import.sql'
 import m32 from '../migrations/0035_mail_tools.sql'
 export default [
@@ -99,4 +101,6 @@ export default [
   m47,
   m48,
   m49,
+  m50,
+  m51,
 ]

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { navigateTo, startPilot } from './pilot-lib.mjs'
 const { page, url, admin, stop } = await startPilot()
@@ -102,6 +103,103 @@ async function verifyDrops() {
     const folder = drive.items.find((item) => item.fileId === f.id)?.folderId
     const expected = ['list.mp4', 'row.mp4', 'grid.mp4'].includes(f.name) ? 'Clips' : 'Videos'
     assert.equal(drive.folders.find((f) => f.id === folder)?.name, expected)
+  }
+}
+async function verifyPlayback() {
+  // Three seconds of ffmpeg testsrc2, 96x54 at 8 fps, VP8. No user media or OS clipboard.
+  const buffer = readFileSync(new URL('./fixtures/drive-seek.webm', import.meta.url))
+  const stub = () =>
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: async (s) => {
+          window.lastCopy = s
+        },
+      },
+    })
+  await page.addInitScript(stub)
+  await page.evaluate(stub)
+  await navigateTo(page, 'Files')
+  await click('List view')
+  await page
+    .getByLabel('Choose files to upload')
+    .setInputFiles({ name: 'Preview.webm', mimeType: 'video/webm', buffer })
+  const quick = page.getByRole('dialog', { name: 'Copy link', exact: true })
+  const closeLink = () => quick.getByRole('button', { name: 'Close', exact: true }).click()
+  const copied = async () => {
+    await quick.getByText('Link copied', { exact: true }).waitFor()
+    const value = await quick.getByLabel('Public link address').inputValue()
+    assert.ok(await page.evaluate((s) => window.lastCopy === s, value))
+    await page.evaluate(() => {
+      window.lastCopy = ''
+    })
+    return value
+  }
+  const seek = async (tab, autoplay) => {
+    const player = tab.locator('video')
+    await player.waitFor()
+    if (!autoplay) await player.evaluate((v) => v.play())
+    await tab.waitForFunction(() => document.querySelector('video')?.currentTime > 0, null, { timeout: 5500 })
+    assert.ok(
+      await player.evaluate((v) => {
+        v.pause()
+        v.currentTime = 1.5
+        return v.controls && v.duration >= 2.9 && typeof v.requestFullscreen === 'function'
+      }),
+    )
+    await tab.waitForFunction(
+      () => {
+        const v = document.querySelector('video')
+        return v && !v.seeking && Math.abs(v.currentTime - 1.5) < 0.1
+      },
+      null,
+      { timeout: 4500 },
+    )
+  }
+  let address
+  for (const width of [1366, 390]) {
+    await page.setViewportSize({ width, height: 820 })
+    await click(width === 390 ? 'Grid view' : 'List view')
+    await click('Preview Preview.webm')
+    await seek(page, true)
+    assert.ok(
+      await page
+        .locator('video')
+        .evaluate((v) => v.playsInline && v.getBoundingClientRect().right <= innerWidth),
+    )
+    const [download] = await Promise.all([page.waitForEvent('download'), click('Download')])
+    assert.equal(download.suggestedFilename(), 'Preview.webm')
+    await click('Copy link')
+    if (!address) await click('Create link')
+    const current = await copied()
+    if (address) assert.ok(current === address)
+    address = current
+    await closeLink()
+    await click('Close preview')
+    await page.reload()
+    await click('Copy link for Preview.webm')
+    assert.ok((await copied()) === address)
+    await click('Replace link')
+    await quick.getByText(/immediately stops/).waitFor()
+    await click('Keep existing link')
+    await closeLink()
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1))
+    const visitor = await page
+      .context()
+      .browser()
+      .newContext({ viewport: { width, height: 820 } })
+    const guest = await visitor.newPage()
+    assert.equal((await guest.goto(address)).status(), 200)
+    await seek(guest, false)
+    const range = () => visitor.request.get(address + '/file', { headers: { Range: 'bytes=20-99' } })
+    assert.equal((await range()).status(), 206)
+    if (width === 390) {
+      await click('Copy link for Preview.webm')
+      await click('Turn off link')
+      await quick.getByRole('button', { name: 'Create link' }).waitFor()
+      assert.equal((await range()).status(), 404)
+      assert.equal((await guest.reload()).status(), 404)
+    }
+    await visitor.close()
   }
 }
 try {
@@ -216,11 +314,12 @@ try {
   assert.equal((await guest.reload()).status(), 404)
   await guest.getByText('This link is no longer available').waitFor()
   await visitor.close()
-  await page.getByRole('dialog').getByRole('button',{name:'Close',exact:true}).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click()
   await verifyDrops()
+  await verifyPlayback()
   assert.deepEqual(errors, [])
   console.log(
-    'Passed editor tabs, direct links, autosave, history, conflicts, mobile width, personal and shared folders, uploads, stars, moves, trash, restore and public links.',
+    'Passed editor tabs, direct links, autosave, history, conflicts, mobile width, personal and shared folders, uploads, stars, moves, trash, restore, file drops, playback, seeking and copyable public links.',
   )
 } finally {
   await stop()

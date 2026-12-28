@@ -1,0 +1,105 @@
+.modal:has(.file-preview) {
+  width: min(1100px, calc(100% - 24px));
+  max-height: calc(100dvh - 24px);
+}
+.modal:has(.file-preview) .modal-body {
+  padding: 20px;
+}
+.modal:has(.file-preview) .modal-heading {
+  flex-wrap: nowrap;
+  margin-bottom: 14px;
+}
+.modal:has(.file-preview) .modal-heading h2 {
+  min-width: 0;
+  font-size: 17px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.file-preview {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.file-preview-stage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  min-height: 160px;
+  overflow: hidden;
+  background: var(--wash);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-s);
+}
+.file-preview-stage[data-kind='audio'] {
+  padding: 24px 16px;
+}
+.file-preview-stage video,
+.file-preview-stage img {
+  display: block;
+  max-width: 100%;
+  max-height: calc(100dvh - 220px);
+  object-fit: contain;
+}
+.file-preview-stage video {
+  width: 100%;
+  background: #000;
+}
+.file-preview-stage audio {
+  width: 100%;
+}
+.file-preview-stage iframe {
+  display: block;
+  width: 100%;
+  height: calc(100dvh - 250px);
+  min-height: 260px;
+  border: 0;
+}
+.file-preview-loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  pointer-events: none;
+}
+.file-preview-stage[aria-busy='true'] video {
+  background: none;
+}
+.file-preview-error {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  max-width: 46ch;
+  padding: 28px 20px;
+  color: var(--ink);
+  text-align: center;
+}
+.file-preview-error p {
+  margin: 0;
+}
+.file-preview-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 6px;
+  color: var(--ink);
+  font-size: 13px;
+}
+.file-preview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+}
+@media (max-width: 600px) {
+  .modal:has(.file-preview) .modal-body {
+    padding: 14px;
+  }
+  .file-preview-actions .btn {
+    flex: 1;
+    min-height: 44px;
+  }
+}

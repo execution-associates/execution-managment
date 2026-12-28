@@ -2,7 +2,7 @@
 
 ## Next release: public file links
 
-Back up the database and apply `0055_file_links.sql` before publishing the Worker. VM startup applies it. No links are created by the upgrade. File owners can then [share a file by public link](files.md#share-with-a-public-link) at `/share/<token>` on the CRM address. If Cloudflare Access or another gateway protects the CRM, allow `/share/*` only if outside visitors should open links. After a rollback to an older server the links stop answering, and that server does not end links when an owner loses access. Review them before upgrading again.
+Back up the database and apply pending migrations `0055_file_links.sql` and `0056_recoverable_file_links.sql` in order before publishing the Worker. Skip any already applied. VM startup applies pending migrations. Keep the existing `CREDENTIALS_KEY` stable and backed up securely. If absent, configure a random server secret of at least 32 characters for link creation, replacement and address recovery. The upgrade leaves older links active. Owners can save an original address to enable repeat copying without replacing it. No links are created by the upgrade. File owners can then [share a file by public link](files.md#share-with-a-public-link) at `/share/<token>` on the CRM address. If Cloudflare Access or another gateway protects the CRM, allow `/share/*` only if outside visitors should open links. After a rollback to an older server the links stop answering, and that server does not end links when an owner loses access. Review them before upgrading again.
 
 ## v0.14.0 Project health and blockers
 
