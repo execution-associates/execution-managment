@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from 'react'
+import { lazy, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState, type DragEvent, type FormEvent } from 'react'
 import {
   ChevronRight,
   Clock,
@@ -160,7 +160,8 @@ export default function Files({
   const [sort, setSort] = useState<'date' | 'name'>('date')
   const [layout, setLayout] = useState<'list' | 'grid'>(storedLayout)
   const [shared, setShared] = useState(false)
-  const [dragging, setDragging] = useState(false)
+  const drivePage = useRef<HTMLDivElement>(null)
+  const [dropHint, setDropHint] = useState('')
   const [dropFolder, setDropFolder] = useState<string>()
   const [working, setWorking] = useState(false)
   const [error, setError] = useState('')
@@ -347,12 +348,12 @@ export default function Files({
     }
   }
 
-  async function upload(selection: File[], visibility = shared) {
+  async function upload(selection: File[], visibility = shared, folder = uploadFolder) {
     if (!selection.length || working) return 'Wait until the current upload finishes.'
     setWorking(true)
     setError('')
     const failures: string[] = []
-    const target = team && !visibility ? '' : uploadFolder
+    const target = team && !visibility ? '' : folder
     const placed: string[] = []
     let uploaded = 0
     const uploadedDemo: { entry: FileEntry; file: File }[] = []
@@ -501,6 +502,64 @@ export default function Files({
     if (done) setFolderDialog(null)
   }
 
+  // The main element includes the padding and blank space below a short file list.
+  // Resolve the target again on drop, even if the browser skipped dragover.
+  const handleFiles = useEffectEvent((event: globalThis.DragEvent) => {
+    const transfer = event.dataTransfer
+    if (!transfer || (!transfer.types.includes('Files') && !transfer.files.length)) return
+    const element = event.target instanceof Element ? event.target : null
+    if (element?.closest('dialog') || document.querySelector('dialog[open]') || editor) return
+    event.preventDefault()
+    const folder = element?.closest<HTMLElement>('[data-drive-folder]')?.dataset.driveFolder
+    const target = folder ?? uploadFolder
+    const blocked =
+      view === 'received'
+        ? 'Shared with me does not accept uploads. Open My Drive to add files.'
+        : element?.closest('.drive-nav') && folder === undefined
+          ? 'Open the destination folder before uploading.'
+          : working
+            ? 'Wait for the current action to finish before dropping files.'
+            : folderId && !searching && folderId !== currentFolder
+              ? 'Reopen the destination folder before uploading.'
+              : ''
+    if (event.type === 'dragover') {
+      transfer.dropEffect = blocked ? 'none' : 'copy'
+      setDropFolder(blocked ? undefined : folder)
+      setDropHint(blocked || 'Drop into ' + folderName(target) + (team || shared ? ' · Team shared' : ' · Private'))
+      return
+    }
+    setDropHint('')
+    setDropFolder(undefined)
+    if (blocked) return notify(blocked)
+    const files = Array.from(transfer.files)
+    if (!files.length) return notify('Drop files or choose Upload files.')
+    void upload(files, team || shared, target)
+  })
+  useEffect(() => {
+    const main = drivePage.current?.closest('main') ?? drivePage.current
+    if (!main) return
+    const reset = () => {
+      setDropHint('')
+      setDropFolder(undefined)
+    }
+    const leave = (event: globalThis.DragEvent) => {
+      if (!(event.relatedTarget instanceof Node) || !main.contains(event.relatedTarget)) reset()
+    }
+    const handle = (event: globalThis.DragEvent) => handleFiles(event)
+    main.addEventListener('dragover', handle)
+    main.addEventListener('drop', handle)
+    main.addEventListener('dragleave', leave)
+    window.addEventListener('dragend', reset)
+    window.addEventListener('drop', reset)
+    return () => {
+      main.removeEventListener('dragover', handle)
+      main.removeEventListener('drop', handle)
+      main.removeEventListener('dragleave', leave)
+      window.removeEventListener('dragend', reset)
+      window.removeEventListener('drop', reset)
+    }
+  }, [])
+
   function dragProps(id: string) {
     return {
       draggable:
@@ -515,6 +574,7 @@ export default function Files({
   function dropProps(target: string) {
     if (!folders) return {}
     return {
+      'data-drive-folder': target,
       'data-drop': dropFolder === target || undefined,
       onDragOver: (event: DragEvent) => {
         if (!event.dataTransfer.types.includes(dragType) || working) return
@@ -523,7 +583,9 @@ export default function Files({
         event.dataTransfer.dropEffect = 'move'
         setDropFolder(target)
       },
-      onDragLeave: () => setDropFolder(undefined),
+      onDragLeave: (event: DragEvent) => {
+        if (event.dataTransfer.types.includes(dragType)) setDropFolder(undefined)
+      },
       onDrop: (event: DragEvent) => {
         const id = event.dataTransfer.getData(dragType)
         if (!id) return
@@ -818,7 +880,12 @@ export default function Files({
                 : ['This folder is empty', 'Drop files here or use Upload files.']
 
   return (
-    <div className="work-page drive-page">
+    <div ref={drivePage} className="work-page drive-page" data-file-hover={dropHint ? true : undefined}>
+      {dropHint && (
+        <div className="drive-drop-hint" role="status">
+          {dropHint}
+        </div>
+      )}
       {sharing && (
         <FileSharing
           file={sharing}
@@ -833,7 +900,9 @@ export default function Files({
       <PageHeader
         title="Files"
         description="Create documents and spreadsheets, organize folders and share files with teammates."
-        actions={
+        actions={view === 'received' ? (
+          <button className="btn" onClick={() => navigate('drive')}>Open My Drive</button>
+        ) : (
           <>
             {folders && manage && (
               <button
@@ -896,7 +965,7 @@ export default function Files({
                   : 'Upload files'}
             </button>
           </>
-        }
+        )}
       />
       <input
         ref={picker}
@@ -939,34 +1008,17 @@ export default function Files({
           <small>After a disconnect, select the same file in this folder within 24 hours to resume.</small>
         </div>
       )}
-      {team ? (
+      {view === 'received' ? (
+        <p className="work-muted work-small">Shared with me does not accept uploads. Open My Drive to add files.</p>
+      ) : team ? (
         <p className="work-muted work-small">
           Everyone with Files access sees these folders and uploads. Managers organize folders. You can move
           your own shared files here.
         </p>
       ) : (
-        <div
-          className="work-file-drop"
-          data-active={dragging}
-          onDragOver={(event) => {
-            if (!event.dataTransfer.types.includes('Files')) return
-            event.preventDefault()
-            event.dataTransfer.dropEffect = working ? 'none' : 'copy'
-            if (!working) setDragging(true)
-          }}
-          onDragLeave={(event) => {
-            if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget))
-              setDragging(false)
-          }}
-          onDrop={(event) => {
-            if (!event.dataTransfer.types.includes('Files')) return
-            event.preventDefault()
-            setDragging(false)
-            void upload(Array.from(event.dataTransfer.files))
-          }}
-        >
+        <div className="work-file-drop" data-active={Boolean(dropHint)}>
           <span className="work-file-drop-text">
-            <Upload size={17} aria-hidden="true" /> Drop files here
+            <Upload size={17} aria-hidden="true" /> Drop files anywhere on this page
             {uploadFolder ? ' into ' + folderName(uploadFolder) : ''} ·{' '}
             {demo
               ? '20 MiB per file'

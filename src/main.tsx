@@ -1044,4 +1044,15 @@ function WorkspaceApp({
   )
 }
 startFinish()
+// Keep a missed file drop from replacing the CRM tab. Leave non-file drags
+// and explicit drop targets (Files, CSV import, website assets) in control.
+window.addEventListener('dragover', (event) => {
+  if (event.defaultPrevented || !event.dataTransfer?.types.includes('Files')) return
+  event.preventDefault()
+  event.dataTransfer.dropEffect = 'none'
+})
+window.addEventListener('drop', (event) => {
+  if (event.dataTransfer?.types.includes('Files') || event.dataTransfer?.files.length) event.preventDefault()
+})
+
 createRoot(document.getElementById('root')!).render(isMcpOAuthRequest() ? <McpOAuthConsent /> : <App />)

@@ -24,6 +24,86 @@ const save = async (tab, status = 200) => {
   assert.equal(r.status(), status, status === r.status() ? '' : await r.text())
   if (r.ok()) await tab.getByText('Saved in Files', { exact: true }).waitFor()
 }
+// FileList is populated only on drop for a drag coming from the OS.
+async function dropVideo(target, name, hint) {
+  const before = page.url()
+  const canceled = await target.evaluate((element) => {
+    const dataTransfer = new DataTransfer()
+    dataTransfer.items.add(new File([''], 'clip.mp4', { type: 'video/mp4' }))
+    return !element.dispatchEvent(
+      new DragEvent('dragover', { dataTransfer, bubbles: true, cancelable: true }),
+    )
+  })
+  assert(canceled, 'The browser must not handle file drags')
+  if (hint) await page.locator('.drive-drop-hint').filter({ hasText: hint }).waitFor()
+  assert(
+    await target.evaluate((element, name) => {
+      const dataTransfer = new DataTransfer()
+      dataTransfer.items.add(new File(['synthetic video'], name, { type: 'video/mp4' }))
+      return !element.dispatchEvent(new DragEvent('drop', { dataTransfer, bubbles: true, cancelable: true }))
+    }, name),
+    'The browser must not open a dropped file',
+  )
+  await page.locator('.drive-drop-hint').waitFor({ state: 'hidden' })
+  assert.equal(page.url(), before)
+}
+async function verifyDrops() {
+  const posts = []
+  page.on('request', (r) => {
+    if (new URL(r.url()).pathname === '/api/files' && r.method() === 'POST') posts.push(r)
+  })
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  const clip = (name) => button('Remove ' + name)
+  const newFolder = async (name) => {
+    await click('New folder')
+    await page.getByLabel('Folder name').fill(name)
+    await page.getByRole('dialog').getByRole('button', { name: 'Create', exact: true }).click()
+    await button('Open folder ' + name).waitFor()
+  }
+  await dropVideo(page.getByText('Team.txt', { exact: true }), 'team.mp4', 'Team launch · Team shared')
+  await clip('team.mp4').waitFor()
+  await click('My Drive')
+  await newFolder('Videos')
+  await click('Open folder Videos')
+  await dropVideo(page.locator('.work-empty p'), 'empty.mp4', 'Videos · Private')
+  await clip('empty.mp4').waitFor()
+  await dropVideo(page.locator('.drive-table tbody tr').first(), 'list.mp4', 'Videos · Private')
+  await clip('list.mp4').waitFor()
+  await dropVideo(page.locator('.drive-page'), 'outside-strip.mp4', 'Videos · Private')
+  await clip('outside-strip.mp4').waitFor()
+  await newFolder('Clips')
+  const clips = button('Open folder Clips')
+  await dropVideo(clips, 'row.mp4', 'Clips · Private')
+  await button('Upload files').waitFor()
+  await page.locator('.drive-table tr').filter({ hasText: 'list.mp4' }).dragTo(clips)
+  await clip('list.mp4').waitFor({ state: 'hidden' })
+  await click('Grid view')
+  await dropVideo(clips, 'grid.mp4', 'Clips · Private')
+  await button('Upload files').waitFor()
+  await clips.click()
+  for (const name of ['list.mp4', 'row.mp4', 'grid.mp4']) await clip(name).waitFor()
+  await click('Trash')
+  const trash = page.getByRole('dialog', { name: 'Trash' })
+  await dropVideo(trash.locator('.drive-recovery'), 'trash.mp4')
+  await trash.getByText(/Trash does not accept uploads/).waitFor()
+  await trash.getByRole('button', { name: 'Close', exact: true }).click()
+  await click('Shared with me')
+  await dropVideo(page.locator('.drive-main'), 'received.mp4', 'does not accept uploads')
+  await navigateTo(page, 'Contacts')
+  await dropVideo(page.locator('main'), 'missed.mp4')
+  assert.equal(posts.length, 6)
+  const files = (await (await page.request.get(url + '/api/files')).json()).files
+  const drive = await (await page.request.get(url + '/api/drive')).json()
+  const videos = files.filter((f) => f.name.endsWith('.mp4'))
+  assert.equal(videos.length, 6)
+  for (const f of videos) {
+    assert.equal(f.shared, f.name === 'team.mp4')
+    if (f.shared) continue
+    const folder = drive.items.find((item) => item.fileId === f.id)?.folderId
+    const expected = ['list.mp4', 'row.mp4', 'grid.mp4'].includes(f.name) ? 'Clips' : 'Videos'
+    assert.equal(drive.folders.find((f) => f.id === folder)?.name, expected)
+  }
+}
 try {
   await admin()
   await page.getByText('Start blank', { exact: true }).click()
@@ -118,9 +198,10 @@ try {
   await click('Shared')
   await click('Open folder Team launch')
   await page.getByRole('button', { name: 'Remove Team.txt' }).waitFor()
+  await verifyDrops()
   assert.deepEqual(errors, [])
   console.log(
-    'Passed editor tabs, direct links, autosave, history, conflicts, mobile width, personal and shared folders, uploads, stars, moves, trash and restore.',
+    'Passed editor tabs, direct links, autosave, history, conflicts, mobile width, personal and shared folders, uploads, video drops, stars, moves, trash and restore.',
   )
 } finally {
   await stop()

@@ -87,6 +87,7 @@ export default function FileRecovery({
             ? 'The last 20 versions are kept for up to 30 days. Recovering a version moves it into My Drive as a private copy. The current file stays unchanged.'
             : 'Files stay here for 30 days. Restoring makes a file private, even if it was shared.'}{' '}
           These files count toward your storage limit.
+          {!fileId && ' Trash does not accept uploads. Close Trash to upload files.'}
         </p>
         {error && <p role="alert">{error}</p>}
         {restored && (
