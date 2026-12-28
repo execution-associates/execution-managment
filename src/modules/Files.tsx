@@ -644,7 +644,7 @@ export default function Files({
           <button
             className="work-icon-button"
             aria-label={'Share ' + file.name}
-            title="Share with people"
+            title="Share"
             disabled={working}
             onClick={() => setSharing(file)}
           >
@@ -686,7 +686,7 @@ export default function Files({
                       setSharing(file)
                     }}
                   >
-                    <UserPlus size={14} /> Share with people
+                    <UserPlus size={14} /> Share
                   </button>
                 )}
                 {kind && !demo && (
@@ -890,6 +890,7 @@ export default function Files({
         <FileSharing
           file={sharing}
           close={() => setSharing(null)}
+          notify={notify}
           saved={(notice) => {
             setSharing(null)
             notify(notice)

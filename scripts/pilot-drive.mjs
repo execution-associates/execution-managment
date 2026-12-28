@@ -198,10 +198,29 @@ try {
   await click('Shared')
   await click('Open folder Team launch')
   await page.getByRole('button', { name: 'Remove Team.txt' }).waitFor()
+  await click('Share Team.txt')
+  await click('Create link')
+  const address = await page.getByLabel('Public link address').inputValue()
+  await page.getByText(/without signing in. It stops working on/).waitFor()
+  const visitor = await page.context().browser().newContext()
+  const guest = await visitor.newPage()
+  assert.equal((await guest.goto(address)).status(), 200)
+  await guest.getByRole('heading', { name: 'Team.txt' }).waitFor()
+  const [download] = await Promise.all([
+    guest.waitForEvent('download'),
+    guest.getByRole('link', { name: 'Download' }).click(),
+  ])
+  assert.equal(download.suggestedFilename(), 'Team.txt')
+  await click('Turn off link')
+  await page.getByRole('button', { name: 'Create link' }).waitFor()
+  assert.equal((await guest.reload()).status(), 404)
+  await guest.getByText('This link is no longer available').waitFor()
+  await visitor.close()
+  await page.getByRole('dialog').getByRole('button',{name:'Close',exact:true}).click()
   await verifyDrops()
   assert.deepEqual(errors, [])
   console.log(
-    'Passed editor tabs, direct links, autosave, history, conflicts, mobile width, personal and shared folders, uploads, video drops, stars, moves, trash and restore.',
+    'Passed editor tabs, direct links, autosave, history, conflicts, mobile width, personal and shared folders, uploads, stars, moves, trash, restore and public links.',
   )
 } finally {
   await stop()

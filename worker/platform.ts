@@ -300,6 +300,9 @@ function memberChanges(
         `DELETE FROM file_shares WHERE (member_id IN (SELECT value FROM json_each(?))
         OR file_id IN (SELECT id FROM workspace_files WHERE owner_id IN (SELECT value FROM json_each(?)))) ${guarded}`,
       ).bind(JSON.stringify(resetFiles), JSON.stringify(resetFiles), writeId),
+      env.DB.prepare(
+        `DELETE FROM file_links WHERE file_id IN (SELECT id FROM workspace_files WHERE owner_id IN (SELECT value FROM json_each(?))) ${guarded}`,
+      ).bind(JSON.stringify(resetFiles), writeId),
     )
   if (!revoke.length) return resetAI
   const revoked = JSON.stringify(revoke)
