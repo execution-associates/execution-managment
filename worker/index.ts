@@ -37,6 +37,7 @@ import { supportAdmin, supportCli, dispatchSupport, receiveSupport, publicSuppor
 import { metaWebhook } from './support-channels'
 import { incomingVoice, voiceAdmin, pruneVoice } from './voice'
 import { mailboxRoute } from './mailbox'
+import { accessLogin, accessLoginEnabled, accessLoginPath } from './access-login'
 import { mergeScopedWorkspace, scopeWorkspace, validateWorkspace } from './access'
 import {
   authenticate,
@@ -237,6 +238,10 @@ async function api(request: Request, env: Env, pathname: string, ctx?: Execution
     if (request.method !== 'POST') throw new HttpError(405, 'Use POST.')
     return login(request, env)
   }
+  if (pathname === '/api/login-options') {
+    if (request.method !== 'GET') throw new HttpError(405, 'Use GET.')
+    return json({ cloudflare: accessLoginEnabled(env) })
+  }
   if (pathname === '/api/logout') {
     if (request.method !== 'POST') throw new HttpError(405, 'Use POST.')
     return logout(request, env)
@@ -406,6 +411,7 @@ export default {
           },
         })
       }
+      if (pathname === accessLoginPath) return await accessLogin(request, env)
       const oauth = await mcpOAuthPublic(request, env)
       if (oauth) return oauth
       if (pathname === '/mcp') return withMcpChallenge(request, await handleMcp(request, env))

@@ -4,7 +4,7 @@ import { Recovery } from './Recovery'
 import SourceGuide from './SourceGuide'
 import { hostedDemo } from './AIConnections'
 import { interview, staging } from './cutover'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { ArrowLeft, ArrowRight, Bot, Check, ListChecks, RefreshCw, SquareDashed, Upload } from 'lucide-react'
 import { newId, type PageProps, type Snapshot } from './model'
 import { api, CopyButton, Field } from './ui'
@@ -147,6 +147,13 @@ export function Login({ onLogin, tryDemo }: { onLogin: (s: Snapshot) => void; tr
   const [error, setError] = useState('')
   const [email, setEmail] = useState('')
   const [passphrase, setPass] = useState('')
+  const [cloudflare, setCloudflare] = useState(false)
+  useEffect(() => {
+    // Older servers and the demo have no such endpoint. The button stays hidden there.
+    void api<{ cloudflare?: boolean }>('login-options')
+      .then((options) => setCloudflare(options.cloudflare === true))
+      .catch(() => {})
+  }, [])
   if (mode === 'recovery')
     return (
       <Frame>
@@ -283,6 +290,17 @@ export function Login({ onLogin, tryDemo }: { onLogin: (s: Snapshot) => void; tr
           <ArrowRight />
         </button>
       </form>
+      {mode === 'email' && cloudflare && (
+        <button
+          className="btn"
+          onClick={() => {
+            const app = location.hash.startsWith('#mcp-authorize?')
+            location.assign('/sso' + (app ? '?return=' + encodeURIComponent(location.hash) : ''))
+          }}
+        >
+          {t(['Sign in with Cloudflare', 'Iniciar sesión con Cloudflare', 'Se connecter avec Cloudflare'])}
+        </button>
+      )}
       {mode === 'email' && (
         <button className="btn" onClick={() => setMode('recovery')}>
           {t([

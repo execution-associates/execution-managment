@@ -119,6 +119,27 @@ export async function sessionResponse(
     'Set-Cookie': cookie(request, env, token, sessionLifetime),
   })
 }
+// For a member whose identity was proven elsewhere. Returns the session cookie.
+export async function startSession(request: Request, env: Env, state: AuthContext['state'], member: Member) {
+  const now = new Date().toISOString()
+  const token = newToken()
+  const inserted = await env.DB.prepare(
+    `INSERT INTO member_sessions (token_hash, member_id, member_email, created_at, expires_at)
+    SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM workspace_state WHERE id = 1 AND revision = ?)`,
+  )
+    .bind(
+      await digest(token),
+      member.id,
+      memberEmail(member),
+      now,
+      deadline(now, sessionLifetime),
+      state.revision,
+    )
+    .run()
+  if (inserted.meta.changes !== 1) throw new HttpError(409, 'The workspace changed. Sign in again.')
+  return cookie(request, env, token, sessionLifetime)
+}
+
 export async function login(request: Request, env: Env) {
   const input = await readJsonObject(request)
   // Accept the previous release's two-password form only with its original grant.
