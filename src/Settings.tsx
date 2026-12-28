@@ -248,15 +248,17 @@ export default function Settings({
       )}
       {tab === 'Integrations' && (
         <>
-          <button className="btn" onClick={() => openStudio('voice')}>
-            <MessageSquare />
-            Voice setup · Website, Twilio or Vonage
-          </button>
-          <button className="btn" onClick={() => change('AI agents')}>
-            <Bot />
-            Connect AI · API keys and CLI sign-in
-          </button>
-          <p>
+          <div className="actions">
+            <button className="btn" onClick={() => openStudio('voice')}>
+              <MessageSquare />
+              Voice setup · Website, Twilio or Vonage
+            </button>
+            <button className="btn" onClick={() => change('AI agents')}>
+              <Bot />
+              Connect AI · API keys and CLI sign-in
+            </button>
+          </div>
+          <p className="settings-note">
             Connect directly with a provider, or use a publishing service to manage multiple profiles. Each
             setup includes private credential entry and instructions for your AI.
           </p>

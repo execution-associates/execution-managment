@@ -11,11 +11,12 @@
 .workflows-page .wf-toolbar {
   justify-content: space-between;
   flex-wrap: wrap;
-  margin-bottom: 0.8rem;
+  margin-bottom: 1.1rem;
 }
 
 .workflows-page .wf-toolbar .tabs {
   margin-bottom: 0;
+  flex: 1 1 auto;
 }
 
 .workflows-page .wf-list {
@@ -24,7 +25,8 @@
 
 .workflows-page .wf-list-header {
   min-height: 4rem;
-  padding: 0.75rem 1.2rem;
+  flex-wrap: wrap;
+  padding: 0.75rem 1.25rem;
   border-bottom: 1px solid var(--line);
 }
 
@@ -45,7 +47,7 @@
   grid-template-columns: minmax(12rem, 1.25fr) minmax(10rem, 1fr) auto;
   gap: 1rem;
   align-items: center;
-  padding: 0.85rem 1.2rem;
+  padding: 1rem 1.25rem;
 }
 
 .workflows-page .wf-rule-row + .wf-rule-row {
@@ -101,7 +103,7 @@
   display: inline-flex;
   align-items: center;
   min-height: 1.65rem;
-  padding: 0.15rem 0.55rem;
+  padding: 0.15rem 0.7rem;
   border: 1px solid var(--accent-line);
   border-radius: 100px;
   color: var(--gold);
@@ -154,8 +156,8 @@
 .wf-preview {
   border: 1px solid var(--line);
   background: var(--paper);
-  border-radius: 0.75rem;
-  padding: 0.8rem;
+  border-radius: var(--radius-s);
+  padding: 1rem;
   margin-top: 1rem;
 }
 

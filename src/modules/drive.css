@@ -1,7 +1,7 @@
 .drive-layout {
   display: grid;
-  grid-template-columns: 180px minmax(0, 1fr);
-  gap: 18px;
+  grid-template-columns: 190px minmax(0, 1fr);
+  gap: 22px;
   align-items: start;
   min-width: 0;
 }
@@ -19,9 +19,9 @@
 .drive-nav button {
   display: flex;
   align-items: center;
-  gap: 9px;
-  min-height: 34px;
-  padding: 6px 12px;
+  gap: 10px;
+  min-height: 38px;
+  padding: 7px 14px;
   border: 0;
   border-radius: var(--button-radius);
   background: transparent;
@@ -47,12 +47,16 @@
   display: flex;
   align-items: center;
   gap: 7px;
-  padding: 12px 12px 0;
-  margin-top: 6px;
+  padding: 14px 14px 0;
+  margin-top: 8px;
   border-top: 1px solid var(--line);
 }
 .drive-filters .work-search {
   flex: 1 1 200px;
+}
+/* The first folder's name lines up with the files under it. */
+.drive-crumbs {
+  margin-inline-start: -10px;
 }
 .drive-crumbs ol {
   display: flex;
@@ -83,8 +87,8 @@
 }
 .drive-crumbs button {
   border: 0;
-  border-radius: 8px;
-  padding: 4px 8px;
+  border-radius: var(--radius-s);
+  padding: 4px 10px;
   background: transparent;
   color: var(--muted);
   cursor: pointer;
@@ -105,7 +109,7 @@
   outline-offset: -1px;
 }
 .drive-tab-link {
-  padding-inline: 9px !important;
+  padding-inline: 12px !important;
 }
 .drive-new {
   display: inline-flex;
@@ -166,20 +170,20 @@
   right: 0;
   display: grid;
   min-width: 190px;
-  padding: 4px;
+  padding: 6px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 14px;
   background: var(--paper);
-  box-shadow: 0 8px 24px #0000001f;
+  box-shadow: var(--shadow-pop);
 }
 .drive-menu > a,
 .drive-menu > button {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
+  gap: 10px;
+  padding: 9px 12px;
   border: 0;
-  border-radius: 7px;
+  border-radius: 9px;
   background: transparent;
   color: var(--ink);
   font-size: 0.78rem;
@@ -199,17 +203,17 @@
 .drive-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: 10px;
-  padding: 12px;
+  gap: 12px;
+  padding: 16px;
 }
 .drive-card {
   display: grid;
-  gap: 6px;
+  gap: 8px;
   align-content: start;
   min-width: 0;
-  padding: 10px;
+  padding: 12px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--paper);
 }
 .drive-card:hover {
@@ -238,7 +242,7 @@
   place-items: center;
   gap: 4px;
   height: 92px;
-  border-radius: 8px;
+  border-radius: 9px;
   background: var(--wash);
   color: var(--gold);
 }
@@ -258,19 +262,19 @@
   max-height: 300px;
   overflow: auto;
   margin: 8px 0;
-  padding: 4px;
+  padding: 6px;
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-s);
 }
 .drive-picker label {
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
-  padding-block: 6px;
   border-radius: 6px;
   font-size: 0.8rem;
   cursor: pointer;
+  padding: 7px 10px;
 }
 .drive-picker label:has(input:disabled) {
   opacity: 0.5;
@@ -300,8 +304,15 @@
     gap: 4px;
   }
   .drive-nav button {
-    padding: 5px 10px;
+    padding: 6px 13px;
     border: 1px solid var(--line);
+  }
+  .drive-filters .work-search {
+    flex-basis: 100%;
+  }
+  .drive-filters .work-select {
+    flex: 1 1 90px;
+    min-width: 0;
   }
   .drive-usage {
     flex-basis: 100%;
@@ -321,9 +332,9 @@
     width: 138px;
   }
   .drive-table .work-icon-button {
-    min-width: 30px;
-    min-height: 30px;
-    padding: 4px;
+    min-width: 32px;
+    min-height: 32px;
+    padding: 0;
   }
   .drive-actions {
     gap: 2px;
@@ -339,6 +350,7 @@
   }
   .drive-nav button {
     font-size: 0.74rem;
-    padding: 4px 8px;
+    padding: 5px 8px;
+    gap: 5px;
   }
 }

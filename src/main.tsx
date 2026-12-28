@@ -26,6 +26,8 @@ import '@fontsource-variable/geist-mono/index.css'
 import '@fontsource-variable/newsreader/index.css'
 import '@fontsource-variable/newsreader/wght-italic.css'
 import './app.css'
+import './finish.css'
+import { startFinish } from './finish'
 import { type PageProps, type Section, type Snapshot } from './model'
 import { workspaceSearch } from './workspace-search'
 import { api, Avatar, Modal, sections } from './ui'
@@ -1041,4 +1043,5 @@ function WorkspaceApp({
     </div>
   )
 }
+startFinish()
 createRoot(document.getElementById('root')!).render(isMcpOAuthRequest() ? <McpOAuthConsent /> : <App />)

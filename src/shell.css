@@ -119,8 +119,8 @@
   width: 226px;
   padding: 8px;
   border: 1px solid var(--line);
-  border-radius: 14px;
-  box-shadow: 0 16px 52px #25170f26;
+  border-radius: var(--radius-m);
+  box-shadow: var(--shadow-pop);
   max-height: calc(100dvh - var(--header));
   overflow: auto;
 }
@@ -138,8 +138,8 @@
   font-size: 13.5px;
   text-align: left;
   font-weight: 500;
-  border-radius: 8px;
-  min-height: 39px;
+  border-radius: var(--radius-s);
+  min-height: 40px;
 }
 .nav-group button svg {
   width: 17px;
@@ -174,7 +174,7 @@
 .finder {
   border: 1px solid var(--line);
   border-radius: var(--button-radius);
-  padding: 0 12px;
+  padding: 0 14px;
   gap: 9px;
   font-size: 13px;
   color: var(--muted);
@@ -187,7 +187,7 @@
   height: 36px;
   margin: 0 5px;
   gap: 6px;
-  padding-inline: 15px;
+  padding-inline: 16px 18px;
 }
 .sample {
   font-size: 12px;
@@ -396,6 +396,13 @@
   display: grid;
   gap: 10px;
 }
+.appearance-options label {
+  display: grid;
+  gap: 7px;
+  margin-top: 4px;
+  font-size: 13px;
+  font-weight: 550;
+}
 .appearance-options h3 {
   font-size: 14px;
   font-weight: 600;
@@ -410,10 +417,10 @@
   place-items: center;
   align-content: start;
   gap: 4px;
-  padding: 13px 2px;
+  padding: 13px 8px;
   background: var(--paper);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 12px;
   font-size: 13px;
   font-weight: 550;
 }

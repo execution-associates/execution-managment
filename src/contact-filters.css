@@ -1,7 +1,7 @@
 .contact-filters {
   display: grid;
   gap: 12px;
-  padding: 17px 20px 12px;
+  padding: 20px 20px 14px;
   min-width: 0;
 }
 .cf-bar,
@@ -25,8 +25,8 @@
   flex-wrap: nowrap;
   flex: 1 1 230px;
   border: 1px solid var(--control-line);
-  border-radius: var(--button-radius);
-  padding: 0 12px;
+  border-radius: var(--radius-s);
+  padding: 0 14px;
   color: var(--muted);
 }
 .cf-search:focus-within {
@@ -135,7 +135,7 @@
 }
 @media (max-width: 780px) {
   .contact-filters {
-    padding: 12px;
+    padding: 16px 16px 12px;
     gap: 10px;
   }
   .cf-bar {
@@ -148,20 +148,21 @@
   .cf-bar .btn {
     justify-content: center;
     min-width: 0;
-    padding-inline: 6px;
+    padding-inline: 12px;
   }
   .cf-status {
     gap: 10px;
   }
   .cf-rule {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) 30px;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr) 36px;
     gap: 6px;
   }
   .contact-filters .cf-rule > select:nth-child(n),
   .contact-filters .cf-rule > input {
     width: 100%;
-    padding-inline: 6px;
+    padding-inline: 10px;
+    --select-end: 28px;
   }
   .contact-filters .cf-rule > :nth-child(3):not(button) {
     grid-column: 1/3;
