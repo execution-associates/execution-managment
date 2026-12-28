@@ -293,7 +293,9 @@ const inlineTypes = new Set([
   'video/webm',
 ])
 
-export const viewable = (type: string) => inlineTypes.has(type)
+const mediaType = (type: string) =>
+  type === 'audio/x-m4a' ? 'audio/mp4' : type === 'audio/x-wav' ? 'audio/wav' : type
+export const viewable = (type: string) => inlineTypes.has(mediaType(type))
 
 // The caller has already decided that this request may read the file.
 export async function sendStoredFile(
@@ -306,7 +308,7 @@ export async function sendStoredFile(
   const range = fileRange(request.headers.get('Range'), file.size)
   if (range === null)
     return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${file.size}` } })
-  const type = viewable(file.media_type) ? file.media_type : 'application/octet-stream'
+  const type = viewable(file.media_type) ? mediaType(file.media_type) : 'application/octet-stream'
   const disposition =
     type === 'application/octet-stream' || new URL(request.url).searchParams.has('download')
       ? 'attachment'
@@ -353,7 +355,12 @@ export async function downloadFile(request: Request, env: Env, auth: AuthContext
   // Members can ask for a PDF in the browser's own viewer. It stays sandboxed and only the CRM may frame
   // it. Every other request, public links included, still gets a download.
   const query = new URL(request.url).searchParams
-  if (response.ok && file.media_type === 'application/pdf' && query.has('preview') && !query.has('download')) {
+  if (
+    response.ok &&
+    file.media_type === 'application/pdf' &&
+    query.has('preview') &&
+    !query.has('download')
+  ) {
     const { headers } = response
     headers.set('Content-Type', 'application/pdf')
     headers.set('Content-Disposition', headers.get('Content-Disposition')!.replace(/^attachment/, 'inline'))

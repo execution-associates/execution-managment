@@ -109,7 +109,7 @@ it('keeps PDFs on public links as downloads', async () => {
 it('offers a preview for exactly the types the server shows inline, plus PDF', () => {
   const types = [
     ...['png', 'jpeg', 'gif', 'webp', 'avif', 'svg+xml', 'heic'].map((t) => 'image/' + t),
-    ...['mpeg', 'mp4', 'ogg', 'wav', 'x-m4a'].map((t) => 'audio/' + t),
+    ...['mpeg', 'mp4', 'ogg', 'wav', 'x-m4a', 'x-wav'].map((t) => 'audio/' + t),
     ...['mp4', 'webm', 'quicktime'].map((t) => 'video/' + t),
     'text/html',
     'application/xhtml+xml',

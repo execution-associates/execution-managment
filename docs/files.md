@@ -17,7 +17,7 @@ Switch between the list and grid layouts with the buttons beside the search box.
 
 ## Preview a file
 
-Select a video in the list or grid to play it in Files. The player has seek and fullscreen controls where supported. You can also preview audio, images and, in browsers with a built-in viewer, PDFs. Choose **Download** if your browser cannot play a format. HTML and SVG files stay download-only. Documents and spreadsheets still open in their editors.
+Select a video in the list or grid to play it in Files. The player has seek and fullscreen controls where supported. You can also preview audio, images and, in browsers with a built-in viewer, PDFs. On small screens, use **Open PDF in a new tab** or **Download**. If a preview is blank or your browser cannot play a format, choose **Download**. QuickTime MOV files are download-only. HTML and SVG files stay download-only. Documents and spreadsheets still open in their editors.
 
 ## Share with people
 

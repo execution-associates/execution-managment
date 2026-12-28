@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Download, ExternalLink, Link as LinkIcon, RotateCcw } from 'lucide-react'
 import type { FileEntry } from '../model'
 import { Modal, sessionFetch } from '../ui'
@@ -15,6 +15,8 @@ const kinds: Record<string, 'image' | 'audio' | 'video' | 'pdf'> = {
   'audio/mp4': 'audio',
   'audio/ogg': 'audio',
   'audio/wav': 'audio',
+  'audio/x-wav': 'audio',
+  'audio/x-m4a': 'audio',
   'video/mp4': 'video',
   'video/webm': 'video',
   'application/pdf': 'pdf',
@@ -47,6 +49,10 @@ function Media({ file, onRetry }: { file: FileEntry; onRetry: () => void }) {
   const [source, setSource] = useState('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const recovered = useRef(false)
+  const resume = useRef(0)
+  const compactPdf =
+    kind === 'pdf' && (window.matchMedia('(max-width: 700px)').matches || navigator.maxTouchPoints > 1)
   const path = '/api/files/' + encodeURIComponent(file.id) + (kind === 'pdf' ? '?preview=1' : '')
 
   useEffect(() => {
@@ -83,10 +89,21 @@ function Media({ file, onRetry }: { file: FileEntry; onRetry: () => void }) {
     [source],
   )
 
-  async function failed() {
+  async function failed(element?: HTMLMediaElement) {
+    const network = element?.error?.code === MediaError.MEDIA_ERR_NETWORK
+    const position = element?.currentTime || 0
     const problem = await accessProblem(path)
+    if (element && !element.isConnected) return
+    if (network && !problem && element && !recovered.current) {
+      recovered.current = true
+      resume.current = position
+      setLoading(true)
+      element.load()
+      return
+    }
     setError(
       problem ||
+        (network ? 'Playback was interrupted. Check your connection and try again.' : '') ||
         (kind === 'image'
           ? 'This image is damaged or in a format this browser cannot show. Download it to open it.'
           : 'This browser cannot play this file. Download it to play it in another app.'),
@@ -107,6 +124,21 @@ function Media({ file, onRetry }: { file: FileEntry; onRetry: () => void }) {
       </div>
     )
   const ready = () => setLoading(false)
+  function mediaReady(element: HTMLMediaElement) {
+    if (resume.current) {
+      element.currentTime = resume.current
+      resume.current = 0
+    }
+    ready()
+  }
+  if (compactPdf && source)
+    return (
+      <div className="file-preview-stage">
+        <a className="file-preview-tab btn" href={source} target="_blank" rel="noopener noreferrer">
+          <ExternalLink size={14} /> Open PDF in a new tab
+        </a>
+      </div>
+    )
   return (
     <>
       <div className="file-preview-stage" data-kind={kind} aria-busy={loading}>
@@ -123,8 +155,8 @@ function Media({ file, onRetry }: { file: FileEntry; onRetry: () => void }) {
             playsInline
             preload="metadata"
             aria-label={file.name}
-            onLoadedMetadata={ready}
-            onError={failed}
+            onLoadedMetadata={(e) => mediaReady(e.currentTarget)}
+            onError={(e) => void failed(e.currentTarget)}
           />
         )}
         {source && kind === 'audio' && (
@@ -134,15 +166,17 @@ function Media({ file, onRetry }: { file: FileEntry; onRetry: () => void }) {
             autoPlay
             preload="metadata"
             aria-label={file.name}
-            onLoadedMetadata={ready}
-            onError={failed}
+            onLoadedMetadata={(e) => mediaReady(e.currentTarget)}
+            onError={(e) => void failed(e.currentTarget)}
           />
         )}
-        {source && kind === 'image' && <img src={source} alt={file.name} onLoad={ready} onError={failed} />}
+        {source && kind === 'image' && (
+          <img src={source} alt={file.name} onLoad={ready} onError={() => void failed()} />
+        )}
         {/* A sandbox attribute disables Chrome's viewer. The response carries its own sandbox policy. */}
         {source && kind === 'pdf' && <iframe src={source} title={file.name} onLoad={ready} />}
       </div>
-      {!loading && kind === 'pdf' && (
+      {source && kind === 'pdf' && (
         <a className="file-preview-tab" href={source} target="_blank" rel="noopener noreferrer">
           <ExternalLink size={14} /> Open in a new tab
         </a>

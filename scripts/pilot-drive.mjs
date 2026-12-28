@@ -120,9 +120,35 @@ async function verifyPlayback() {
   await page.evaluate(stub)
   await navigateTo(page, 'Files')
   await click('List view')
-  await page
-    .getByLabel('Choose files to upload')
-    .setInputFiles({ name: 'Preview.webm', mimeType: 'video/webm', buffer })
+  const blank = await page
+    .context()
+    .browser()
+    .newPage({ viewport: { width: 260, height: 100 } })
+  await blank.setContent('<h1>PDF test</h1>')
+  const pdf = await blank.pdf()
+  const image = await blank.screenshot()
+  await blank.close()
+  // One second of silent, mono, 8-bit PCM.
+  const wav = Buffer.alloc(8044, 128)
+  wav.write('RIFF')
+  wav.writeUInt32LE(wav.length - 8, 4)
+  wav.write('WAVEfmt ', 8)
+  wav.writeUInt32LE(16, 16)
+  wav.writeUInt16LE(1, 20)
+  wav.writeUInt16LE(1, 22)
+  wav.writeUInt32LE(8000, 24)
+  wav.writeUInt32LE(8000, 28)
+  wav.writeUInt16LE(1, 32)
+  wav.writeUInt16LE(8, 34)
+  wav.write('data', 36)
+  wav.writeUInt32LE(8000, 40)
+  await page.getByLabel('Choose files to upload').setInputFiles([
+    { name: 'Paper.pdf', mimeType: 'application/pdf', buffer: pdf },
+    { name: 'Photo.png', mimeType: 'image/png', buffer: image },
+    { name: 'Silence.wav', mimeType: 'audio/x-wav', buffer: wav },
+    { name: 'Preview.webm', mimeType: 'video/webm', buffer },
+  ])
+  await page.getByRole('button', { name: 'Preview Preview.webm' }).waitFor()
   const quick = page.getByRole('dialog', { name: 'Copy link', exact: true })
   const closeLink = () => quick.getByRole('button', { name: 'Close', exact: true }).click()
   const copied = async () => {
@@ -159,6 +185,21 @@ async function verifyPlayback() {
   for (const width of [1366, 390]) {
     await page.setViewportSize({ width, height: 820 })
     await click(width === 390 ? 'Grid view' : 'List view')
+    await click('Preview Photo.png')
+    await page.locator('.file-preview-stage[aria-busy=false] img').waitFor()
+    await click('Close preview')
+    await click('Preview Silence.wav')
+    await page.locator('.file-preview-stage[aria-busy=false] audio').waitFor()
+    await click('Close preview')
+    await click('Preview Paper.pdf')
+    if (!(await page.evaluate(() => navigator.pdfViewerEnabled))) {
+      await page.getByText(/browser cannot show PDFs/).waitFor()
+    } else if (width === 390) {
+      await page.getByRole('link', { name: 'Open PDF in a new tab' }).waitFor()
+    } else {
+      await page.locator('.file-preview-stage[aria-busy=false] iframe').waitFor()
+    }
+    await click('Close preview')
     await click('Preview Preview.webm')
     await seek(page, true)
     assert.ok(
@@ -176,6 +217,33 @@ async function verifyPlayback() {
     await closeLink()
     await click('Close preview')
     await page.reload()
+    if (width === 1366) {
+      // Emulate an older digest-only address. The save goes to the real fixture server.
+      await page.route(
+        '**/api/files/*/link',
+        async (route) => {
+          const response = await route.fetch()
+          const { link } = await response.json()
+          await route.fulfill({ response, json: { link } })
+        },
+        { times: 1 },
+      )
+      await click('Copy link for Preview.webm')
+      await quick.getByLabel('Existing public link').fill(address)
+      await click('Save existing link')
+      assert.ok((await copied()) === address)
+      await closeLink()
+      await page.route(
+        '**/api/files/*/link',
+        (route) => route.fulfill({ status: 503, json: { error: 'Offline' } }),
+        { times: 1 },
+      )
+      await click('Copy link for Preview.webm')
+      await click('Try again')
+      await quick.getByLabel('Public link address').waitFor()
+      assert.ok(await page.evaluate(() => !window.lastCopy))
+      await closeLink()
+    }
     await click('Copy link for Preview.webm')
     assert.ok((await copied()) === address)
     await click('Replace link')

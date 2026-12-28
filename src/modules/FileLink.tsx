@@ -24,6 +24,19 @@ export default function FileLink({
   const [replacing, replace] = useState(false)
   const [original, setOriginal] = useState('')
 
+  const [reload, setReload] = useState(0)
+  const [loadFailed, setLoadFailed] = useState(false)
+
+  function refreshLink() {
+    setLink(undefined)
+    setUrl('')
+    setNotice('')
+    setLoadFailed(false)
+    setOriginal('')
+    replace(false)
+    setReload((n) => n + 1)
+  }
+
   function show(result: Result, copy: boolean) {
     setLink(result.link)
     setUrl(result.url ?? '')
@@ -46,13 +59,16 @@ export default function FileLink({
     const ac = new AbortController()
     api<Result>(endpoint, undefined, 'GET', ac.signal)
       .then((r) => {
-        if (!ac.signal.aborted) show(r, quick)
+        if (!ac.signal.aborted) show(r, quick && !reload)
       })
       .catch((e) => {
-        if (!ac.signal.aborted) fail(e.message)
+        if (!ac.signal.aborted) {
+          setLoadFailed(true)
+          fail(e.message)
+        }
       })
     return () => ac.abort()
-  }, [endpoint, quick])
+  }, [endpoint, quick, reload])
 
   async function change(action: 'create' | 'restore' | 'delete') {
     if (busy || link === undefined) return
@@ -79,7 +95,10 @@ export default function FileLink({
             : 'Public link created',
       )
     } catch (e) {
+      // A conflict, or even a lost response, can leave a different link active.
+      // Clear stale addresses and never auto-copy an unexpected replacement.
       fail((e as Error).message)
+      refreshLink()
     } finally {
       wait(false)
     }
@@ -91,7 +110,9 @@ export default function FileLink({
         <strong>Public link</strong>
         <p className="work-muted work-small">
           {link === undefined
-            ? 'Checking link…'
+            ? loadFailed
+              ? 'Could not check the public link.'
+              : 'Checking link…'
             : link
               ? 'Anyone with the link can open this file without signing in. ' +
                 (link.expiresAt
@@ -100,6 +121,18 @@ export default function FileLink({
               : 'Creating a public link lets anyone with it open this file without signing in.'}
         </p>
       </div>
+      {loadFailed && (
+        <button
+          type="button"
+          className="btn small"
+          onClick={() => {
+            fail('')
+            refreshLink()
+          }}
+        >
+          Try again
+        </button>
+      )}
       {url && !replacing && (
         <>
           {notice && <p role="status">{notice}</p>}

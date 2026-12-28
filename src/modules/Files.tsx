@@ -548,7 +548,15 @@ export default function Files({
     setDropHint('')
     setDropFolder(undefined)
     if (blocked) return notify(blocked)
-    const files = Array.from(transfer.files)
+    const items = Array.from(transfer.items).filter((item) => item.kind === 'file')
+    const folders = new Set(
+      items.flatMap((item, index) => (item.webkitGetAsEntry?.()?.isDirectory ? [index] : [])),
+    )
+    const files = Array.from(transfer.files).filter((_, index) => !folders.has(index))
+    if (folders.size) {
+      notify('Folders can’t be uploaded. Drop the files inside instead.')
+      if (!files.length) return
+    }
     if (!files.length) return notify('Drop files or choose Upload files.')
     void upload(files, team || shared, target)
   })
