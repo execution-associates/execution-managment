@@ -1,7 +1,7 @@
 # API import sources
 
 `worker/import-sources.ts` reads contacts, deals and pipelines from a customer's GoHighLevel
-(LeadConnector), HubSpot or Twenty account so the CRM import can ingest them page by page. It was written from
+(LeadConnector), HubSpot, Salesforce or Twenty account so the CRM import can ingest them page by page. It was written from
 the providers' public documentation only (checked 2026-12-18). No live call was made and no credential
 was used, so every behaviour marked **unverified** below must be confirmed once with a real key.
 
@@ -20,7 +20,7 @@ Request body:
 
 ```json
 { "action": "connect|status|disconnect|page|pipelines",
-  "source": "highlevel|hubspot|twenty",
+  "source": "highlevel|hubspot|twenty|salesforce",
   "key": "...", "locationId": "...", "twentyOrigin": "...", "cursor": "...", "entity": "contacts|deals" }
 ```
 
@@ -99,9 +99,20 @@ provider key for an expired CRM session.
   A 429 body has `policyName`; only the value `DAILY` is read, to tell a daily limit (no wait time is
   given) from a burst limit (`Retry-After` if sent, otherwise 10 seconds).
 
-One page costs one request, plus one pipelines request for a deals page. A deals page that hits the
+For GoHighLevel and HubSpot, one page costs one request, plus one pipelines request for a deals page. A deals page that hits the
 pipelines request's rate limit fails as a whole so it can be retried; any other pipelines failure only
 falls back to IDs.
+
+## Salesforce
+
+Follow the [setup and desktop assistant guide](salesforce.md) for permissions, consent, approval and mapping limits. Salesforce support has been tested with mocked responses only.
+
+Use `source: "salesforce"`. For `connect`, supply `salesforceOrigin`, `clientId` and the consumer secret as `key`. Set `includeLeads: true` only when requested. Set `entity: "deals"` to check Opportunities first for a deals-only import. The server posts credentials to the My Domain OAuth token endpoint and makes GET requests for data. It accepts only an exact matching instance origin. It renews an expired session once per operation. A sign-in or permission failure returns 422 without the provider body.
+
+- `connect` and `status` return the connected origin, lead choice and `connectionId`. Send that ID on subsequent calls. A replaced connection requires a fresh preview. Disconnect deletes the encrypted credential and cached schema. Reconnect to refresh metadata.
+- `fields` accepts boolean `contacts` and `deals` selections. It uses [object describe](https://developer.salesforce.com/docs/platform/api-rest/guide/resources-sobject-describe.html) and returns the selected API names and counts of omitted custom fields. `pipelines` uses active Opportunity StageName values. Optional `reports` reads up to 50 visible [report names](https://developer.salesforce.com/docs/analytics/salesforce-analytics-rest-api/guide/sforce-analytics-rest-api-list-recentreports.html) only.
+- `page` reads up to 100 records in ID order. The cursor is encrypted and connection-bound. Short [query pages](https://developer.salesforce.com/docs/platform/api-rest/guide/resources-query-more-results.html) are drained through same-version relative locators only. Contacts precede optional unconverted leads. Salesforce [API limit errors](https://developer.salesforce.com/docs/platform/api-rest/guide/errorcodes.html) return 429 with a retry delay when available. Resume the same page after capacity returns. Stop on any unresolved errors.
+- Personal MCP calls use the same adapter, mapping and CRM batch writes. The desktop helper shares the adapter but keeps its Salesforce session in memory. Neither exposes credentials through the guide.
 
 ## Stored credentials
 
@@ -112,6 +123,7 @@ The key is sealed with the existing AES-GCM scheme in `provider_credentials` (`s
 | --- | --- | --- |
 | GoHighLevel | `IMPORT_SOURCE_HIGHLEVEL` | `{"key", "locationId"}` |
 | HubSpot | `IMPORT_SOURCE_HUBSPOT` | `{"key"}` |
+| Salesforce | `IMPORT_SOURCE_SALESFORCE` | My Domain, client ID and secret, access token, schema cache, lead choice and connection ID |
 | Twenty | `IMPORT_SOURCE_TWENTY` | `{"key", "twentyOrigin"}` |
 
 These names are not in the list that `withCredentials()` loads, so the key never enters the Worker

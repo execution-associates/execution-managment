@@ -1,11 +1,15 @@
 import { type AuthContext, type Env } from './platform'
 import { HttpError, isObject, json, readJsonObject, requireSameOrigin } from './http'
+import { ImportError, readBounded } from './import-http'
+import { salesforceAction } from './import-salesforce'
+import { salesforceSetup } from '../src/salesforce-setup'
 import { readSecret, seal } from './credentials'
 
-// Read-only API import sources for GoHighLevel (LeadConnector), HubSpot and Twenty.
+// Read-only API import sources for GoHighLevel (LeadConnector), HubSpot, Salesforce and Twenty.
 // See docs/import-sources.md for the documented contract, scopes and limits.
 
-export type ImportSource = 'highlevel' | 'hubspot' | 'twenty'
+export type ImportSource = StandardSource | 'salesforce'
+type StandardSource = 'highlevel' | 'hubspot' | 'twenty'
 type Entity = 'contacts' | 'deals'
 type Row = Record<string, string>
 type SourceEnv = Env & { TWENTY_IMPORT_ALLOWED_ORIGINS?: string }
@@ -13,15 +17,15 @@ type Connection = { key: string; locationId?: string; twentyOrigin?: string }
 type Pipeline = { id: string; name: string; stages: { id: string; name: string }[] }
 type Page = { rows: Row[]; next?: string }
 
-const origins: Record<ImportSource, string> = {
+const origins: Record<StandardSource, string> = {
   highlevel: 'https://services.leadconnectorhq.com',
   hubspot: 'https://api.hubapi.com',
   twenty: 'https://api.twenty.com',
 }
-const labels: Record<ImportSource, string> = { highlevel: 'GoHighLevel', hubspot: 'HubSpot', twenty: 'Twenty' }
+const labels: Record<StandardSource, string> = { highlevel: 'GoHighLevel', hubspot: 'HubSpot', twenty: 'Twenty' }
 // Stored in the existing encrypted provider_credentials table. These names are not in the list that
 // withCredentials() loads, so a stored key never reaches the Worker environment or any other module.
-const secretNames: Record<ImportSource, string> = {
+const secretNames: Record<StandardSource, string> = {
   highlevel: 'IMPORT_SOURCE_HIGHLEVEL',
   hubspot: 'IMPORT_SOURCE_HUBSPOT',
   twenty: 'IMPORT_SOURCE_TWENTY',
@@ -34,10 +38,10 @@ const scopes = {
 // guide still shows 2021-07-28. If GoHighLevel rejects `v3`, change this one constant.
 const highlevelVersion = 'v3'
 const pageSize = 100
-const maxResponseBytes = 1024 * 1024
 const timeoutMs = 15_000
 
 export const importSourceSetup = {
+  salesforce: salesforceSetup,
   highlevel: {
     label: 'GoHighLevel',
     fields: ['key', 'locationId'],
@@ -75,18 +79,7 @@ export const importSourceSetup = {
   },
 } as const
 
-// A failure that is safe to show. Provider text is never put in the message.
-class ImportError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-    readonly retryAfter?: number,
-  ) {
-    super(message)
-  }
-}
-
-const isSource = (value: unknown): value is ImportSource =>
+const isSource = (value: unknown): value is StandardSource =>
   value === 'highlevel' || value === 'hubspot' || value === 'twenty'
 
 function text(value: unknown, max = 500) {
@@ -108,40 +101,11 @@ function wait(seconds: number) {
   return `${Math.ceil(seconds / 3600)} hours`
 }
 
-async function readBounded(response: Response): Promise<unknown> {
-  if (Number(response.headers.get('content-length')) > maxResponseBytes) return null
-  const reader = response.body?.getReader()
-  if (!reader) return null
-  const chunks: Uint8Array[] = []
-  let size = 0
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    size += value.byteLength
-    if (size > maxResponseBytes) {
-      await reader.cancel().catch(() => undefined)
-      return null
-    }
-    chunks.push(value)
-  }
-  const bytes = new Uint8Array(size)
-  let offset = 0
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset)
-    offset += chunk.byteLength
-  }
-  try {
-    return JSON.parse(new TextDecoder().decode(bytes))
-  } catch {
-    return null
-  }
-}
-
 const number = (value: string | null) =>
   value !== null && value.trim() !== '' && Number.isFinite(Number(value)) ? Number(value) : undefined
 const clampSeconds = (value: number) => Math.min(86_400, Math.max(1, Math.ceil(value)))
 
-function rateLimited(source: ImportSource, headers: Headers, body: unknown): ImportError {
+function rateLimited(source: StandardSource, headers: Headers, body: unknown): ImportError {
   const label = labels[source]
   if (source === 'highlevel') {
     // GoHighLevel sends no Retry-After. Its documented X-RateLimit-* headers carry the numbers.
@@ -180,7 +144,7 @@ function rateLimited(source: ImportSource, headers: Headers, body: unknown): Imp
 }
 
 async function send(
-  source: ImportSource,
+  source: StandardSource,
   key: string,
   path: string,
   options: { query?: Record<string, string>; body?: object; need: string; origin?: string },
@@ -269,7 +233,7 @@ function hubspotCursor(cursor: string | undefined) {
   return cursor
 }
 
-const list = (value: unknown, label: string, source: ImportSource) => {
+const list = (value: unknown, label: string, source: StandardSource) => {
   if (!Array.isArray(value))
     throw new ImportError(`${labels[source]} returned an unexpected ${label} list. Try again later.`, 502)
   return value.filter(isObject)
@@ -676,7 +640,7 @@ async function twentyPage(env: SourceEnv, conn: Connection, entity: Entity, curs
 
 // --------------------------------------------------------------------- storage
 
-async function load(env: SourceEnv, source: ImportSource): Promise<Connection | null> {
+async function load(env: SourceEnv, source: StandardSource): Promise<Connection | null> {
   let stored: string | null
   try {
     stored = await readSecret(env, secretNames[source])
@@ -706,7 +670,7 @@ const status = (conn: Connection | null) => ({
   ...(conn?.twentyOrigin ? { twentyOrigin: conn.twentyOrigin } : {}),
 })
 
-async function connect(env: SourceEnv, source: ImportSource, input: Record<string, unknown>) {
+async function connect(env: SourceEnv, source: StandardSource, input: Record<string, unknown>) {
   if ((env.CREDENTIALS_KEY?.length ?? 0) < 32)
     throw new HttpError(503, 'Set CREDENTIALS_KEY to a random secret of at least 32 characters on your server.')
   const key = typeof input.key === 'string' ? input.key.trim() : ''
@@ -738,7 +702,8 @@ async function connect(env: SourceEnv, source: ImportSource, input: Record<strin
 
 async function action(env: SourceEnv, input: Record<string, unknown>) {
   const source = input.source
-  if (!isSource(source)) throw new HttpError(400, 'Choose GoHighLevel, HubSpot or Twenty.')
+  if (source === 'salesforce') return salesforceAction(env, input)
+  if (!isSource(source)) throw new HttpError(400, 'Choose GoHighLevel, HubSpot, Salesforce or Twenty.')
   const name = input.action
   if (name === 'connect') return connect(env, source, input)
   if (name === 'disconnect') {
@@ -778,7 +743,7 @@ export async function importSourceRoute(request: Request, env: Env, auth: AuthCo
   requireSameOrigin(request)
   if (new URL(request.url).pathname !== '/api/import/source') throw new HttpError(404, 'Endpoint not found.')
   if (request.method !== 'POST') throw new HttpError(405, 'Use POST.')
-  if (auth.member.role !== 'admin') throw new HttpError(403, 'Administrator access required.')
+  if (auth.member.role !== 'admin' || auth.member.active === false) throw new HttpError(403, 'Administrator access required.')
   const input = await readJsonObject(request, 4096)
   try {
     return json(await action(env as SourceEnv, input))

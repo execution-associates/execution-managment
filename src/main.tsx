@@ -88,6 +88,7 @@ type Overlay =
   | 'profile'
   | 'mcp'
   | 'import'
+  | 'salesforce'
   | 'csv'
   | 'assistant'
   | 'website'
@@ -193,7 +194,7 @@ function WorkspaceApp({
     () => sections.find((s) => s === location.hash.slice(1)) ?? 'Overview',
   )
   const appearance = useAppearance(snapshot?.memberId, demo)
-  const [overlay, setOverlay] = useState<Overlay>()
+  const [overlay, setOverlay] = useState<Overlay | undefined>(location.hash === '#salesforce-import' ? 'salesforce' : undefined)
   const [choice, selectPage] = useState<PageChoice>({ slug: '' })
   const [siteAI, configureSiteAI] = useState(false)
   const [voicePrompt, setVoicePrompt] = useState('')
@@ -371,6 +372,7 @@ function WorkspaceApp({
       setSection(sections.find((s) => s === location.hash.slice(1)) || 'Overview')
       focus(undefined)
       close()
+      if (location.hash === '#salesforce-import') setOverlay('salesforce')
     }
     const onKey = (e: KeyboardEvent) => {
       if (
@@ -755,9 +757,10 @@ function WorkspaceApp({
       >
         {overlay === 'modules' && <PersonalModules demo={demo} onClose={close} />}
         {overlay === 'audit' && me.role === 'admin' && !demo && <RecordAudit {...props} close={close} />}
-        {me.role === 'admin' && (overlay === 'import' || overlay === 'csv') && (
+        {me.role === 'admin' && (overlay === 'import' || overlay === 'salesforce' || overlay === 'csv') && (
           <ImportModule
             key={overlay}
+            salesforce={overlay === 'salesforce'}
             csvOnly={overlay === 'csv'}
             onClose={close}
             refresh={refresh}
@@ -816,7 +819,7 @@ function WorkspaceApp({
         )}
       </Suspense>
       {me.role === 'admin' &&
-        (overlay === 'voice' || overlay === 'support' || overlay === 'import' || overlay === 'csv') &&
+        (overlay === 'voice' || overlay === 'support' || overlay === 'import' || overlay === 'salesforce' || overlay === 'csv') &&
         voicePrompt && (
           <Assistant
             {...props}
