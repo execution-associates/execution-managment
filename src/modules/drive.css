@@ -150,6 +150,20 @@
 .file-share-people label:is(:hover, :has(input:checked)) {
   background: var(--wash);
 }
+.file-link {
+  margin-top: 20px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+.file-link-address {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.file-link-address input {
+  flex: 1;
+  min-width: 0;
+}
 .drive-star[aria-pressed='true'] {
   color: var(--gold);
 }

@@ -292,9 +292,9 @@ try {
   await status(page, 'files/' + privateFile.id, 404)
   await status(morgan, 'files/' + privateFile.id, 404)
   const sharePath = 'files/' + privateFile.id + '/sharing'
-  const access = dialog(riley, 'Share with people')
+  const access = dialog(riley, 'Share file')
   await button(riley, 'Share ' + privateName).click()
-  await access.getByRole('combobox').selectOption('people')
+  await access.getByLabel('File access').selectOption('people')
   await access.getByLabel('Find teammates').fill('Morgan')
   await access.getByRole('checkbox', { name: /Morgan Pilot/ }).check()
   await noOverflow(riley, 'Mobile file sharing')

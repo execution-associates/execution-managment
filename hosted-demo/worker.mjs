@@ -161,6 +161,7 @@ export default {
       ) ||
       (path === '/api/calendar-links' && !get) ||
       path.startsWith('/api/calendar-feed/') ||
+      /^\/api\/files\/[^/]+\/link$/.test(path) ||
       path === '/api/assistant/apply' ||
       path === '/api/website/github' ||
       path === '/api/updates' ||
