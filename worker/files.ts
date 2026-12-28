@@ -293,18 +293,22 @@ const inlineTypes = new Set([
   'video/webm',
 ])
 
-export async function downloadFile(request: Request, env: Env, auth: AuthContext, id: string) {
-  const { member } = auth
-  const entry = await driveEntry(env, auth, id)
-  const mail =
-    canAccess(member, 'Inbox') &&
-    (await env.DB.prepare('SELECT id FROM mailbox WHERE member_id=? AND id=?').bind(member.id, id).first())
-  if (!entry && !mail) throw new HttpError(404, 'File not found.')
-  const file = await storedFile(env, id, entry?.ownerId ?? member.id, auth.state.revision)
+const mediaType = (type: string) =>
+  type === 'audio/x-m4a' ? 'audio/mp4' : type === 'audio/x-wav' ? 'audio/wav' : type
+export const viewable = (type: string) => inlineTypes.has(mediaType(type))
+
+// The caller has already decided that this request may read the file.
+export async function sendStoredFile(
+  request: Request,
+  env: Env,
+  file: { name: string; media_type: string; size: number },
+  blobId: string,
+  extra: Record<string, string>,
+) {
   const range = fileRange(request.headers.get('Range'), file.size)
   if (range === null)
     return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${file.size}` } })
-  const type = inlineTypes.has(file.media_type) ? file.media_type : 'application/octet-stream'
+  const type = viewable(file.media_type) ? mediaType(file.media_type) : 'application/octet-stream'
   const disposition =
     type === 'application/octet-stream' || new URL(request.url).searchParams.has('download')
       ? 'attachment'
@@ -322,18 +326,47 @@ export async function downloadFile(request: Request, env: Env, auth: AuthContext
     'Content-Security-Policy': "default-src 'none'; sandbox",
     'X-Content-Type-Options': 'nosniff',
     'Accept-Ranges': 'bytes',
-    'X-Workspace-Revision': String(auth.state.revision),
+    ...extra,
   })
-  if (entry && entry.ownerId === member.id)
-    headers.set('X-File-Version', await fileVersion(entry, file.blob_id ?? id, file.sharing))
   if (range)
     headers.set('Content-Range', `bytes ${range.offset}-${range.offset + range.length - 1}/${file.size}`)
   const status = range ? 206 : 200
   if (request.method === 'HEAD') return new Response(null, { headers, status })
-  const object = await fileObject(env, file.blob_id ?? id, range)
+  const object = await fileObject(env, blobId, range)
   if (!object || !('body' in object)) throw new HttpError(404, 'File not found.')
   if (object.httpEtag) headers.set('ETag', object.httpEtag)
   return new Response(object.body, { headers, status })
+}
+
+export async function downloadFile(request: Request, env: Env, auth: AuthContext, id: string) {
+  const { member } = auth
+  const entry = await driveEntry(env, auth, id)
+  const mail =
+    canAccess(member, 'Inbox') &&
+    (await env.DB.prepare('SELECT id FROM mailbox WHERE member_id=? AND id=?').bind(member.id, id).first())
+  if (!entry && !mail) throw new HttpError(404, 'File not found.')
+  const file = await storedFile(env, id, entry?.ownerId ?? member.id, auth.state.revision)
+  const response = await sendStoredFile(request, env, file, file.blob_id ?? id, {
+    'X-Workspace-Revision': String(auth.state.revision),
+    ...(entry && entry.ownerId === member.id
+      ? { 'X-File-Version': await fileVersion(entry, file.blob_id ?? id, file.sharing) }
+      : {}),
+  })
+  // Members can ask for a PDF in the browser's own viewer. It stays sandboxed and only the CRM may frame
+  // it. Every other request, public links included, still gets a download.
+  const query = new URL(request.url).searchParams
+  if (
+    response.ok &&
+    file.media_type === 'application/pdf' &&
+    query.has('preview') &&
+    !query.has('download')
+  ) {
+    const { headers } = response
+    headers.set('Content-Type', 'application/pdf')
+    headers.set('Content-Disposition', headers.get('Content-Disposition')!.replace(/^attachment/, 'inline'))
+    headers.set('Content-Security-Policy', "default-src 'none'; sandbox; frame-ancestors 'self'")
+  }
+  return response
 }
 
 export async function deleteFile(env: Env, auth: AuthContext, id: string, request?: Request) {

@@ -55,6 +55,7 @@ import { credentialsRoute } from './credentials'
 import { deleteFile, downloadFile, pruneFiles, receiveEmail, replaceFile, uploadFile } from './files'
 import { listFiles } from './file-catalog'
 import { fileSharing } from './file-sharing'
+import { fileLinkPath, fileLinkRoute, serveFileLink } from './file-links'
 import { uploadRoute } from './file-uploads'
 import { adoptFiles } from './file-adopt'
 import { driveRoute } from './drive'
@@ -313,6 +314,8 @@ async function api(request: Request, env: Env, pathname: string, ctx?: Execution
   if (pathname === '/api/drive') return driveRoute(request, env, auth)
   const sharing = pathname.match(/^\/api\/files\/([\w.-]{1,100})\/sharing$/)
   if (sharing) return fileSharing(request, env, auth, sharing[1])
+  const link = pathname.match(/^\/api\/files\/([\w.-]{1,100})\/link$/)
+  if (link) return fileLinkRoute(request, env, auth, link[1])
   const replace = pathname.match(/^\/api\/files\/([\w.-]{1,100})\/replace$/)
   if (replace && request.method === 'POST') return replaceFile(request, env, auth, replace[1])
   if (pathname === '/api/files') {
@@ -399,6 +402,9 @@ export default {
           (await handleWebsite(clean, env, null, publicHost)) ?? new Response('Not found', { status: 404 })
         )
       }
+      // Session-free file links on the CRM origin only. Cookies are never read here.
+      const fileLink = pathname.match(fileLinkPath)
+      if (fileLink) return await serveFileLink(request, env, fileLink[1], !!fileLink[2])
       if (pathname.startsWith('/agent/modules/')) {
         const entry = catalog.find((item) => pathname === '/agent/modules/' + item.id)
         if (!entry || !['GET', 'HEAD'].includes(request.method))

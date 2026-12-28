@@ -1,4 +1,14 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from 'react'
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type FormEvent,
+} from 'react'
 import {
   ChevronRight,
   Clock,
@@ -15,6 +25,7 @@ import {
   HardDrive,
   History,
   LayoutGrid,
+  Link2,
   List,
   LockKeyhole,
   MoreHorizontal,
@@ -34,6 +45,8 @@ import { hostedDemo } from '../AIConnections'
 import { uploadLarge, type UploadProgress } from '../file-upload'
 import FileRecovery from './FileRecovery'
 import FileSharing from './FileSharing'
+import FileLink from './FileLink'
+import FilePreview, { canPreview } from './FilePreview'
 import {
   demoDrive,
   descendantIds,
@@ -160,11 +173,14 @@ export default function Files({
   const [sort, setSort] = useState<'date' | 'name'>('date')
   const [layout, setLayout] = useState<'list' | 'grid'>(storedLayout)
   const [shared, setShared] = useState(false)
-  const [dragging, setDragging] = useState(false)
+  const drivePage = useRef<HTMLDivElement>(null)
+  const [dropHint, setDropHint] = useState('')
   const [dropFolder, setDropFolder] = useState<string>()
   const [working, setWorking] = useState(false)
   const [error, setError] = useState('')
   const [removing, setRemoving] = useState<FileEntry | null>(null)
+  const [preview, setPreview] = useState<FileEntry>()
+  const [linkFile, setLinkFile] = useState<FileEntry>()
   const [sharing, setSharing] = useState<FileEntry | null>(null)
   const [removingFolder, setRemovingFolder] = useState<DriveFolder | null>(null)
   const [folderDialog, setFolderDialog] = useState<FolderDialog | null>(null)
@@ -347,12 +363,12 @@ export default function Files({
     }
   }
 
-  async function upload(selection: File[], visibility = shared) {
+  async function upload(selection: File[], visibility = shared, folder = uploadFolder) {
     if (!selection.length || working) return 'Wait until the current upload finishes.'
     setWorking(true)
     setError('')
     const failures: string[] = []
-    const target = team && !visibility ? '' : uploadFolder
+    const target = team && !visibility ? '' : folder
     const placed: string[] = []
     let uploaded = 0
     const uploadedDemo: { entry: FileEntry; file: File }[] = []
@@ -501,6 +517,74 @@ export default function Files({
     if (done) setFolderDialog(null)
   }
 
+  // The main element includes the padding and blank space below a short file list.
+  // Resolve the target again on drop, even if the browser skipped dragover.
+  const handleFiles = useEffectEvent((event: globalThis.DragEvent) => {
+    const transfer = event.dataTransfer
+    if (!transfer || (!transfer.types.includes('Files') && !transfer.files.length)) return
+    const element = event.target instanceof Element ? event.target : null
+    if (element?.closest('dialog') || document.querySelector('dialog[open]') || editor) return
+    event.preventDefault()
+    const folder = element?.closest<HTMLElement>('[data-drive-folder]')?.dataset.driveFolder
+    const target = folder ?? uploadFolder
+    const blocked =
+      view === 'received'
+        ? 'Shared with me does not accept uploads. Open My Drive to add files.'
+        : element?.closest('.drive-nav') && folder === undefined
+          ? 'Open the destination folder before uploading.'
+          : working
+            ? 'Wait for the current action to finish before dropping files.'
+            : folderId && !searching && folderId !== currentFolder
+              ? 'Reopen the destination folder before uploading.'
+              : ''
+    if (event.type === 'dragover') {
+      transfer.dropEffect = blocked ? 'none' : 'copy'
+      setDropFolder(blocked ? undefined : folder)
+      setDropHint(
+        blocked || 'Drop into ' + folderName(target) + (team || shared ? ' · Team shared' : ' · Private'),
+      )
+      return
+    }
+    setDropHint('')
+    setDropFolder(undefined)
+    if (blocked) return notify(blocked)
+    const items = Array.from(transfer.items).filter((item) => item.kind === 'file')
+    const folders = new Set(
+      items.flatMap((item, index) => (item.webkitGetAsEntry?.()?.isDirectory ? [index] : [])),
+    )
+    const files = Array.from(transfer.files).filter((_, index) => !folders.has(index))
+    if (folders.size) {
+      notify('Folders can’t be uploaded. Drop the files inside instead.')
+      if (!files.length) return
+    }
+    if (!files.length) return notify('Drop files or choose Upload files.')
+    void upload(files, team || shared, target)
+  })
+  useEffect(() => {
+    const main = drivePage.current?.closest('main') ?? drivePage.current
+    if (!main) return
+    const reset = () => {
+      setDropHint('')
+      setDropFolder(undefined)
+    }
+    const leave = (event: globalThis.DragEvent) => {
+      if (!(event.relatedTarget instanceof Node) || !main.contains(event.relatedTarget)) reset()
+    }
+    const handle = (event: globalThis.DragEvent) => handleFiles(event)
+    main.addEventListener('dragover', handle)
+    main.addEventListener('drop', handle)
+    main.addEventListener('dragleave', leave)
+    window.addEventListener('dragend', reset)
+    window.addEventListener('drop', reset)
+    return () => {
+      main.removeEventListener('dragover', handle)
+      main.removeEventListener('drop', handle)
+      main.removeEventListener('dragleave', leave)
+      window.removeEventListener('dragend', reset)
+      window.removeEventListener('drop', reset)
+    }
+  }, [])
+
   function dragProps(id: string) {
     return {
       draggable:
@@ -515,6 +599,7 @@ export default function Files({
   function dropProps(target: string) {
     if (!folders) return {}
     return {
+      'data-drive-folder': target,
       'data-drop': dropFolder === target || undefined,
       onDragOver: (event: DragEvent) => {
         if (!event.dataTransfer.types.includes(dragType) || working) return
@@ -523,7 +608,9 @@ export default function Files({
         event.dataTransfer.dropEffect = 'move'
         setDropFolder(target)
       },
-      onDragLeave: () => setDropFolder(undefined),
+      onDragLeave: (event: DragEvent) => {
+        if (event.dataTransfer.types.includes(dragType)) setDropFolder(undefined)
+      },
       onDrop: (event: DragEvent) => {
         const id = event.dataTransfer.getData(dragType)
         if (!id) return
@@ -582,7 +669,7 @@ export default function Files({
           <button
             className="work-icon-button"
             aria-label={'Share ' + file.name}
-            title="Share with people"
+            title="Share"
             disabled={working}
             onClick={() => setSharing(file)}
           >
@@ -624,7 +711,7 @@ export default function Files({
                       setSharing(file)
                     }}
                   >
-                    <UserPlus size={14} /> Share with people
+                    <UserPlus size={14} /> Share
                   </button>
                 )}
                 {kind && !demo && (
@@ -745,6 +832,34 @@ export default function Files({
     )
   }
 
+  function linkAllowed(file: FileEntry) {
+    return !demo && !hostedDemo && file.ownerId === me.id
+  }
+  function linkAction(file: FileEntry) {
+    return (
+      linkAllowed(file) && (
+        <button
+          className="drive-copy-link"
+          type="button"
+          aria-label={'Copy link for ' + file.name}
+          onClick={() => setLinkFile(file)}
+        >
+          <Link2 size={15} /> Copy link
+        </button>
+      )
+    )
+  }
+  function previewProps(file: FileEntry) {
+    if (demo || officeKind(file.name) || !canPreview(file)) return {}
+    return {
+      'data-preview': true,
+      onClick: (event: React.MouseEvent) => {
+        if (event.target instanceof Element && !event.target.closest('a,button,.drive-actions'))
+          setPreview(file)
+      },
+    }
+  }
+
   function fileTitle(file: FileEntry) {
     const kind = officeKind(file.name)
     if (kind && !demo)
@@ -758,6 +873,12 @@ export default function Files({
         >
           <strong>{file.name}</strong>
         </a>
+      )
+    if (!demo && canPreview(file))
+      return (
+        <button className="office-open" aria-label={'Preview ' + file.name} onClick={() => setPreview(file)}>
+          <strong>{file.name}</strong>
+        </button>
       )
     return kind ? (
       <button
@@ -818,11 +939,36 @@ export default function Files({
                 : ['This folder is empty', 'Drop files here or use Upload files.']
 
   return (
-    <div className="work-page drive-page">
+    <div ref={drivePage} className="work-page drive-page" data-file-hover={dropHint ? true : undefined}>
+      {dropHint && (
+        <div className="drive-drop-hint" role="status">
+          {dropHint}
+        </div>
+      )}
+      {preview && (
+        <FilePreview
+          file={preview}
+          onClose={() => setPreview(undefined)}
+          onCopyLink={linkAllowed(preview) ? () => setLinkFile(preview) : undefined}
+          onDownload={() => {
+            const a = document.createElement('a')
+            a.href = '/api/files/' + encodeURIComponent(preview.id) + '?download=1'
+            a.download = preview.name
+            a.click()
+          }}
+        />
+      )}
+      {linkFile && (
+        <Modal title="Copy link" onClose={() => setLinkFile(undefined)}>
+          <strong className="drive-link-name">{linkFile.name}</strong>
+          <FileLink key={linkFile.id} fileId={linkFile.id} notify={notify} quick />
+        </Modal>
+      )}
       {sharing && (
         <FileSharing
           file={sharing}
           close={() => setSharing(null)}
+          notify={notify}
           saved={(notice) => {
             setSharing(null)
             notify(notice)
@@ -834,68 +980,75 @@ export default function Files({
         title="Files"
         description="Create documents and spreadsheets, organize folders and share files with teammates."
         actions={
-          <>
-            {folders && manage && (
-              <button
-                className="btn"
-                disabled={working}
-                onClick={() => {
-                  setError('')
-                  setFolderDialog({ mode: 'create', parentId: uploadFolder })
-                }}
-              >
-                <FolderPlus size={16} /> New folder
-              </button>
-            )}
-            {!team &&
-              (['docx', 'xlsx'] as const).map((kind) => {
-                const title = kind === 'docx' ? 'New document' : 'New spreadsheet'
-                const Icon = kind === 'docx' ? FileText : Sheet
-                const folder = uploadFolder && !searching ? '?folder=' + encodeURIComponent(uploadFolder) : ''
-                return (
-                  <span key={kind} className="drive-new">
-                    {!demo && (
-                      <a
-                        className="btn"
-                        href={officeHref(kind) + folder}
-                        target="_blank"
-                        rel="noopener"
-                        aria-label={title + ' in a new tab'}
-                        title={title + ' in a new tab'}
-                      >
-                        <Icon size={16} />
-                        {title}
-                        <ExternalLink size={14} />
-                      </a>
-                    )}
-                    <button
-                      className={demo ? 'btn' : 'btn drive-tab-link'}
-                      disabled={working}
-                      onClick={() => setEditor(blankFile(kind))}
-                      aria-label={demo ? title : title + ' here'}
-                      title={demo ? title : 'Quick edit here'}
-                    >
-                      {demo ? (
-                        <>
+          view === 'received' ? (
+            <button className="btn" onClick={() => navigate('drive')}>
+              Open My Drive
+            </button>
+          ) : (
+            <>
+              {folders && manage && (
+                <button
+                  className="btn"
+                  disabled={working}
+                  onClick={() => {
+                    setError('')
+                    setFolderDialog({ mode: 'create', parentId: uploadFolder })
+                  }}
+                >
+                  <FolderPlus size={16} /> New folder
+                </button>
+              )}
+              {!team &&
+                (['docx', 'xlsx'] as const).map((kind) => {
+                  const title = kind === 'docx' ? 'New document' : 'New spreadsheet'
+                  const Icon = kind === 'docx' ? FileText : Sheet
+                  const folder =
+                    uploadFolder && !searching ? '?folder=' + encodeURIComponent(uploadFolder) : ''
+                  return (
+                    <span key={kind} className="drive-new">
+                      {!demo && (
+                        <a
+                          className="btn"
+                          href={officeHref(kind) + folder}
+                          target="_blank"
+                          rel="noopener"
+                          aria-label={title + ' in a new tab'}
+                          title={title + ' in a new tab'}
+                        >
                           <Icon size={16} />
                           {title}
-                        </>
-                      ) : (
-                        <Pencil size={14} />
+                          <ExternalLink size={14} />
+                        </a>
                       )}
-                    </button>
-                  </span>
-                )
-              })}
-            <button className="btn primary" disabled={working} onClick={() => picker.current?.click()}>
-              <Upload size={16} />{' '}
-              {working && !removing && !folderDialog && !moving && !removingFolder
-                ? 'Working…'
-                : team
-                  ? 'Upload shared files'
-                  : 'Upload files'}
-            </button>
-          </>
+                      <button
+                        className={demo ? 'btn' : 'btn drive-tab-link'}
+                        disabled={working}
+                        onClick={() => setEditor(blankFile(kind))}
+                        aria-label={demo ? title : title + ' here'}
+                        title={demo ? title : 'Quick edit here'}
+                      >
+                        {demo ? (
+                          <>
+                            <Icon size={16} />
+                            {title}
+                          </>
+                        ) : (
+                          <Pencil size={14} />
+                        )}
+                      </button>
+                    </span>
+                  )
+                })}
+              <button className="btn primary" disabled={working} onClick={() => picker.current?.click()}>
+                <Upload size={16} />{' '}
+                {working && !removing && !folderDialog && !moving && !removingFolder
+                  ? 'Working…'
+                  : team
+                    ? 'Upload shared files'
+                    : 'Upload files'}
+              </button>
+            </>
+          )
         }
       />
       <input
@@ -939,34 +1092,19 @@ export default function Files({
           <small>After a disconnect, select the same file in this folder within 24 hours to resume.</small>
         </div>
       )}
-      {team ? (
+      {view === 'received' ? (
+        <p className="work-muted work-small">
+          Shared with me does not accept uploads. Open My Drive to add files.
+        </p>
+      ) : team ? (
         <p className="work-muted work-small">
           Everyone with Files access sees these folders and uploads. Managers organize folders. You can move
           your own shared files here.
         </p>
       ) : (
-        <div
-          className="work-file-drop"
-          data-active={dragging}
-          onDragOver={(event) => {
-            if (!event.dataTransfer.types.includes('Files')) return
-            event.preventDefault()
-            event.dataTransfer.dropEffect = working ? 'none' : 'copy'
-            if (!working) setDragging(true)
-          }}
-          onDragLeave={(event) => {
-            if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget))
-              setDragging(false)
-          }}
-          onDrop={(event) => {
-            if (!event.dataTransfer.types.includes('Files')) return
-            event.preventDefault()
-            setDragging(false)
-            void upload(Array.from(event.dataTransfer.files))
-          }}
-        >
+        <div className="work-file-drop" data-active={Boolean(dropHint)}>
           <span className="work-file-drop-text">
-            <Upload size={17} aria-hidden="true" /> Drop files here
+            <Upload size={17} aria-hidden="true" /> Drop files anywhere on this page
             {uploadFolder ? ' into ' + folderName(uploadFolder) : ''} ·{' '}
             {demo
               ? '20 MiB per file'
@@ -1165,6 +1303,7 @@ export default function Files({
                     <div
                       key={file.id}
                       className="drive-card"
+                      {...previewProps(file)}
                       {...dragProps(file.id)}
                       {...searchDestination(file.id === focusId)}
                     >
@@ -1176,6 +1315,7 @@ export default function Files({
                         {fileTitle(file)}
                       </div>
                       <div className="work-muted work-micro work-truncate">{fileMeta(file)}</div>
+                      {linkAction(file)}
                       <div className="drive-card-foot">
                         {accessBadge(file)}
                         {fileActions(file)}
@@ -1250,7 +1390,12 @@ export default function Files({
                     const { label, Icon } = fileKind(file)
                     const date = new Date(file.createdAt)
                     return (
-                      <tr key={file.id} {...dragProps(file.id)} {...searchDestination(file.id === focusId)}>
+                      <tr
+                        key={file.id}
+                        {...previewProps(file)}
+                        {...dragProps(file.id)}
+                        {...searchDestination(file.id === focusId)}
+                      >
                         <td>
                           <div className="work-file-name">
                             <span className="work-file-icon">
@@ -1270,6 +1415,7 @@ export default function Files({
                                 </span>
                                 {fileMeta(file)}
                               </div>
+                              {linkAction(file)}
                             </div>
                           </div>
                         </td>

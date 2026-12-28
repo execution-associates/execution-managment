@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { api, Avatar, Field, Modal } from '../ui'
 import type { FileEntry } from '../model'
+import { hostedDemo } from '../AIConnections'
+import FileLink from './FileLink'
 
 type Audience = { revision: number; team: boolean; people: { id: string; name: string; selected: boolean }[] }
 type Access = 'private' | 'people' | 'team'
@@ -9,10 +11,12 @@ export default function FileSharing({
   file,
   close,
   saved,
+  notify,
 }: {
   file: FileEntry
   close: () => void
   saved: (notice: string) => void
+  notify: (notice: string) => void
 }) {
   const endpoint = 'files/' + encodeURIComponent(file.id) + '/sharing'
   const [audience, load] = useState<Audience>()
@@ -66,7 +70,7 @@ export default function FileSharing({
   }
   return (
     <Modal
-      title="Share with people"
+      title="Share file"
       onClose={() => {
         if (!busy) close()
       }}
@@ -121,7 +125,7 @@ export default function FileSharing({
             )}
             <p className="work-muted work-small">
               {mode === 'private'
-                ? 'Only you can open the original. Copies already downloaded stay with their recipients.'
+                ? 'No teammate can open the original. Copies already downloaded stay with their recipients.'
                 : mode === 'team'
                   ? 'Everyone with Files access can open and download this file, including future teammates.'
                   : 'Selected people will see this file in Shared with me. They can open, download and save a copy. Only you can edit the original.'}
@@ -151,6 +155,7 @@ export default function FileSharing({
               : 'Save access'}
         </button>
       </div>
+      {!hostedDemo && <FileLink fileId={file.id} notify={notify} />}
     </Modal>
   )
 }

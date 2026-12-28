@@ -1,3 +1,29 @@
+.surface main:has(> .drive-page) {
+  min-height: calc(100dvh - var(--header));
+}
+.drive-page[data-file-hover] .work-panel {
+  outline: 2px dashed var(--gold);
+  outline-offset: 4px;
+  background: var(--accent-bg);
+}
+.drive-drop-hint {
+  position: fixed;
+  z-index: 70;
+  bottom: 32px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100vw - 40px);
+  padding: 14px 22px;
+  color: var(--ink);
+  background: var(--paper);
+  border: 2px solid var(--gold);
+  border-radius: var(--radius-m);
+  box-shadow: 0 8px 28px rgb(0 0 0 / 18%);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
 .drive-layout {
   display: grid;
   grid-template-columns: 190px minmax(0, 1fr);
@@ -153,6 +179,20 @@
 }
 .file-share-people label:is(:hover, :has(input:checked)) {
   background: var(--wash);
+}
+.file-link {
+  margin-top: 20px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+.file-link-address {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.file-link-address input {
+  flex: 1;
+  min-width: 0;
 }
 .drive-star[aria-pressed='true'] {
   color: var(--gold);
@@ -353,4 +393,29 @@
     padding: 5px 8px;
     gap: 5px;
   }
+}
+
+.drive-link-name {
+  overflow-wrap: anywhere;
+}
+.drive-copy-link {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 5px;
+  padding: 4px 0;
+  color: var(--ink);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+.drive-copy-link:hover {
+  text-decoration: underline;
+}
+.drive-table tr[data-preview] td:first-child,
+.drive-card[data-preview] {
+  cursor: pointer;
 }

@@ -15,15 +15,44 @@ Switch between the list and grid layouts with the buttons beside the search box.
 
 **Search in Files** looks across every folder by file name or type, and also matches folder names. Each result shows the folder it is in. Open the **More actions** menu and choose **Show file location** to jump to that folder. A workspace search result for a file opens Files in the folder that holds it and highlights the file.
 
+## Preview a file
+
+Select a video in the list or grid to play it in Files. The player has seek and fullscreen controls where supported. You can also preview audio, images and, in browsers with a built-in viewer, PDFs. On small screens, use **Open PDF in a new tab** or **Download**. If a preview is blank or your browser cannot play a format, choose **Download**. QuickTime MOV files are download-only. HTML and SVG files stay download-only. Documents and spreadsheets still open in their editors.
+
 ## Share with people
 
 1. Upload as **Private** if only specific people should have access.
-2. Choose the person-plus icon on your file or **More actions → Share with people**. Choose **Selected people**, find one or more teammates and select **Save access**.
-3. Recipients can find the file in **Shared with me**. They can download it, organize it in their own Drive and save an edited Office copy. Only the owner can edit the original, see the recipient list, change access or remove the original. No public link or email is created.
+2. Choose the person-plus icon on your file or **More actions → Share**. Choose **Selected people**, find one or more teammates and select **Save access**.
+3. Recipients can find the file in **Shared with me**. They can download it, organize it in their own Drive and save an edited Office copy. Only the owner can edit the original, see the recipient list, change access or remove the original. No email is sent.
 
 Reopen sharing to remove a person, make the file private or grant team-wide access. These modes replace each other. Only active teammates with Files access can be selected. Removing Files access, disabling a member or changing their sign-in address clears their direct grants. Restoring access does not restore old grants. Revocation blocks future requests. Existing downloads and saved copies remain with their recipients.
 
 For integrations, the owner reads `GET /api/files/<id>/sharing` and posts the returned `revision`, a boolean `team` and an array of member `ids` to the same path. An empty array with `team: false` makes the file private. Use an empty array for team-wide visibility too. A 409 means the selection needs reviewing again. A catalog entry with `limited: true` has individual grants.
+
+## Share with a public link
+
+Choose **Copy link** on a file you own in the list, grid or preview. The first time, choose 7, 30 or 90 days or no expiry and confirm **Create link**. Next time you get the same address, even after reloading. If your browser blocks clipboard access, use the copy button beside the address or select the text. You can also manage the link under **Share**.
+
+Older links still work. If Files cannot show the address, paste the original under **Existing public link** and choose **Save existing link**. Files verifies the address and keeps its expiry. If you lost it, **Replace link** asks for confirmation before invalidating the original. Anyone using the previous link will need the new address.
+
+Anyone who has the address can open the file without signing in. Images, audio and video play on the page, and every file has a download button. Other types, including HTML, SVG and PDF, only download. Search engines are asked not to index the page. The link always serves the current version of the file.
+
+- Each file has at most one link. **Replace link** creates a new address and ends the old one.
+- **Turn off link** ends it at once. So does moving the file to Trash. Restoring the file does not bring the link back.
+- A link also ends when its owner is removed, disabled, loses Files access or changes sign-in address. Restoring access does not restore it.
+- Public links are separate from teammate and team access. Changing one does not change the other.
+- Copies people already downloaded stay with them.
+
+Links use `PUBLIC_URL`. If a login gateway such as Cloudflare Access protects the CRM, let `/share/*` through for outside visitors. The CRM does not count views.
+
+The server checks the public token against a digest and stores an encrypted copy of the token for the owner. It uses the existing credentials key and binds the encrypted value to the file and digest. Even a teammate who can download the file cannot retrieve its public address from Files.
+
+For integrations, use the owner session at `/api/files/<id>/link`.
+
+- `GET` returns `{link:null}` or active link metadata with a `version` and, when recoverable, a top-level `url`.
+- `POST {"days":30}` creates a link only if none is active. Use 7, 30, 90 or `null`. Include the current `version` to explicitly replace an active link.
+- `POST {"restoreUrl":"…","version":"…"}` saves a verified address without rotating it.
+- `DELETE ?version=…` ends that version. A 409 means to reload and review the current link before retrying.
 
 ## Personal and team folders
 
@@ -45,7 +74,7 @@ Folder names can be up to 100 characters. They cannot contain slashes or control
 
 ## Upload, download and remove
 
-Choose **Upload files** or drop files onto the upload area. Uploads go into the folder you are viewing. In Recent, Starred or search results, uploads go to the root folder. Uploads count toward your storage quota, including pending transfers. The live app automatically uses resumable uploads above 20 MiB. The browser-only sample and hosted demo keep their smaller storage limits. Choose **Private** or **Team shared** in **Upload as** before uploading.
+Choose **Upload files** or drop files anywhere in the Files work area, including the empty panel and file list. The highlight shows the destination and visibility. Drop on a folder or breadcrumb to upload directly there. Otherwise, uploads go into the folder you are viewing. **Trash** and **Shared with me** do not accept uploads. In **Shared**, everyone with Files access can see uploaded files. In Recent, Starred or search results, uploads go to the root folder. Uploads count toward your storage quota, including pending transfers. The live app automatically uses resumable uploads above 20 MiB. The browser-only sample and hosted demo keep their smaller storage limits. Choose **Private** or **Team shared** in **Upload as** before uploading.
 
 For large uploads, leave Files open to see progress. The app retries temporary failures. After a reload or a longer disconnect, select the same unchanged file in the same browser, folder and sharing mode within 24 hours of the last part. Files uses a local fingerprint and upload ID to resume. Clearing site data prevents automatic matching. If a folder is removed before completion the upload stays in My Drive. **Cancel upload** stops the current transfer. The scheduled job reclaims abandoned uploads. This release supports up to 10,000 parts of up to 50 MiB each per file, subject to quota and available storage.
 
