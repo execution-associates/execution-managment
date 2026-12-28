@@ -18,12 +18,28 @@ Switch between the list and grid layouts with the buttons beside the search box.
 ## Share with people
 
 1. Upload as **Private** if only specific people should have access.
-2. Choose the person-plus icon on your file or **More actions → Share with people**. Choose **Selected people**, find one or more teammates and select **Save access**.
-3. Recipients can find the file in **Shared with me**. They can download it, organize it in their own Drive and save an edited Office copy. Only the owner can edit the original, see the recipient list, change access or remove the original. No public link or email is created.
+2. Choose the person-plus icon on your file or **More actions → Share**. Choose **Selected people**, find one or more teammates and select **Save access**.
+3. Recipients can find the file in **Shared with me**. They can download it, organize it in their own Drive and save an edited Office copy. Only the owner can edit the original, see the recipient list, change access or remove the original. No email is sent.
 
 Reopen sharing to remove a person, make the file private or grant team-wide access. These modes replace each other. Only active teammates with Files access can be selected. Removing Files access, disabling a member or changing their sign-in address clears their direct grants. Restoring access does not restore old grants. Revocation blocks future requests. Existing downloads and saved copies remain with their recipients.
 
 For integrations, the owner reads `GET /api/files/<id>/sharing` and posts the returned `revision`, a boolean `team` and an array of member `ids` to the same path. An empty array with `team: false` makes the file private. Use an empty array for team-wide visibility too. A 409 means the selection needs reviewing again. A catalog entry with `limited: true` has individual grants.
+
+## Share with a public link
+
+Use a public link to send a file to someone outside your team. Open **Share** on a file you own. Under **Public link** choose how long it works (7, 30 or 90 days, or until you turn it off) and select **Create link**. Copy the address then, because the CRM keeps only its digest and cannot show it again.
+
+Anyone who has the address can open the file without signing in. Images, audio and video play on the page, and every file has a download button. Other types, including HTML, SVG and PDF, only download. Search engines are asked not to index the page. The link always serves the current version of the file.
+
+- Each file has at most one link. **Replace link** creates a new address and ends the old one.
+- **Turn off link** ends it at once. So does moving the file to Trash. Restoring the file does not bring the link back.
+- A link also ends when its owner is removed, disabled, loses Files access or changes sign-in address. Restoring access does not restore it.
+- Public links are separate from teammate and team access. Changing one does not change the other.
+- Copies people already downloaded stay with them.
+
+Links use `PUBLIC_URL`. If a login gateway such as Cloudflare Access protects the CRM, let `/share/*` through for outside visitors. The CRM does not count views.
+
+For integrations, the owner reads `GET /api/files/<id>/link`, posts `{"days":30}` (7, 30, 90 or `null`) to create or replace the link and sends `DELETE` to end it. Only the `POST` response contains `url`.
 
 ## Personal and team folders
 
