@@ -40,6 +40,7 @@ html[data-accent]:not([data-accent='default']) .btn.primary:hover {
   grid-template-columns: minmax(0, 1fr);
 }
 .studio {
+  --control-s: var(--control);
   overflow-wrap: anywhere;
 }
 .studio small,
@@ -106,8 +107,9 @@ html[data-accent]:not([data-accent='default']) .btn.primary:hover {
   font-size: 13px;
   text-align: left;
   border: 1px solid var(--control-line);
-  border-radius: 12px;
-  padding: 9px 12px;
+  border-radius: var(--button-radius);
+  min-height: var(--control);
+  padding: 8px 16px;
   background: var(--paper);
   color: var(--ink);
 }
@@ -165,9 +167,6 @@ html[data-accent]:not([data-accent='default']) .btn.primary:hover {
   .studio-tools select {
     flex: 1;
     min-width: 0;
-  }
-  .studio-tools .btn {
-    min-height: 36px;
   }
   .studio-composer .studio-tools {
     gap: 5px;

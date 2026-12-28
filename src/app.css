@@ -21,9 +21,31 @@
   --danger: #913b31;
   --danger-bg: #f9e7df;
   --button-radius: 100px;
+  --radius-s: 10px;
+  --radius-m: 16px;
+  --radius-l: 22px;
+  /* The two poles light runs between, and what a surface picks up from them. */
+  --warm: #e08a45;
+  --cool: #a8678f;
+  --soak:
+    radial-gradient(70% 130% at 100% 100%, color-mix(in oklab, var(--warm) 6%, transparent), transparent 72%),
+    radial-gradient(80% 140% at 0 100%, color-mix(in oklab, var(--cool) 4%, transparent), transparent 74%);
+  --ground:
+    radial-gradient(60% 100% at 88% 0, color-mix(in oklab, var(--warm) 10%, transparent), transparent 75%) 0
+      0 / 100% 760px no-repeat,
+    radial-gradient(50% 80% at 6% 0, color-mix(in oklab, var(--cool) 6%, transparent), transparent 75%) 0 0 /
+      100% 760px no-repeat;
+  --shadow-card: 0 1px 0 rgb(255 255 255 / 70%) inset, 0 1px 2px #3a261006, 0 14px 34px -22px #3a261033;
+  --shadow-pop: 0 1px 0 rgb(255 255 255 / 70%) inset, 0 20px 48px -14px #2a1a0c40;
+  --shadow-dialog: 0 1px 0 rgb(255 255 255 / 70%) inset, 0 40px 110px -24px #1a120b73;
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%236b6051' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6.2 4 4 4-4'/%3E%3C/svg%3E");
   font-family: 'Geist Variable', Arial, sans-serif;
   color: var(--ink);
-  background: var(--canvas);
+  background: var(--ground), var(--canvas);
+  /* One height for buttons and fields, and a smaller one for compact and icon buttons.
+     A row that mixes the two sets --control-s to --control. */
+  --control: 40px;
+  --control-s: 36px;
   --serif: 'Newsreader Variable', Georgia, serif;
   --mono: 'Geist Mono Variable', monospace;
   font-synthesis: none;
@@ -51,7 +73,22 @@ html[data-theme='dark'] {
   --info-bg: #24373a;
   --danger: #ffb5a9;
   --danger-bg: #402727;
-  --button-radius: 7px;
+  --button-radius: 10px;
+  --warm: #ff9d57;
+  --cool: #8b7bd0;
+  --soak:
+    radial-gradient(70% 130% at 100% 100%, color-mix(in oklab, var(--warm) 4%, transparent), transparent 72%),
+    radial-gradient(80% 140% at 0 100%, color-mix(in oklab, var(--cool) 3%, transparent), transparent 74%);
+  --ground:
+    radial-gradient(60% 100% at 88% 0, color-mix(in oklab, var(--warm) 6%, transparent), transparent 75%) 0
+      0 / 100% 760px no-repeat,
+    radial-gradient(50% 80% at 6% 0, color-mix(in oklab, var(--cool) 5%, transparent), transparent 75%) 0 0 /
+      100% 760px no-repeat;
+  --shadow-card: 0 1px 0 rgb(255 255 255 / 4%) inset, 0 18px 40px -26px #000;
+  --shadow-pop: 0 1px 0 rgb(255 255 255 / 6%) inset, 0 22px 54px -12px rgb(0 0 0 / 80%);
+  --shadow-dialog:
+    0 1px 0 rgb(255 255 255 / 7%) inset, 0 0 0 1px var(--control-line), 0 40px 110px -20px #000;
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23bcb9c0' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6.2 4 4 4-4'/%3E%3C/svg%3E");
 }
 * {
   box-sizing: border-box;
@@ -109,12 +146,16 @@ input:not([type='checkbox'], [type='color'], [type='radio']),
 textarea,
 select {
   width: 100%;
-  background: var(--paper);
+  background-color: var(--paper);
   border: 1px solid var(--field-line);
-  border-radius: 8px;
-  padding: 10px 12px;
+  border-radius: var(--radius-s);
+  padding: 9px 14px;
   min-width: 0;
   font-size: 14px;
+  line-height: 20px;
+}
+textarea {
+  padding-block: 10px;
   line-height: 1.45;
 }
 input::placeholder,
@@ -124,17 +165,71 @@ textarea::placeholder {
 }
 input[type='checkbox'],
 input[type='radio'] {
-  accent-color: var(--primary);
-  width: 16px;
-  height: 16px;
+  appearance: none;
+  position: relative;
+  width: 18px;
+  height: 18px;
   margin: 0;
   flex: none;
+  border: 1.5px solid var(--field-line);
+  border-radius: 6px;
+  background: var(--paper);
+  cursor: pointer;
+}
+input[type='radio'] {
+  border-radius: 50%;
+}
+input:is([type='checkbox'], [type='radio']):hover:not(:disabled) {
+  border-color: var(--gold);
+}
+input:is([type='checkbox'], [type='radio']):is(:checked, :indeterminate) {
+  background: var(--primary);
+  border-color: var(--primary);
+}
+input:is([type='checkbox'], [type='radio']):disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+input[type='checkbox']::before,
+input[type='radio']::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--on-primary);
+  scale: 0;
+}
+input[type='checkbox']::before {
+  clip-path: polygon(17% 50%, 27% 40%, 42% 55%, 73% 23%, 83% 33%, 42% 75%);
+}
+input[type='checkbox']:indeterminate::before {
+  clip-path: inset(43% 22%);
+}
+input[type='radio']::before {
+  inset: 4px;
+  border-radius: 50%;
+}
+input:is([type='checkbox'], [type='radio']):is(:checked, :indeterminate)::before {
+  scale: 1;
+}
+@media (forced-colors: active) {
+  input[type='checkbox'],
+  input[type='radio'] {
+    appearance: auto;
+  }
 }
 textarea {
   resize: vertical;
 }
-select {
+/* The arrow keeps its room even where a page sets its own select padding or background. */
+select:not([multiple]) {
+  appearance: none;
   cursor: pointer;
+  background-image: var(--chevron) !important;
+  background-repeat: no-repeat !important;
+  background-position: right 12px center !important;
+  background-size: 14px !important;
+  padding-inline-end: var(--select-end, 36px) !important;
+  text-overflow: ellipsis;
 }
 small,
 .muted {
@@ -188,15 +283,15 @@ h3 {
 .stack {
   display: flex;
   flex-direction: column;
-  gap: 17px;
+  gap: 18px;
   min-width: 0;
 }
 .card {
-  background: var(--paper);
+  background: var(--soak), var(--paper);
   border: 1px solid var(--line);
-  border-radius: 13px;
+  border-radius: var(--radius-m);
   min-width: 0;
-  box-shadow: 0 1px 2px #24241403;
+  box-shadow: var(--shadow-card);
 }
 .inset {
   padding: 24px;
@@ -206,7 +301,7 @@ h3 {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 8px;
+  border-radius: var(--radius-s);
   white-space: nowrap;
   font-size: 13px;
   line-height: 1.3;
@@ -218,8 +313,8 @@ h3 {
   border-radius: var(--button-radius);
   background: var(--paper);
   color: var(--ink);
-  min-height: 39px;
-  padding: 9px 15px;
+  min-height: var(--control);
+  padding: 8px 16px;
   box-shadow: 0 1px 2px #00000005;
 }
 .btn:hover:not(:disabled),
@@ -239,10 +334,11 @@ h3 {
 .btn.big {
   min-height: 48px;
   font-size: 15px;
+  padding: 12px 24px;
 }
 .btn.small {
-  min-height: 33px;
-  padding: 6px 10px;
+  min-height: var(--control-s);
+  padding: 6px 13px;
   font-size: 12px;
   gap: 6px;
 }
@@ -252,8 +348,8 @@ h3 {
   height: 17px;
 }
 .icon-btn {
-  width: 33px;
-  height: 33px;
+  width: var(--control-s);
+  height: var(--control-s);
   flex: none;
   color: var(--muted);
 }
@@ -276,16 +372,16 @@ h3 {
   gap: 5px;
   color: var(--gold);
   background: var(--accent-bg);
-  border-radius: 6px;
+  border-radius: 100px;
   font-size: 12px;
   font-weight: 550;
-  padding: 3px 8px;
+  padding: 3px 10px;
 }
 .pill {
   text-transform: capitalize;
 }
 .count {
-  padding: 2px 6px;
+  padding: 2px 8px;
   background: var(--wash);
   color: var(--muted);
   font-size: 11px;
@@ -342,24 +438,24 @@ h3 {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
 }
+/* A sentence above a form's fields, and one just under a control. */
+form > p + .form-grid,
+.form-grid + p {
+  margin-top: 16px;
+}
 .span-2 {
   grid-column: 1/-1;
 }
 .modal {
   border: 0;
-  border-radius: 16px;
+  border-radius: var(--radius-l);
   background: var(--paper);
   color: var(--ink);
   width: min(520px, calc(100% - 24px));
   max-width: none;
   max-height: 90dvh;
-  box-shadow: 0 30px 120px #18161233;
+  box-shadow: var(--shadow-dialog);
   padding: 0;
-}
-html[data-theme='dark'] .modal {
-  box-shadow:
-    0 0 0 1px var(--control-line),
-    0 24px 80px rgb(0 0 0 / 50%);
 }
 .modal.wide {
   width: min(720px, calc(100% - 24px));
@@ -375,7 +471,7 @@ body:has(dialog[open]) {
   overflow: hidden;
 }
 .modal-body {
-  padding: 25px;
+  padding: 28px;
 }
 .modal-heading,
 .modal-actions,
@@ -393,16 +489,16 @@ body:has(dialog[open]) {
   font-size: 22px;
 }
 .modal-actions {
-  margin-top: 25px;
+  margin-top: 28px;
   justify-content: flex-end;
-  gap: 9px;
+  gap: 10px;
 }
 [role='alert'] {
   background: var(--danger-bg);
   color: var(--danger);
-  border-radius: 8px;
+  border-radius: var(--radius-s);
   font-size: 13px;
-  padding: 10px 13px;
+  padding: 11px 14px;
 }
 .request-error {
   margin-top: 12px;
@@ -414,13 +510,13 @@ body:has(dialog[open]) {
   z-index: 12;
   color: var(--paper);
   background: var(--ink);
-  padding: 13px 17px;
+  padding: 12px 12px 12px 18px;
   display: flex;
   align-items: center;
   gap: 18px;
   max-width: calc(100% - 48px);
-  border-radius: 10px;
-  box-shadow: 0 6px 30px #191b191c;
+  border-radius: 14px;
+  box-shadow: 0 20px 48px -14px #191b1c66;
 }
 .result-list {
   display: grid;
@@ -434,8 +530,8 @@ body:has(dialog[open]) {
   align-items: center;
   gap: 10px;
   text-align: left;
-  padding: 11px;
-  border-radius: 8px;
+  padding: 11px 12px;
+  border-radius: var(--radius-s);
 }
 .result-list button:hover {
   background: var(--wash);
@@ -509,7 +605,7 @@ tr:has(.person):hover {
 .filter {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 8px;
   color: var(--muted);
   padding: 10px 20px;
 }
@@ -519,7 +615,7 @@ tr:has(.person):hover {
 }
 .tabs {
   display: flex;
-  gap: 17px;
+  gap: 20px;
   overflow: auto;
   margin-bottom: 22px;
   border-bottom: 1px solid var(--line);
@@ -551,11 +647,11 @@ tr:has(.person):hover {
   flex: 1 0 245px;
   background: var(--wash);
   border: 1px solid var(--line);
-  border-radius: 13px;
-  padding: 10px;
+  border-radius: var(--radius-m);
+  padding: 12px;
 }
 .lane header {
-  padding: 3px 5px 14px;
+  padding: 4px 4px 14px 6px;
 }
 .lane header strong {
   font-size: 13px;
@@ -572,11 +668,11 @@ tr:has(.person):hover {
 .deal {
   padding: 16px;
   width: 100%;
-  border-radius: 10px;
+  border-radius: 11px;
   display: grid;
   text-align: left;
   gap: 8px;
-  margin-bottom: 9px;
+  margin-bottom: 10px;
 }
 .deal:hover {
   border-color: var(--accent-line);
@@ -606,14 +702,18 @@ tr:has(.person):hover {
   gap: 7px;
   color: var(--muted);
   border: 1px dashed var(--control-line);
-  border-radius: 9px;
+  border-radius: 11px;
 }
 .stage-editor {
+  --control-s: var(--control);
   display: grid;
-  grid-template-columns: 27px minmax(0, 1fr) 108px repeat(3, 32px);
+  grid-template-columns: 27px minmax(0, 1fr) 116px repeat(3, 32px);
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   margin: 10px 0;
+}
+.stage-editor .icon-btn {
+  width: 32px;
 }
 .stage-editor input[type='color'] {
   width: 25px;
@@ -626,10 +726,18 @@ tr:has(.person):hover {
   font-size: 12px;
   margin-top: 18px;
 }
+.settings-note {
+  max-width: 78ch;
+  margin: 16px 0 20px;
+}
 .settings-stack {
-  max-width: 760px;
+  max-width: 800px;
   display: grid;
   gap: 18px;
+}
+.settings-stack > .btn {
+  align-self: start;
+  justify-self: start;
 }
 .provider-grid {
   display: grid;
@@ -669,8 +777,8 @@ tr:has(.person):hover {
 }
 .copy-line,
 .agent-prompt {
-  padding: 13px 15px;
-  border-radius: 9px;
+  padding: 14px 16px;
+  border-radius: var(--radius-s);
   background: var(--wash);
   min-width: 0;
   font-size: 13px;
@@ -757,6 +865,17 @@ html[data-theme='dark'] .poster h1 em {
   width: min(430px, 100%);
   min-width: 0;
 }
+.entry-form > label:first-child {
+  display: grid;
+  gap: 7px;
+  margin-bottom: 30px;
+  font-size: 13px;
+  font-weight: 550;
+}
+.entry-form > .btn {
+  width: 100%;
+  margin-top: 10px;
+}
 .entry-form h2 {
   font: 450 43px/1.05 var(--serif);
   letter-spacing: -1.7px;
@@ -806,7 +925,7 @@ html[data-theme='dark'] .entry-form h2 {
   padding: 20px;
   background: var(--paper);
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-m);
 }
 .setup-option:hover {
   background: var(--accent-bg);
@@ -847,7 +966,7 @@ html[data-theme='dark'] .entry-form h2 {
   }
   .modal-body,
   .inset {
-    padding: 18px;
+    padding: 20px;
   }
   .form-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -868,14 +987,16 @@ html[data-theme='dark'] .entry-form h2 {
   }
   .stage-editor select,
   .stage-editor input:not([type='color']) {
-    padding: 8px 4px;
+    padding: 9px 8px;
     font-size: 12px;
+    --select-end: 22px;
+    background-position: right 5px center !important;
   }
   .actions {
     gap: 7px;
   }
   .btn {
-    padding-inline: 11px;
+    padding-inline: 13px;
   }
   .tabs {
     gap: 10px;

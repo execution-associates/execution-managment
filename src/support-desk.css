@@ -40,7 +40,7 @@
 .sd-start {
   border: 1px solid var(--line);
   border-radius: 12px;
-  padding: 14px;
+  padding: 16px;
   font-weight: 550;
   font-size: 13px;
   cursor: pointer;

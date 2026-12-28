@@ -1,0 +1,296 @@
+/* Light and arrival, after Spindrift's design system: things arrive as grain and settle,
+   a button takes the light from the pointer, and one marker travels to what you pick.
+   Only arrival, change and touch move. Nothing you are reading does.
+   finish.ts draws the grain masks and tells a button where the pointer is. */
+@property --reach {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 40px;
+}
+:root {
+  --settle: cubic-bezier(0.16, 1, 0.3, 1);
+  --near: color-mix(in oklab, var(--warm) 30%, var(--paper));
+  --far: color-mix(in oklab, var(--warm) 10%, var(--paper));
+  --near-primary: color-mix(in oklab, var(--warm) 42%, var(--primary));
+  --far-primary: color-mix(in oklab, var(--warm) 14%, var(--primary));
+}
+html[data-theme='dark'] {
+  --near-primary: color-mix(in oklab, #fff 45%, var(--primary));
+  --far-primary: color-mix(in oklab, #fff 12%, var(--primary));
+}
+/* A chosen accent keeps its own hue: its light is a lighter shade of itself. */
+html[data-accent]:not([data-accent='default']) {
+  --near-primary: color-mix(in oklab, #fff 22%, var(--primary));
+  --far-primary: color-mix(in oklab, #fff 6%, var(--primary));
+}
+
+/* Buttons. :where() leaves a button that a page places itself where it is. */
+:where(.btn, .work-button, .work-icon-button) {
+  position: relative;
+}
+.btn,
+.work-button,
+.work-icon-button {
+  isolation: isolate;
+  transition:
+    background-color 0.15s,
+    color 0.15s,
+    border-color 0.15s,
+    scale 0.42s var(--settle),
+    --reach 0.7s var(--settle);
+}
+:is(.btn, .work-button, .work-icon-button)::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    circle at var(--light-x, 50%) var(--light-y, 100%),
+    var(--near),
+    var(--far) calc(var(--reach) * 0.62),
+    transparent var(--reach)
+  );
+  transition: opacity 0.26s;
+}
+.btn.primary {
+  --near: var(--near-primary);
+  --far: var(--far-primary);
+  box-shadow:
+    0 1px 0 rgb(255 255 255 / 14%) inset,
+    0 8px 18px -14px var(--primary);
+}
+@media (hover: hover) {
+  :is(.btn, .work-button, .work-icon-button):hover:not(:disabled) {
+    --reach: 120px;
+  }
+  :is(.btn, .work-button, .work-icon-button):hover:not(:disabled)::after {
+    opacity: 1;
+  }
+}
+:is(.btn, .work-button, .work-icon-button):active:not(:disabled) {
+  --reach: 300px;
+  scale: 0.975;
+  transition-duration: 0.12s;
+}
+:is(.btn, .work-button, .work-icon-button):active:not(:disabled)::after {
+  opacity: 1;
+}
+:is(.icon-btn, .lane-add, .setup-option, .provider, .deal, .launch-card):active:not(:disabled) {
+  scale: 0.985;
+}
+:is(.icon-btn, .lane-add, .setup-option, .provider, .deal, .launch-card) {
+  transition:
+    background-color 0.15s,
+    color 0.15s,
+    border-color 0.15s,
+    box-shadow 0.3s var(--settle),
+    scale 0.42s var(--settle),
+    translate 0.42s var(--settle);
+}
+
+/* Cards you can open rise a little toward the pointer. */
+@media (hover: hover) {
+  :is(.deal, .provider, .launch-card, .setup-option):hover {
+    translate: 0 -2px;
+    box-shadow:
+      var(--shadow-card),
+      0 18px 30px -22px color-mix(in oklab, var(--warm) 60%, #1a120b);
+  }
+}
+
+/* Fields */
+input:not([type='checkbox'], [type='color'], [type='radio'], [type='range']),
+textarea,
+select,
+.work-search,
+.crm-search,
+.cf-search {
+  transition:
+    border-color 0.14s,
+    box-shadow 0.24s var(--settle);
+}
+:is(.field, .form-grid)
+  :is(input:not([type='checkbox'], [type='color'], [type='radio']), textarea, select):hover:not(:disabled),
+:is(.work-search, .crm-search, .cf-search, .work-select):hover {
+  border-color: var(--gold);
+}
+:is(.work-search, .crm-search, .cf-search):focus-within {
+  border-color: var(--gold);
+  box-shadow: 0 0 0 4px color-mix(in oklab, var(--warm) 20%, transparent);
+}
+:is(.crm-search, .cf-search) input:focus-visible {
+  outline: none;
+}
+input:is([type='checkbox'], [type='radio']) {
+  transition:
+    background-color 0.14s,
+    border-color 0.14s;
+}
+input:is([type='checkbox'], [type='radio'])::before {
+  transition: scale 0.3s var(--settle);
+}
+
+/* One marker travels to the pick. Without anchor positioning the pick is drawn in place. */
+@supports (anchor-scope: --pick) {
+  .work-tabs,
+  .tabs,
+  .horizon {
+    position: relative;
+    anchor-scope: --pick;
+  }
+  .work-tabs {
+    isolation: isolate;
+  }
+  .work-tabs [aria-pressed='true'],
+  .tabs .selected,
+  .horizon > [aria-current],
+  .horizon .current-more {
+    anchor-name: --pick;
+  }
+  .work-tabs button[aria-pressed='true'] {
+    background: none;
+    border-color: transparent;
+    box-shadow: none;
+  }
+  .tabs button.selected,
+  .shell .horizon > [aria-current],
+  .shell .horizon .current-more {
+    border-bottom-color: transparent;
+  }
+  .work-tabs:has([aria-pressed='true'])::before,
+  .tabs:has(.selected)::before,
+  .horizon:has(> [aria-current], .current-more)::before {
+    content: '';
+    position: absolute;
+    position-anchor: --pick;
+    left: anchor(left);
+    width: anchor-size(width);
+    pointer-events: none;
+    transition:
+      left 0.38s var(--settle),
+      width 0.38s var(--settle);
+  }
+  .work-tabs:has([aria-pressed='true'])::before {
+    z-index: -1;
+    top: anchor(top);
+    height: anchor-size(height);
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: var(--paper);
+    box-shadow: 0 1px 2px #22231f14;
+  }
+  .tabs:has(.selected)::before,
+  .horizon:has(> [aria-current], .current-more)::before {
+    top: calc(anchor(bottom) - 2px);
+    height: 2px;
+    border-radius: 2px;
+    background: var(--gold);
+  }
+  .home .horizon:has(> [aria-current], .current-more)::before {
+    background: #ffdfab;
+  }
+}
+
+/* Arrival. The masks are eight thresholds of one noise tile. */
+@keyframes grain-in {
+  0% {
+    mask-image: var(--grain-0);
+    translate: 0 10px;
+    scale: 0.985;
+  }
+  14% {
+    mask-image: var(--grain-1);
+  }
+  28% {
+    mask-image: var(--grain-2);
+  }
+  42% {
+    mask-image: var(--grain-3);
+  }
+  56% {
+    mask-image: var(--grain-4);
+  }
+  70% {
+    mask-image: var(--grain-5);
+  }
+  84% {
+    mask-image: var(--grain-6);
+  }
+  96% {
+    mask-image: var(--grain-7);
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    translate: 0 8px;
+  }
+}
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    translate: 0 -6px;
+    scale: 0.98;
+  }
+}
+@keyframes grow-in {
+  from {
+    clip-path: inset(0 100% 0 0 round 100px);
+  }
+  to {
+    clip-path: inset(0 0 0 0 round 100px);
+  }
+}
+.modal[open] {
+  mask-size: 72px;
+  mask-clip: no-clip;
+  animation: grain-in 0.24s var(--settle);
+}
+@media (min-resolution: 1.5dppx) {
+  .modal[open] {
+    mask-size: 36px;
+  }
+}
+.modal[open]::backdrop {
+  animation: fade-in 0.2s;
+}
+.nav-popup,
+.drive-menu,
+.work-team-option-menu {
+  animation: pop-in 0.13s var(--settle);
+}
+.toast {
+  animation: rise-in 0.2s var(--settle);
+}
+.loading img {
+  animation: fade-in 0.6s var(--settle);
+}
+.surface main > :not(.inbox-page),
+.overview-body > * {
+  animation: rise-in 0.36s var(--settle);
+}
+.surface main > .overview,
+.inbox-page {
+  animation: fade-in 0.3s;
+}
+.stage-ribbon {
+  animation: grow-in 0.7s var(--settle);
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after,
+  ::backdrop {
+    animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
+    transition-duration: 1ms !important;
+  }
+}

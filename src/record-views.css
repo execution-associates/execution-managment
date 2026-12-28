@@ -8,9 +8,9 @@
 .record-views :is(button, select, input:not([type='checkbox']), textarea) {
   min-height: 2.75rem;
   max-width: 100%;
-  padding: 0.4rem 0.7rem;
+  padding: 0.45rem 0.9rem;
   border: 1px solid var(--control-line);
-  border-radius: 0.5rem;
+  border-radius: var(--radius-s);
   background: var(--paper);
   color: var(--ink);
 }
@@ -55,9 +55,9 @@
 }
 
 .record-views-toolbar {
-  padding: 0.75rem;
+  padding: 1rem;
   border: 1px solid var(--line);
-  border-radius: 0.75rem;
+  border-radius: var(--radius-m);
   background: var(--wash);
 }
 
@@ -72,9 +72,9 @@
 
 .record-views-customize {
   border: 1px solid var(--line);
-  border-radius: 0.75rem;
+  border-radius: var(--radius-m);
   background: var(--paper);
-  padding: 0.25rem 0.75rem;
+  padding: 0.25rem 1rem;
 }
 
 .record-views summary {
@@ -97,16 +97,16 @@
 
 .record-views fieldset {
   margin: 0;
-  padding: 0.65rem;
+  padding: 0.75rem 1rem 1rem;
   border: 1px solid var(--line);
-  border-radius: 0.5rem;
+  border-radius: 0.75rem;
 }
 
 .record-views-customize > fieldset {
   margin-block: 0.75rem;
 }
 .record-views legend {
-  padding-inline: 0.3rem;
+  padding-inline: 0.4rem;
   font-weight: 650;
 }
 .record-views fieldset p {
@@ -165,8 +165,8 @@
 .record-views-empty,
 .record-views-totals {
   margin: 0;
-  padding: 0.65rem 0.75rem;
-  border-radius: 0.5rem;
+  padding: 0.8rem 1rem;
+  border-radius: 0.75rem;
   background: var(--wash);
   color: var(--muted);
 }
@@ -202,7 +202,7 @@
   background: var(--paper);
 }
 .record-views :is(th, td) {
-  padding: 0.45rem 0.65rem;
+  padding: 0.45rem 1.25rem;
   text-align: start;
   border-bottom: 1px solid var(--line);
   overflow-wrap: anywhere;
@@ -210,8 +210,25 @@
 .record-views thead {
   background: var(--wash);
 }
-.record-views th button {
+/* In a table a button reads as the cell's text until you reach for it. */
+.record-views :is(th button, button.record-views-edit) {
+  margin-inline-start: -0.65rem;
+  padding-inline: 0.65rem;
+  border-color: transparent;
+  background: transparent;
   text-align: start;
+}
+@media (hover: hover) {
+  .record-views :is(th button, button.record-views-edit):hover:not(:disabled) {
+    border-color: var(--accent-line);
+    background: var(--accent-bg);
+  }
+}
+.record-views th button {
+  color: var(--muted);
+}
+.table-card > .record-views {
+  padding: 0 1.25rem 1.25rem;
 }
 .record-views .record-views-group {
   background: var(--wash);
@@ -229,10 +246,10 @@
 }
 .record-views-lane {
   flex: 0 0 clamp(15rem, 34vw, 20rem);
-  padding: 0.65rem;
+  padding: 0.75rem;
   background: var(--wash);
   border: 1px solid var(--line);
-  border-radius: 0.75rem;
+  border-radius: var(--radius-m);
 }
 
 .record-views-lane h3 {

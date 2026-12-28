@@ -22,11 +22,11 @@
   font-size: 0.78rem;
   background: var(--paper);
   border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 8px 10px;
+  border-radius: var(--button-radius);
+  padding: 8px 14px;
 }
 .plan-filters b {
-  margin-left: 4px;
+  margin-left: 6px;
   font-variant-numeric: tabular-nums;
 }
 .plan-filters button[aria-pressed='true'],
@@ -41,9 +41,9 @@
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 12px;
-  border-radius: 9px;
-  padding: 14px;
+  gap: 14px;
+  border-radius: 12px;
+  padding: 16px 18px;
   background: var(--accent-bg);
   border: 1px solid var(--accent-line);
 }
@@ -108,8 +108,8 @@
 }
 .plan-dependencies {
   border: 1px solid var(--line);
-  border-radius: 9px;
-  padding: 12px;
+  border-radius: var(--radius-s);
+  padding: 13px 16px;
   min-width: 0;
   font-size: 0.85rem;
 }
@@ -147,29 +147,37 @@
 @media (max-width: 650px) {
   .work-project-list {
     display: flex;
+    gap: 4px;
     overflow-x: auto;
     scroll-snap-type: x proximity;
+  }
+  .work-project-option + .work-project-option {
+    margin-top: 0;
   }
   .work-project-option {
     flex: 0 0 min(86%, 270px);
     scroll-snap-align: start;
   }
   .plan-filters button {
-    padding: 7px 8px;
+    padding: 7px 12px;
   }
   .plan-next {
-    padding: 10px;
-    gap: 7px;
+    padding: 14px;
+    gap: 10px;
   }
   .work-project-detail .work-panel-head {
-    padding-inline: 12px;
+    padding-inline: 16px;
     gap: 5px;
     flex-wrap: wrap;
   }
+  .work-project-detail .work-panel-body,
+  .work-project-summary {
+    padding-inline: 16px;
+  }
   .work-task {
-    gap: 4px;
+    gap: 6px;
   }
   .work-task > .work-inline {
-    gap: 2px;
+    gap: 6px;
   }
 }

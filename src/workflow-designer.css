@@ -200,6 +200,10 @@
   border-color: color-mix(in srgb, var(--success) 55%, transparent);
 }
 
+.wd-condition > .field + .wd-pair {
+  margin-top: 0.75rem;
+}
+
 .wd-condition-head {
   display: flex;
   align-items: center;

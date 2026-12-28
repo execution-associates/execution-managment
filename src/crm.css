@@ -7,7 +7,7 @@
 }
 .tag-chip {
   display: inline-block;
-  padding: 1px 8px;
+  padding: 1px 10px;
   border-radius: 999px;
   border: 1px solid var(--accent-line);
   background: var(--accent-bg);
@@ -41,10 +41,10 @@
   align-items: center;
   gap: 8px;
   max-width: 420px;
-  margin: -6px 0 16px;
-  padding: 0 12px;
+  margin: 0 0 18px;
+  padding: 0 14px;
   border: 1px solid var(--control-line);
-  border-radius: 10px;
+  border-radius: var(--radius-s);
   color: var(--muted);
 }
 .crm-search input[type='search'] {
@@ -53,6 +53,7 @@
   border: none;
   background: none;
   box-shadow: none;
+  padding-inline: 0;
 }
 .contact-select {
   display: grid;
@@ -77,9 +78,9 @@
   gap: 8px;
   min-width: 0;
   margin: 0;
-  padding: 10px 12px 12px;
+  padding: 12px 16px 16px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-s);
 }
 .custom-fields legend {
   padding: 0 6px;
@@ -88,7 +89,7 @@
 }
 .custom-field {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) 32px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) 36px;
   align-items: center;
   gap: 8px;
 }
@@ -118,7 +119,7 @@
   display: grid;
   grid-template-columns: 28px minmax(0, 1fr);
   gap: 10px;
-  padding: 8px 4px;
+  padding: 10px 4px;
   border-bottom: 1px solid var(--line);
 }
 .timeline-item:last-child {
@@ -166,7 +167,7 @@
 }
 @media (max-width: 640px) {
   .custom-field {
-    grid-template-columns: minmax(0, 1fr) 32px;
+    grid-template-columns: minmax(0, 1fr) 36px;
   }
   .custom-field input:nth-child(2) {
     grid-column: 1;

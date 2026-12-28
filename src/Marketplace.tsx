@@ -343,7 +343,7 @@ export default function Marketplace({
                 </div>
               )
             ) : (
-              <div>
+              <div className="launch-options">
                 {active.target === 'reports' && (
                   <p>
                     Optional for this administrator on this browser. Chart definitions and active external
