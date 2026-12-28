@@ -14,7 +14,9 @@ Select **Organize contacts** to add tags or an imported list to every new record
 
 Start with **Plan with AI** or **Copy prompt for MCP**. An assistant with the Integration setup tool can request `integration_setup` with `provider: "import"`, an optional `entity` of `contacts` or `deals`, and up to 150 unique column names in `columns`. It gets numbered mapping suggestions, review flags and transfer guidance. The tool has no source credentials and cannot read another CRM automatically. Let the assistant use an authorized source connection or supply headers only. Review and approve batches in the CRM.
 
-Choose **Another CRM** for a CSV migration with linked deals or pipelines. Keep using the same import path across passes so source IDs match. If you have an internal tool or a custom API, use the [local export guide](custom-import.md). For direct connections, see [HubSpot and GoHighLevel](import-sources.md).
+**Moving from Salesforce?** [Ask your assistant to handle the transfer](salesforce.md). It can use an explicitly granted personal MCP connection, launch a private desktop transfer using existing local credentials or walk you through the CRM form. Review the fields, stages and sample before approving. The desktop route keeps your Salesforce credentials on your computer.
+
+Choose **Another CRM** for a CSV migration with linked deals or pipelines. Keep using the same import path across passes so source IDs match. If you have an internal tool or a custom API, use the [local export guide](custom-import.md). For direct connections, see [Salesforce, HubSpot, GoHighLevel and Twenty](import-sources.md).
 
 Back up the destination first. Import a small sample, check matches, then run the full export with the same source label. Each saved batch is committed independently. Pausing stops future batches and keeps work already saved. There is no automatic rollback of completed batches.
 
@@ -54,8 +56,8 @@ Rules shown before confirmation:
 
 ## Steps
 
-1. **Source.** Pick GoHighLevel, HubSpot, Salesforce or another CRM (with an optional source label),
-   CSV or API (API only for GoHighLevel and HubSpot), and contacts and/or deals.
+1. **Source.** Pick GoHighLevel, HubSpot, Salesforce, Twenty or another CRM (with an optional source label),
+   CSV or API (API for GoHighLevel, HubSpot, Salesforce and Twenty), and contacts and/or deals.
 2. **Plan.** Optional cutover choices, workarounds and goals. **Guide me with AI** calls `ask(prompt)`;
    **Copy prompt for another chat** copies the same text for an external assistant. Export steps (CSV)
    or read-only key instructions (API) are shown for the chosen system.
@@ -77,7 +79,7 @@ An MCP client can call `integration_setup` with `provider` set to `import` to ge
 ## AI planning privacy
 
 `buildGuidePrompt` only includes the CRM name, the chosen method and entities, CSV column names (or API
-field names), pipeline and stage labels, and the workflow and goal text the admin typed. It never
+field names), optionally selected Salesforce report names, pipeline and stage labels, and the workflow and goal text the admin typed. It never
 includes record values or keys, and it tells the assistant not to ask for them. The Plan step warns
 the admin not to paste customer details into the free-text boxes.
 
@@ -109,7 +111,7 @@ mapped; deals need a title column. Missing source IDs or stage columns produce w
 
 Over the API, rows arrive with canonical keys already. Contact extras become custom fields when
 **Keep other fields as custom fields** is on, except bookkeeping fields (`firstName`, `lastName`,
-`ownerId`, timestamps, `timezone`, pipeline/stage IDs). Deal extras are not imported.
+`ownerId`, timestamps, `timezone`, pipeline/stage IDs). Salesforce opportunity custom fields can be added to notes. Other deal extras are skipped.
 
 ## Matching
 
@@ -144,7 +146,7 @@ request is:
 ```
 
 Batches hold at most 200 rows and stay under 480 KB of JSON (the backend limit is 600,000 bytes), with room
-reserved for `pipelines` on the first deal batch. `source` is `highlevel`, `hubspot` or `salesforce`
+reserved for `pipelines` on the first deal batch. `source` is `highlevel`, `hubspot`, `twenty` or `salesforce`
 for those systems in both CSV and API modes (so re-importing the same records by either method skips
 them), and `other` or `other:<label-slug>` (max 80 characters) for other CRMs.
 

@@ -1,3 +1,4 @@
+import { keyGuard, type PersonalGrant } from './member-mcp'
 import type { Contact, Deal, Workspace } from '../src/model'
 import { validateWorkspace } from './access'
 import { digest, HttpError, isObject, json, readJsonObject } from './http'
@@ -76,6 +77,21 @@ export async function importRoute(request: Request, env: Env, auth: AuthContext)
     throw new HttpError(403, 'Only administrators can import records.')
   if (request.method !== 'POST') throw new HttpError(405, 'Use POST.')
   const input = await readJsonObject(request, 600000)
+  return processImport(env, auth, input)
+}
+
+export async function processImport(env: Env, auth: AuthContext | PersonalGrant, input: Row) {
+  const grant = 'grants' in auth ? auth : undefined
+  if (
+    !auth.member.active ||
+    auth.member.role !== 'admin' ||
+    (grant && (!grant.grants.includes('import_salesforce') || input.source !== 'salesforce'))
+  )
+    throw new HttpError(403, 'Import permission required.')
+  const sessionHash = 'sessionHash' in auth ? auth.sessionHash : undefined
+  const agent = grant
+    ? { id: auth.member.id, source: grant.oauth ? ('oauth' as const) : ('key' as const) }
+    : undefined
   const { entity, runId, batch } = input
   const source = key(input.source)
   if (
@@ -268,12 +284,13 @@ export async function importRoute(request: Request, env: Env, auth: AuthContext)
   // Imported rows bypass event generation, even when an existing workspace has live rules.
   // The same optimistic write guards the records, source links, stages and receipt.
   const saved = await writeWorkspace(env, auth.state, next, {
-    sessionHash: auth.sessionHash,
+    sessionHash,
+    condition: grant && keyGuard(grant),
     writes: (writeId) => [
       insertRows(env, entity, added, now, writeId),
       ...(added.length
         ? [
-            recordAuditWrite(env, entity, 'created', added, now, writeId, auth.sessionHash),
+            recordAuditWrite(env, entity, 'created', added, now, writeId, sessionHash, undefined, agent),
             recordAuditPrune(env, now, writeId),
           ]
         : []),

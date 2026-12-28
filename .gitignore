@@ -5,6 +5,7 @@ build/
 .cloudflare/
 .dev.vars*
 .env*
+env.local
 !.env.example
 data/
 *.sqlite*

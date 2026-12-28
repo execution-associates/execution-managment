@@ -1,3 +1,4 @@
+import { salesforceTool } from './salesforce-tool'
 import { importGuide } from './import-guide'
 import { planProblem, projectBrief } from '../src/project-health'
 import { financeRole, financeSummary } from './finance'
@@ -43,6 +44,7 @@ export async function runPersonalTool(
 ) {
   const { member, state } = grant
   if (!grant.grants.includes(name)) throw missing()
+  if (name === 'import_salesforce') return salesforceTool(env,grant,args,origin)
   if (name === 'dashboard_schema' || name === 'preview_dashboard' || name === 'draft_dashboard')
     return runDashboardTool(env, grant, name, args)
   const ws = state.workspace

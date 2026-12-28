@@ -117,7 +117,7 @@ it('rejects non-admins, cross-origin calls, other methods and malformed bodies b
  expect((await failure(post({action:'status',source:'hubspot'},{headers:{Origin:'https://evil.example'}}))).status).toBe(403)
  expect((await failure(post({},{method:'GET'}))).status).toBe(405)
  expect((await failure(post({action:'status',source:'hubspot'},{path:'/api/import/other'}))).status).toBe(404)
- expect((await failure(post({action:'status',source:'salesforce'}))).status).toBe(400)
+ expect((await failure(post({action:'status',source:'unsupported'}))).status).toBe(400)
  expect((await failure(post({action:'delete',source:'hubspot'}))).status).toBe(400)
  expect((await failure(importSourceRoute(new Request(origin+'/api/import/source',{method:'POST',body:'x'}),env,admin))).status).toBe(415)
  expect(calls).toHaveLength(0)

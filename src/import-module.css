@@ -377,7 +377,21 @@
   gap: 12px;
   align-items: end;
 }
+.imp-connect.imp-salesforce {
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+}
+.imp-salesforce .btn {
+  justify-self: start;
+  max-width: 100%;
+  white-space: normal;
+}
+.imp-salesforce summary {
+  cursor: pointer;
+  font-weight: 600;
+}
 .imp-connected {
+  overflow-wrap: anywhere;
   display: flex;
   align-items: center;
   justify-content: space-between;

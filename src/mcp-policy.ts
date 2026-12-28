@@ -113,6 +113,13 @@ export const permissions = {
   draft_workflows: define('Automations', 'Write', 'Create paused email rules', 'Workflows'),
   list_social_posts: define('Social', 'Read', 'Post captions and schedule', 'Social'),
   draft_social_post: define('Social', 'Write', 'Save unscheduled captions', 'Social'),
+  import_salesforce: define(
+    'Integrations',
+    'Write',
+    'Import Salesforce records and stages after preview',
+    undefined,
+    true,
+  ),
   integration_setup: define('Integrations', 'Read', 'Setup instructions and required field names only'),
   read_website: define('Website', 'Read', 'Read page drafts and revisions'),
   draft_landing_page: define('Website', 'Write', 'Create unpublished landing pages'),
@@ -157,6 +164,7 @@ export function roleTools(member: Member, roles: CustomRole[] = []) {
     if (
       isCollectionTool(key) ||
       isPlaybookTool(key) ||
+      key === 'import_salesforce' ||
       key === 'dashboard_schema' ||
       key === 'preview_dashboard' ||
       key === 'draft_dashboard'
