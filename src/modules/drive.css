@@ -12,7 +12,7 @@
 }
 .drive-nav {
   display: grid;
-  gap: 2px;
+  gap: 4px;
   position: sticky;
   top: 12px;
 }

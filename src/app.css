@@ -42,6 +42,10 @@
   font-family: 'Geist Variable', Arial, sans-serif;
   color: var(--ink);
   background: var(--ground), var(--canvas);
+  /* One height for buttons and fields, and a smaller one for compact and icon buttons.
+     A row that mixes the two sets --control-s to --control. */
+  --control: 40px;
+  --control-s: 36px;
   --serif: 'Newsreader Variable', Georgia, serif;
   --mono: 'Geist Mono Variable', monospace;
   font-synthesis: none;
@@ -145,9 +149,13 @@ select {
   background-color: var(--paper);
   border: 1px solid var(--field-line);
   border-radius: var(--radius-s);
-  padding: 10px 14px;
+  padding: 9px 14px;
   min-width: 0;
   font-size: 14px;
+  line-height: 20px;
+}
+textarea {
+  padding-block: 10px;
   line-height: 1.45;
 }
 input::placeholder,
@@ -305,8 +313,8 @@ h3 {
   border-radius: var(--button-radius);
   background: var(--paper);
   color: var(--ink);
-  min-height: 40px;
-  padding: 9px 16px;
+  min-height: var(--control);
+  padding: 8px 16px;
   box-shadow: 0 1px 2px #00000005;
 }
 .btn:hover:not(:disabled),
@@ -329,7 +337,7 @@ h3 {
   padding: 12px 24px;
 }
 .btn.small {
-  min-height: 34px;
+  min-height: var(--control-s);
   padding: 6px 13px;
   font-size: 12px;
   gap: 6px;
@@ -340,8 +348,8 @@ h3 {
   height: 17px;
 }
 .icon-btn {
-  width: 36px;
-  height: 36px;
+  width: var(--control-s);
+  height: var(--control-s);
   flex: none;
   color: var(--muted);
 }
@@ -697,6 +705,7 @@ tr:has(.person):hover {
   border-radius: 11px;
 }
 .stage-editor {
+  --control-s: var(--control);
   display: grid;
   grid-template-columns: 27px minmax(0, 1fr) 116px repeat(3, 32px);
   align-items: center;
@@ -978,7 +987,7 @@ html[data-theme='dark'] .entry-form h2 {
   }
   .stage-editor select,
   .stage-editor input:not([type='color']) {
-    padding: 8px;
+    padding: 9px 8px;
     font-size: 12px;
     --select-end: 22px;
     background-position: right 5px center !important;

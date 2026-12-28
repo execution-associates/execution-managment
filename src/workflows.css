@@ -113,6 +113,11 @@
   white-space: nowrap;
 }
 
+.workflows-page .btn.wf-state {
+  min-height: var(--control-s);
+  padding-inline: 0.95rem;
+}
+
 .workflows-page .wf-state-green {
   color: var(--success);
   background: var(--success-bg);

@@ -31,6 +31,12 @@
   background: var(--paper);
   font: inherit;
 }
+.office-heading :is(input, select),
+.office-formula {
+  min-height: var(--control-s);
+  padding-block: 7px;
+  line-height: 20px;
+}
 .office-heading input {
   flex: 1;
   font-weight: 600;

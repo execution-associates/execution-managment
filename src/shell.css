@@ -124,6 +124,10 @@
   max-height: calc(100dvh - var(--header));
   overflow: auto;
 }
+.nav-group {
+  display: grid;
+  gap: 4px;
+}
 .nav-group h3 {
   font: 500 10px var(--mono);
   letter-spacing: 1.4px;
@@ -160,14 +164,15 @@
   margin-top: 8px;
 }
 .top-actions {
+  --control: var(--control-s);
   margin-left: auto;
   gap: 8px;
   flex: none;
 }
 .top-actions .icon-btn,
 .finder {
-  height: 36px;
-  min-width: 36px;
+  height: var(--control);
+  min-width: var(--control);
   justify-content: center;
   color: inherit;
 }
@@ -184,7 +189,7 @@
   margin-left: 8px;
 }
 .top-actions .create {
-  height: 36px;
+  height: var(--control);
   margin: 0 5px;
   gap: 6px;
   padding-inline: 16px 18px;
@@ -202,8 +207,8 @@
   display: flex;
 }
 .account .avatar {
-  width: 35px;
-  height: 35px;
+  width: var(--control);
+  height: var(--control);
   border: 1px solid var(--line);
   background: var(--accent-bg);
   color: var(--gold);
@@ -341,7 +346,7 @@
   flex-direction: column;
   justify-content: center;
   position: relative;
-  min-height: clamp(51px, 6.4dvh, 67px);
+  min-height: clamp(48px, calc(6.4dvh - 4px), 63px);
   gap: 4px;
   font:
     500 11px/1.2 'Geist Variable',
@@ -552,7 +557,7 @@
   .topbar .mobile-menu {
     min-width: 32px;
     width: 32px;
-    height: 33px;
+    height: 32px;
   }
   .account .avatar {
     width: 32px;
