@@ -28,6 +28,17 @@ try {
   await page.route('**/api/assistant', (route) => {
     if (route.request().method() !== 'POST') return route.continue()
     const { siteEdit } = route.request().postDataJSON()
+    if (siteEdit.selection) {
+      assert.equal(siteEdit.selection, 'headline')
+      assert.ok(siteEdit.selectionSize > 0)
+      return route.fulfill({
+        json: {
+          reply: 'Adjusted the heading',
+          text: 'Coastal mornings',
+          changes: { visual: { styles: { headline: { fontSize: 52 } } } },
+        },
+      })
+    }
     assert.equal(siteEdit.target, 'Hero')
     assert.equal(siteEdit.slug, '')
     assert.equal(siteEdit.copy.heroColor, '#ff0000')
@@ -56,6 +67,21 @@ try {
     if (width === 375) await click('Undo edit')
   }
   assert.equal(invoked, 2)
+  await click('Design')
+  const frame = page.frameLocator('iframe[title="Website draft preview"]')
+  await frame.locator('h1[contenteditable]').click()
+  await click('Ask AI')
+  await page.getByLabel('Describe a website change').fill('Make this 52 pixels and call it Coastal mornings')
+  await click('Update preview')
+  await page.getByText(/Preview updated.*headline/).waitFor()
+  await frame
+    .locator('h1')
+    .filter({ hasText: 'Coastal mornings' })
+    .evaluate((el) => {
+      if (getComputedStyle(el).fontSize !== '52px') throw Error('Missing selected style')
+    })
+  await click('Undo edit')
+  await frame.locator('h1').filter({ hasText: 'Blue Bay' }).waitFor()
   let committed = false
   await page.route('**/api/website/github', async (route) => {
     const req = route.request()

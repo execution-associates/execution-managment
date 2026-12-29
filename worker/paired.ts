@@ -52,6 +52,7 @@ export async function pairedChat(
       throw new HttpError(403, 'This request requires an administrator.')
     const kind = client && draftFormat(body.kind) ? body.kind : undefined
     const page = client && !kind ? sitePrompt(body.siteEdit) : undefined
+    const selection = page ? (body.siteEdit as { selection?: string }).selection : undefined
     const history =
       client && !kind && Array.isArray(body.history)
         ? body.history.slice(-8).map((item) => ({
@@ -67,7 +68,7 @@ export async function pairedChat(
         session,
         hash,
         id,
-        JSON.stringify({ section, question, history, page, kind, personal: !!client }),
+        JSON.stringify({ section, question, history, page, selection, kind, personal: !!client }),
         Date.now() + ttl,
       )
       .run()
@@ -82,7 +83,7 @@ export async function pairedChat(
     .first<{ answer: string | null; prompt: string }>()
   if (!row) throw new HttpError(410, 'Request expired or replaced. Send a new message.')
   if (!row.answer) return json({ waiting: true })
-  const kind = JSON.parse(row.prompt).kind
+  const { kind, editedPage, selection } = JSON.parse(row.prompt)
   if (draftFormat(kind)) {
     try {
       return json({ answer: parseDraft(kind, row.answer) })
@@ -95,8 +96,8 @@ export async function pairedChat(
   }
   try {
     return json({
-      answer: JSON.parse(row.prompt).editedPage
-        ? parsePageAnswer(row.answer)
+      answer: editedPage
+        ? parsePageAnswer(row.answer, { selection })
         : agentSuggestion(row.answer, auth.state.workspace, auth.member),
     })
   } catch {
@@ -146,7 +147,7 @@ export async function studioTurn(
     if (draftFormat(kind)) {
       // CLI failures return a reply object. End that turn so the browser can offer an immediate retry.
       if (typeof JSON.parse(answer).reply !== 'string') parseDraft(kind, answer)
-    } else if (page) parsePageAnswer(answer)
+    } else if (page) parsePageAnswer(answer, prompt)
     else agentSuggestion(answer, workspace, actor)
   } catch {
     throw new HttpError(400, 'Invalid answer. Use the requested JSON format and valid fields.')
@@ -157,7 +158,11 @@ export async function studioTurn(
   )
     .bind(
       answer,
-      kind ? JSON.stringify({ kind }) : page ? '{"editedPage":true}' : '{}',
+      kind
+        ? JSON.stringify({ kind })
+        : page
+          ? JSON.stringify({ editedPage: true, selection: prompt.selection })
+          : '{}',
       hash,
       row.turn_id,
       Date.now(),

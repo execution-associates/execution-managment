@@ -15,7 +15,7 @@ export type PageChoice = {
       'company' | 'headline' | 'introduction' | 'about' | 'services' | 'action' | 'heroColor' | 'sections'
     >
   >
-  tab?: 'Content' | 'Bookings' | 'Domains' | 'Lead routing' | 'Edit with AI' | 'GitHub'
+  tab?: 'Content' | 'Design' | 'Bookings' | 'Domains' | 'Lead routing' | 'Edit with AI' | 'GitHub'
 }
 interface Listing {
   home: string
@@ -392,6 +392,9 @@ export default function WebsiteHome({
             <button onClick={() => edit({ slug: '' })}>
               <Globe2 size={17} /> Homepage <ArrowUpRight size={15} />
             </button>
+            <button className="btn small" onClick={() => edit({ slug: '', tab: 'Design' })}>
+              Edit visually
+            </button>
             <button className="btn small" onClick={() => edit({ slug: '', tab: 'Edit with AI' })}>
               Edit with AI
             </button>
@@ -409,6 +412,9 @@ export default function WebsiteHome({
                   </small>
                 </span>
                 <ArrowUpRight size={15} />
+              </button>
+              <button className="btn small" onClick={() => edit({ slug: p.id, tab: 'Design' })}>
+                Edit visually
               </button>
               <button className="btn small" onClick={() => edit({ slug: p.id, tab: 'Edit with AI' })}>
                 Edit with AI

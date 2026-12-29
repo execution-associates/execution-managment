@@ -48,7 +48,7 @@ export async function cloudPilot(env) {
     try {
       const url = new URL(req.url, env.PUBLIC_URL)
       if (url.origin !== env.PUBLIC_URL) throw Error('Unexpected host')
-      if (url.pathname.startsWith('/api/') || url.pathname === '/mcp') {
+      if (url.pathname.startsWith('/api/') || url.pathname === '/mcp' || url.pathname === '/site') {
         const response = await mf.dispatchFetch(url.href, {
           method: req.method,
           headers: req.headers,

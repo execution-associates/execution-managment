@@ -1,0 +1,4 @@
+interface:
+  display_name: "Edit Site Visually"
+  short_description: "Add admin-only visual editing to a website"
+  default_prompt: "Use $edit-site-visually to make this site editable in place for signed-in administrators."

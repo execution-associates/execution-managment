@@ -3,12 +3,16 @@ import { Sparkles, Undo2 } from 'lucide-react'
 import { api, Field } from './ui'
 import { gateways, type ChatTurn, type Gateway } from './assistant'
 import { hostedDemo, type Connection, type LiveClient } from './AIConnections'
-import { pageCopy, targets, type PageAnswer } from './site-edit'
+import { sameReviewValue } from './assistant-review'
+import { applyPageAnswer, pageCopy, targets, type PageAnswer } from './site-edit'
 import type { WebsiteDraft } from './website-template'
 
 const labels = { ...gateways, codex: 'Codex CLI', claude: 'Claude Code' }
 type Props = {
   draft: WebsiteDraft
+  selection?: string
+  selectionSize?: number
+  clearSelection?: () => void
   page: string
   member: string
   demo: boolean
@@ -19,6 +23,9 @@ type Props = {
 }
 export default function SiteAssistant({
   draft,
+  selection,
+  selectionSize,
+  clearSelection,
   page,
   member,
   demo,
@@ -32,7 +39,14 @@ export default function SiteAssistant({
   const [provider, choose] = useState<Connection>()
   const [message, write] = useState('')
   const [history, update] = useState<ChatTurn[]>([])
-  const [undo, remember] = useState<WebsiteDraft>()
+  const [undo, remember] = useState<{ before: WebsiteDraft; after: WebsiteDraft }>()
+  const latest = useRef({ draft, page, selection })
+  latest.current = { draft, page, selection }
+  useEffect(() => {
+    update([])
+    fail('')
+    report('')
+  }, [page, selection])
   const [status, report] = useState('')
   const [pending, busy] = useState(false)
   const [error, fail] = useState('')
@@ -73,7 +87,11 @@ export default function SiteAssistant({
   async function ask() {
     if (!provider || pending || !message.trim()) return
     const question = message.trim()
-    const context = { message: question, history, siteEdit: { slug: page, target, copy: pageCopy(draft) } }
+    const context = {
+      message: question,
+      history,
+      siteEdit: { slug: page, target, selection, selectionSize, copy: pageCopy(draft) },
+    }
     let stopped = false
     let turn = ''
     const controller = new AbortController()
@@ -112,6 +130,13 @@ export default function SiteAssistant({
           throw Error('No reply in two minutes. Check that the CLI runner is still open.')
       } else result = await api<PageAnswer>('assistant', { provider, ...context }, 'POST', controller.signal)
       if (stopped || !active.current || !result) return
+      if (
+        page !== latest.current.page ||
+        selection !== latest.current.selection ||
+        !sameReviewValue(draft, latest.current.draft)
+      )
+        throw Error('The page or selection changed. Review the current preview and ask again.')
+      const next = applyPageAnswer(draft, result, selection)
       update(
         [
           ...history,
@@ -120,11 +145,13 @@ export default function SiteAssistant({
         ].slice(-8),
       )
       write('')
-      if (result.changes) {
-        remember(draft)
-        change({ ...draft, ...result.changes })
+      if (!sameReviewValue(draft, next)) {
+        remember({ before: draft, after: next })
+        change(next)
         report(
-          'Preview updated · ' + Object.keys(result.changes).join(', ') + '. Review it before publishing.',
+          'Preview updated \u00b7 ' +
+            (selection ?? Object.keys(result.changes ?? {}).join(', ')) +
+            '. Review it before publishing.',
         )
       } else report('')
     } catch (e) {
@@ -177,15 +204,35 @@ export default function SiteAssistant({
               {provider ? 'Manage AI' : 'Connect AI'}
             </button>
           </div>
+          {selection && (
+            <div className="actions">
+              <strong>Selected · {selection}</strong>
+              {clearSelection && (
+                <button
+                  className="btn small"
+                  type="button"
+                  disabled={pending}
+                  onClick={() => {
+                    focus(targets[0])
+                    clearSelection()
+                  }}
+                >
+                  Whole page
+                </button>
+              )}
+            </div>
+          )}
           {provider && (
             <>
-              <Field label="What does “this” refer to?">
-                <select value={target} disabled={pending} onChange={(e) => focus(e.target.value)}>
-                  {targets.map((t) => (
-                    <option key={t}>{t}</option>
-                  ))}
-                </select>
-              </Field>
+              {!selection && (
+                <Field label="What does “this” refer to?">
+                  <select value={target} disabled={pending} onChange={(e) => focus(e.target.value)}>
+                    {targets.map((t) => (
+                      <option key={t}>{t}</option>
+                    ))}
+                  </select>
+                </Field>
+              )}
               {history.length > 0 && (
                 <div className="site-conversation">
                   {history.slice(-2).map((t) => (
@@ -220,12 +267,12 @@ export default function SiteAssistant({
                     Cancel request
                   </button>
                 )}
-                {undo && (
+                {undo && sameReviewValue(draft, undo.after) && (
                   <button
                     className="btn small"
                     disabled={pending}
                     onClick={() => {
-                      change(undo)
+                      change(undo.before)
                       remember(undefined)
                       report('Last edit undone.')
                     }}

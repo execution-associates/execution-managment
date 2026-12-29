@@ -1,3 +1,8 @@
+import SiteCanvas, { type Sample } from './SiteCanvas'
+import SiteInspector from './SiteInspector'
+import { useDraftHistory, removeItem, moveBlock } from './site-design'
+import { visualOrder } from './site-visual'
+import { Redo2, Undo2, Eye, MousePointer2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import {
   CalendarDays,
@@ -24,7 +29,7 @@ import './website-builder.css'
 import SiteAssistant from './SiteAssistant'
 import SiteGitHub from './SiteGitHub'
 
-const tabs = ['Content', 'Edit with AI', 'GitHub', 'Lead routing', 'Bookings', 'Domains'] as const
+const tabs = ['Content', 'Design', 'Edit with AI', 'GitHub', 'Lead routing', 'Bookings', 'Domains'] as const
 type Tab = (typeof tabs)[number]
 const dateTime = (time: string, timeZone: string) =>
   new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone }).format(
@@ -111,7 +116,22 @@ export default function SiteBuilder({
   const suffix = page ? '?page=' + encodeURIComponent(page) : ''
   const dialog = useRef<HTMLDialogElement>(null)
   const initial = useRef(defaultWebsite(data.company, me.id))
-  const [draft, setDraft] = useState(() => ({ ...initial.current, ...suggestedCopy }))
+  const {
+    draft,
+    edit: setDraft,
+    replace,
+    undo,
+    redo,
+  } = useDraftHistory({ ...initial.current, ...suggestedCopy })
+  const [selected, select] = useState('')
+  const [sample, setSample] = useState<Sample>()
+  const [jump, setJump] = useState(0)
+  const [previewOnly, preview] = useState(false)
+  function pick(id: string, scroll = false) {
+    select(id)
+    if (scroll) setJump((n) => n + 1)
+    if (tab !== 'Edit with AI' || id === 'privacy') setTab('Design')
+  }
   const [settings, setSettings] = useState<WebsiteSettings | null>(null)
   const [domain, setDomain] = useState('')
   const [subdomain, setSubdomain] = useState('crm')
@@ -144,7 +164,8 @@ export default function SiteBuilder({
           if (crmHost.endsWith('.' + siteHost)) setSubdomain(crmHost.slice(0, -siteHost.length - 1))
         } else if (crmHost.startsWith('crm.') && !crmHost.endsWith('.workers.dev'))
           setDomain(crmHost.slice(4))
-        setDraft({ ...(result.draft ?? initial.current), ...suggestedCopy })
+        replace({ ...(result.draft ?? initial.current), ...suggestedCopy }, true)
+        select('')
         setError('')
       })
       .catch((error: Error) => {
@@ -159,7 +180,7 @@ export default function SiteBuilder({
   }, [demo, reload, suggestedCopy, suffix])
 
   const update = <Key extends keyof WebsiteDraft>(key: Key, value: WebsiteDraft[Key]) =>
-    setDraft((previous) => ({ ...previous, [key]: value }))
+    setDraft((previous) => ({ ...previous, [key]: value }), typeof value === 'string' ? key : undefined)
   const changeService = (index: number, key: 'name' | 'description', value: string) =>
     update(
       'services',
@@ -248,7 +269,7 @@ export default function SiteBuilder({
     })
     if (result.revision !== base.revision + 1) throw Error('The page changed. Reload before continuing.')
     setSettings(result)
-    if (action !== 'unpublish' && result.draft) setDraft(result.draft)
+    if (action !== 'unpublish' && result.draft) replace(result.draft)
     publishedNow(action === 'publish')
     notify(
       action === 'publish'
@@ -376,15 +397,38 @@ export default function SiteBuilder({
                 key={item}
                 type="button"
                 aria-current={tab === item ? 'page' : undefined}
-                onClick={() => setTab(item)}
+                onClick={() => {
+                  setTab(item)
+                  if (item === 'Design' || item === 'Edit with AI') preview(false)
+                  if (item === 'Content') select('')
+                }}
               >
                 {item}
               </button>
             ))}
           </nav>
           <div className="website-builder-panel" key={tab}>
+            {tab === 'Design' && (
+              <SiteInspector
+                id={selected || 'hero'}
+                sample={sample}
+                draft={draft}
+                change={setDraft}
+                select={(id) => {
+                  preview(false)
+                  pick(id, true)
+                }}
+                ask={() => {
+                  select(selected || 'hero')
+                  setTab('Edit with AI')
+                }}
+              />
+            )}
             {tab === 'Edit with AI' && (
               <SiteAssistant
+                selection={selected || undefined}
+                selectionSize={selected && sample?.id === selected ? sample.size : undefined}
+                clearSelection={() => select('')}
                 draft={draft}
                 page={page}
                 member={me.id}
@@ -411,6 +455,17 @@ export default function SiteBuilder({
             {tab === 'Content' && (
               <>
                 <section className="website-builder-section">
+                  <button
+                    className="btn small"
+                    type="button"
+                    onClick={() => {
+                      preview(false)
+                      setTab('Design')
+                    }}
+                  >
+                    <MousePointer2 size={15} /> Edit on the page
+                  </button>
+                  <p>Click text in the preview to type. Select a section to move, resize or restyle it.</p>
                   <h3>Business details</h3>
                   <Field label="Company name">
                     <input
@@ -440,12 +495,7 @@ export default function SiteBuilder({
                           type="button"
                           className="icon-btn"
                           aria-label={`Remove service ${index + 1}`}
-                          onClick={() =>
-                            update(
-                              'services',
-                              draft.services.filter((_, i) => i !== index),
-                            )
-                          }
+                          onClick={() => setDraft(removeItem(draft, 'services', index))}
                         >
                           <Trash2 size={15} />
                         </button>
@@ -540,63 +590,63 @@ export default function SiteBuilder({
                 </section>
                 <section className="website-builder-section">
                   <h3>Custom sections</h3>
-                  {draft.sections?.map((block, index) => (
-                    <div key={index} className="studio-box">
-                      <Field label="Section heading">
-                        <input
-                          maxLength={100}
-                          value={block.heading}
-                          onChange={(e) =>
-                            update(
-                              'sections',
-                              draft.sections?.map((s, i) =>
-                                i === index ? { ...s, heading: e.target.value } : s,
-                              ),
-                            )
-                          }
-                        />
-                      </Field>
-                      <Field label="Section text">
-                        <textarea
-                          maxLength={1600}
-                          value={block.body}
-                          onChange={(e) =>
-                            update(
-                              'sections',
-                              draft.sections?.map((s, i) =>
-                                i === index ? { ...s, body: e.target.value } : s,
-                              ),
-                            )
-                          }
-                        />
-                      </Field>
-                      <div className="actions">
-                        <button
-                          className="btn small"
-                          disabled={index === 0}
-                          onClick={() => {
-                            const a = [...draft.sections!]
-                            a.splice(index, 1)
-                            a.splice(index - 1, 0, block)
-                            update('sections', a)
-                          }}
-                        >
-                          Move up
-                        </button>
-                        <button
-                          className="btn small"
-                          onClick={() =>
-                            update(
-                              'sections',
-                              draft.sections?.filter((_, i) => i !== index),
-                            )
-                          }
-                        >
-                          Remove section
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                  {visualOrder(draft)
+                    .filter((id) => id.startsWith('section.'))
+                    .map((id) => Number(id.slice(8)))
+                    .map((index) => {
+                      const block = draft.sections![index]
+                      return (
+                        <div key={index} className="studio-box">
+                          <Field label="Section heading">
+                            <input
+                              maxLength={100}
+                              value={block.heading}
+                              onChange={(e) =>
+                                update(
+                                  'sections',
+                                  draft.sections?.map((s, i) =>
+                                    i === index ? { ...s, heading: e.target.value } : s,
+                                  ),
+                                )
+                              }
+                            />
+                          </Field>
+                          <Field label="Section text">
+                            <textarea
+                              maxLength={1600}
+                              value={block.body}
+                              onChange={(e) =>
+                                update(
+                                  'sections',
+                                  draft.sections?.map((s, i) =>
+                                    i === index ? { ...s, body: e.target.value } : s,
+                                  ),
+                                )
+                              }
+                            />
+                          </Field>
+                          <div className="actions">
+                            <button
+                              className="btn small"
+                              disabled={visualOrder(draft).indexOf('section.' + index) <= 0}
+                              onClick={() => {
+                                const order = visualOrder(draft)
+                                const id = 'section.' + index
+                                setDraft(moveBlock(draft, id, order.indexOf(id) - 1))
+                              }}
+                            >
+                              Move up
+                            </button>
+                            <button
+                              className="btn small"
+                              onClick={() => setDraft(removeItem(draft, 'sections', index))}
+                            >
+                              Remove section
+                            </button>
+                          </div>
+                        </div>
+                      )
+                    })}
                   <button
                     className="btn small"
                     disabled={(draft.sections?.length ?? 0) >= 8}
@@ -971,10 +1021,52 @@ export default function SiteBuilder({
         </div>
         <section className="website-builder-preview" aria-label="Live preview">
           <header>
-            <span>
-              <Globe size={15} /> Page preview
-            </span>
-            <div aria-label="Preview width">
+            <button
+              type="button"
+              aria-pressed={!previewOnly}
+              disabled={locked}
+              onClick={() => preview(!previewOnly)}
+              title={previewOnly ? 'Return to editing' : 'View without editing controls'}
+            >
+              {previewOnly ? (
+                <>
+                  <MousePointer2 size={15} />
+                  Edit page
+                </>
+              ) : (
+                <>
+                  <Eye size={15} />
+                  Preview
+                </>
+              )}
+            </button>
+            <div className="design-tools" aria-label="Page controls">
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Undo page change"
+                title="Undo"
+                disabled={!undo || locked}
+                onClick={() => {
+                  undo?.()
+                  select('')
+                }}
+              >
+                <Undo2 size={16} />
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="Redo page change"
+                title="Redo"
+                disabled={!redo || locked}
+                onClick={() => {
+                  redo?.()
+                  select('')
+                }}
+              >
+                <Redo2 size={16} />
+              </button>
               <button
                 type="button"
                 className="icon-btn"
@@ -996,7 +1088,19 @@ export default function SiteBuilder({
             </div>
           </header>
           <div className="website-preview-canvas" data-viewport={viewport}>
-            <iframe title="Website draft preview" srcDoc={renderWebsite(draft)} sandbox="" />
+            {previewOnly ? (
+              <iframe title="Website draft preview" srcDoc={renderWebsite(draft)} sandbox="" />
+            ) : (
+              <SiteCanvas
+                draft={draft}
+                change={setDraft}
+                enabled={!busy && !locked}
+                selection={selected || (tab === 'Design' ? 'hero' : '')}
+                sample={setSample}
+                select={pick}
+                jump={jump}
+              />
+            )}
           </div>
         </section>
       </div>

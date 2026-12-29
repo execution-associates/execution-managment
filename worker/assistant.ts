@@ -157,7 +157,9 @@ export async function assistantRoute(
   if (typeof answer !== 'string') throw new HttpError(502, 'The model did not return an answer.')
   try {
     if (kind) return json(parseDraft(kind, answer))
-    return json(page ? parsePageAnswer(answer) : agentSuggestion(answer, auth.state.workspace, member))
+    return json(
+      page ? parsePageAnswer(answer, body.siteEdit) : agentSuggestion(answer, auth.state.workspace, member),
+    )
   } catch (error) {
     if (error instanceof HttpError) throw error
     throw new HttpError(

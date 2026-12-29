@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import worker from './runtime'
 import { openDatabase } from '../vm/storage.mjs'
-import { pageCopy, parsePageAnswer } from '../src/site-edit'
+import { applyPageAnswer, pageCopy, parsePageAnswer } from '../src/site-edit'
 import { defaultWebsite } from '../src/website-template'
 
 const origin = 'https://crm.example.org'
@@ -25,6 +25,11 @@ const draft = {
   heroColor: '#dd0000',
   privacy: 'Private routing note',
   bookings: true,
+  visual: {
+    order: ['contact', 'hero'],
+    labels: { submit: 'Send' },
+    styles: { headline: { color: '#2255ff' } },
+  },
 }
 const siteEdit = { slug: 'summer', target: 'Hero', copy: pageCopy(draft) }
 const changes = { reply: 'Blue hero', changes: { heroColor: '#2255ff' } }
@@ -155,4 +160,92 @@ it('syncs the selected draft, rejects concurrent changes, preserves CRM settings
   expect((await github(read)).status).toBe(409)
   expect((await github({ action: 'disconnect' })).status).toBe(200)
   expect((await github(read)).status).toBe(409)
+})
+
+it('limits API proposals to the clicked text and merges partial styles without replacing siblings', async () => {
+  const selection = 'services.1.name'
+  const services = [
+    { name: 'One', description: 'Keep' },
+    { name: 'Two', description: 'Original' },
+  ]
+  const input = {
+    ...draft,
+    services,
+    visual: {
+      ...draft.visual,
+      styles: { ...draft.visual.styles, [selection]: { align: 'center', width: 65 } },
+    },
+  }
+  const req = {
+    siteEdit: { ...siteEdit, selection, selectionSize: 22.5, copy: pageCopy(input) },
+    provider: 'openrouter',
+    message: 'Make this blue and bigger, call it Growth',
+  }
+  const proposed = {
+    reply: 'Review',
+    text: 'Growth',
+    changes: { visual: { styles: { [selection]: { fontSize: 32, color: '#123456' } } } },
+  }
+  fetch.mockResolvedValueOnce(answer(proposed))
+  const result = await (await api('assistant', req)).json()
+  expect(result).toEqual(proposed)
+  const prompt = JSON.parse(fetch.mock.calls[0][1].body).messages[0].content
+  expect(prompt).toContain(selection)
+  expect(prompt).toContain('"renderedFontSize":22.5')
+  expect(prompt).toContain('"text":"Two"')
+  expect(prompt).not.toMatch(/Private routing note|Original|administrator/)
+  const next = applyPageAnswer(input, result, selection)
+  expect(next.services).toEqual([services[0], { name: 'Growth', description: 'Original' }])
+  expect(next.visual).toEqual({
+    ...input.visual,
+    styles: {
+      ...input.visual.styles,
+      [selection]: { align: 'center', width: 65, fontSize: 32, color: '#123456' },
+    },
+  })
+  expect(services[1].name).toBe('Two')
+  for (const outside of [
+    { services: [] },
+    { visual: { order: ['hero'] } },
+    { visual: { styles: { headline: { fontSize: 44 } } } },
+    { visual: { styles: { [selection]: { fontSize: 9999 } } } },
+  ]) {
+    fetch.mockResolvedValueOnce(answer({ ...proposed, changes: outside }))
+    expect((await api('assistant', req)).status).toBe(422)
+  }
+  expect(
+    (await api('assistant', { ...req, siteEdit: { ...req.siteEdit, selection: 'services.3.name' } })).status,
+  ).toBe(400)
+})
+it('edits a label, preserves adjacent section text and declines private copy changes', () => {
+  const ask = { reply: 'Updated', text: 'Try it' }
+  expect(applyPageAnswer(draft, ask, 'labels.submit').visual.labels).toEqual({ submit: 'Try it' })
+  const copy = { ...draft, sections: [{ heading: 'Pricing', body: 'Before' }] }
+  expect(applyPageAnswer(copy, ask, 'sections.0.body').sections).toEqual([
+    { heading: 'Pricing', body: 'Try it' },
+  ])
+  for (const id of ['privacy', 'services.0.name', 'sections.0.body', 'hero', '__proto__', undefined])
+    expect(() => applyPageAnswer(draft, ask, id)).toThrow()
+})
+it('retains the selected element through the CLI reply and poll', async () => {
+  const client = 'codex'
+  const { key } = await (await api('assistant/client', { action: 'begin', client })).json()
+  const runner = (token, action, data = {}) =>
+    api('studio-runner', { action, client, ...data }, { Authorization: 'Bearer ' + token, Cookie: '' })
+  const { grant } = await (await runner(key, 'connect')).json()
+  const { id } = await (
+    await api('assistant/live', {
+      action: 'ask',
+      client,
+      siteEdit: { ...siteEdit, selection: 'headline' },
+      message: 'Call this Blue',
+    })
+  ).json()
+  expect((await (await runner(grant, 'next')).json()).format).toContain('"selection":"headline"')
+  expect((await runner(grant, 'reply', { turnId: id, answer: JSON.stringify(changes) })).status).toBe(400)
+  const proposal = { reply: 'Try Blue', text: 'Blue' }
+  expect((await runner(grant, 'reply', { turnId: id, answer: JSON.stringify(proposal) })).status).toBe(200)
+  expect((await (await api('assistant/live', { action: 'poll', client, id })).json()).answer).toEqual(
+    proposal,
+  )
 })

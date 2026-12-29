@@ -1,0 +1,220 @@
+﻿.site-inspector {
+  font-size: 0.81rem;
+}
+.site-inspector label,
+.design-colors label,
+.design-copy {
+  display: grid;
+  min-width: 0;
+  gap: 0.35rem;
+  font-weight: 550;
+}
+.design-heading,
+.design-row,
+.design-row [role='group'],
+.design-heading > span,
+.design-heading > button,
+.design-row > button,
+.design-width,
+.design-layers > div,
+.design-layer,
+.website-builder-preview .design-tools {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+}
+.design-heading,
+.design-row {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.design-heading {
+  font-size: 0.94rem;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.design-heading > span {
+  flex: 1;
+}
+.design-heading svg,
+.design-layer svg {
+  flex: none;
+}
+.design-copy textarea {
+  resize: vertical;
+  width: 100%;
+  font-size: 0.91rem;
+  line-height: 1.35;
+}
+.design-row label {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+.design-row .design-units,
+.design-colors span {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  border: 1px solid var(--line);
+  background: var(--canvas);
+  border-radius: var(--radius-s);
+  height: 2.4rem;
+  padding: 0.2rem 0.55rem;
+  font-size: 0.76rem;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.design-units input[type='number'] {
+  width: 3.3rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  height: 2rem;
+  min-height: 0;
+}
+.design-colors {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.75rem;
+}
+.design-colors input[type='color'] {
+  cursor: pointer;
+  width: 1.75rem;
+  min-width: 0;
+  min-height: 0;
+  height: 1.75rem;
+  padding: 0;
+  background: none;
+  border: 0;
+}
+.design-colors input::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+.design-colors input::-webkit-color-swatch {
+  border: 1px solid var(--line);
+  border-radius: 5px;
+}
+.site-inspector .design-width {
+  display: flex;
+  gap: 1rem;
+}
+.design-width input[type='range'] {
+  min-width: 0;
+  flex: 1;
+  accent-color: var(--gold);
+  padding: 0;
+  border: 0;
+}
+.design-width output {
+  min-width: 3.5em;
+  text-align: right;
+}
+.design-layers {
+  display: grid;
+  gap: 4px;
+}
+.design-layers > div {
+  border: 1px solid var(--line);
+  padding: 0.15rem 0.35rem;
+  border-radius: 0.55rem;
+  gap: 2px;
+}
+.design-layers [data-active='true'],
+.site-inspector button[aria-pressed='true'],
+.website-builder-preview button[aria-pressed='true'] {
+  background: var(--accent-bg);
+  color: var(--gold);
+}
+.design-layers [data-over='true'] {
+  outline: 2px solid var(--gold);
+}
+.design-layer {
+  font-weight: 550;
+  flex: 1;
+  padding: 0.38rem;
+  min-height: 2rem;
+  font-size: 0.82rem;
+}
+.design-layer span {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.design-layers [draggable='true'] .design-layer {
+  cursor: grab;
+}
+.site-inspector .icon-btn,
+.website-builder-preview .design-tools .icon-btn {
+  min-width: 2rem;
+  height: 2rem;
+  width: 2rem;
+  padding: 0;
+}
+.website-builder-preview .design-tools {
+  gap: 0.18rem;
+}
+.website-builder-preview .design-tools .icon-btn[aria-pressed='true'] {
+  background: var(--accent-bg);
+  color: var(--gold);
+}
+.website-builder-preview > header {
+  flex-wrap: wrap;
+  height: auto;
+  min-height: 3rem;
+  padding: 0.4rem 0.7rem;
+}
+.website-builder-preview > header > button {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+.website-builder-preview > header > button[aria-pressed='true'] {
+  color: var(--ink);
+  background: transparent;
+}
+.website-builder-preview .design-tools button:disabled {
+  opacity: 0.4;
+}
+@media (max-width: 720px) {
+  .website-builder-preview > header {
+    padding: 0.2rem 0.5rem;
+    gap: 0.2rem;
+    min-height: 2.5rem;
+  }
+  .website-builder-preview .design-tools .icon-btn {
+    width: 1.8rem;
+    min-width: 1.8rem;
+    height: 1.8rem;
+  }
+  .website-builder .website-preview-canvas {
+    padding: 0.25rem;
+  }
+  .website-builder-nav {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-top: 0.25rem;
+  }
+  .website-builder-nav button {
+    flex: none;
+  }
+  .website-builder-section:has(.design-heading) {
+    padding: 0.65rem;
+    gap: 0.5rem;
+  }
+  .website-builder .website-builder-heading {
+    padding: 0.55rem 2.65rem 0.55rem 0.65rem;
+  }
+  .website-builder-actions {
+    gap: 0.25rem;
+  }
+  .website-builder-actions > .btn {
+    font-size: 0.75rem;
+    padding: 0.3rem 0.45rem;
+    min-height: 2rem;
+  }
+}
