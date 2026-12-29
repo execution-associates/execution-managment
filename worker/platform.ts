@@ -70,6 +70,8 @@ export interface Env extends AutomationEnv {
   COMPOSIO_SLACK_CHANNEL_ID?: string
   COMPOSIO_SLACK_TOOL_VERSION?: string
   COMPOSIO_SLACK_USER_ID?: string
+  REFUSELESS_API_KEY?: string
+  REFUSELESS_MODEL?: string
   OPENROUTER_API_KEY?: string
   OPENROUTER_MODEL?: string
   CHEAPERINFERENCE_API_KEY?: string
@@ -90,6 +92,14 @@ export interface AuthContext {
   member: Member
   state: WorkspaceState
   sessionHash: string
+}
+
+export function sessionWriteCondition(auth: AuthContext, now = Date.now()) {
+  return {
+    sql: `EXISTS(SELECT 1 FROM workspace_state WHERE id=1 AND revision=?)
+ AND EXISTS(SELECT 1 FROM member_sessions WHERE token_hash=? AND member_id=? AND revoked_at IS NULL AND expires_at>?)`,
+    params: [auth.state.revision, auth.sessionHash, auth.member.id, new Date(now).toISOString()],
+  }
 }
 
 export async function readWorkspace(env: Env): Promise<WorkspaceState | null> {

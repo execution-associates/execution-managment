@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import {
+  ArrowDown,
+  ArrowUp,
   CalendarDays,
   ExternalLink,
   Globe,
   Monitor,
   Plus,
   Smartphone,
+  Sparkles,
   Trash2,
   WandSparkles,
   X,
@@ -16,12 +19,14 @@ import {
   defaultWebsite,
   renderWebsite,
   websiteLimits,
+  websiteSectionLabels,
+  websiteSectionOrder,
   websiteTemplates,
   type WebsiteDraft,
   type WebsiteSettings,
 } from './website-template'
 import './website-builder.css'
-import SiteAssistant from './SiteAssistant'
+import SiteAssistant, { type SiteConversation } from './SiteAssistant'
 import SiteGitHub from './SiteGitHub'
 
 const tabs = ['Content', 'Edit with AI', 'GitHub', 'Lead routing', 'Bookings', 'Domains'] as const
@@ -119,6 +124,7 @@ export default function SiteBuilder({
   const [viewport, setViewport] = useState<'desktop' | 'mobile'>('desktop')
   const [working, setWorking] = useState(!demo)
   const [locked, lock] = useState(false)
+  const [conversation, updateConversation] = useState<SiteConversation>({ history: [] })
   const [published, publishedNow] = useState(false)
   const [error, setError] = useState('')
   const [askUnpublish, setAskUnpublish] = useState(false)
@@ -145,6 +151,7 @@ export default function SiteBuilder({
         } else if (crmHost.startsWith('crm.') && !crmHost.endsWith('.workers.dev'))
           setDomain(crmHost.slice(4))
         setDraft({ ...(result.draft ?? initial.current), ...suggestedCopy })
+        updateConversation({ history: [] })
         setError('')
       })
       .catch((error: Error) => {
@@ -165,6 +172,12 @@ export default function SiteBuilder({
       'services',
       draft.services.map((service, i) => (i === index ? { ...service, [key]: value } : service)),
     )
+  const sectionOrder = draft.sectionOrder ?? websiteSectionOrder
+  function moveSection(index: number, offset: number) {
+    const next = [...sectionOrder]
+    next.splice(index + offset, 0, ...next.splice(index, 1))
+    update('sectionOrder', next.every((key, i) => key === websiteSectionOrder[i]) ? undefined : next)
+  }
   const savedDraft = settings?.draft ?? initial.current
   const dirty = JSON.stringify(draft) !== JSON.stringify(savedDraft)
   const live = Boolean(settings?.publishedAt)
@@ -247,6 +260,9 @@ export default function SiteBuilder({
       revision: base.revision,
     })
     if (result.revision !== base.revision + 1) throw Error('The page changed. Reload before continuing.')
+    if ((action === 'publish' && !result.publishedAt) || (action === 'unpublish' && result.publishedAt)) {
+      throw Error('The website response did not confirm the publication change. Reload before continuing.')
+    }
     setSettings(result)
     if (action !== 'unpublish' && result.draft) setDraft(result.draft)
     publishedNow(action === 'publish')
@@ -378,6 +394,7 @@ export default function SiteBuilder({
                 aria-current={tab === item ? 'page' : undefined}
                 onClick={() => setTab(item)}
               >
+                {item === 'Edit with AI' && <Sparkles size={14} aria-hidden="true" />}
                 {item}
               </button>
             ))}
@@ -393,6 +410,8 @@ export default function SiteBuilder({
                 connect={connectAI}
                 change={setDraft}
                 lock={lock}
+                conversation={conversation}
+                updateConversation={updateConversation}
               />
             )}
             {tab === 'GitHub' && (
@@ -410,6 +429,32 @@ export default function SiteBuilder({
             )}
             {tab === 'Content' && (
               <>
+                <section className="website-builder-section">
+                  <h3>Page section order</h3>
+                  {sectionOrder.map((key, index) => (
+                    <div className="website-section-order" key={key}>
+                      <span>{websiteSectionLabels[key]}</span>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        aria-label={'Move ' + websiteSectionLabels[key] + ' up'}
+                        disabled={index === 0}
+                        onClick={() => moveSection(index, -1)}
+                      >
+                        <ArrowUp size={16} />
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        aria-label={'Move ' + websiteSectionLabels[key] + ' down'}
+                        disabled={index === sectionOrder.length - 1}
+                        onClick={() => moveSection(index, 1)}
+                      >
+                        <ArrowDown size={16} />
+                      </button>
+                    </div>
+                  ))}
+                </section>
                 <section className="website-builder-section">
                   <h3>Business details</h3>
                   <Field label="Company name">

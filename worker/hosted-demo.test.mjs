@@ -8,8 +8,22 @@ beforeAll(async () => {
   const result = await build({
     stdin: {
       contents: `
- import demo,{DemoRoom} from './hosted-demo/worker.mjs'
- export {DemoRoom}
+ import demo,{DemoRoom as Room} from './hosted-demo/worker.mjs'
+ export class DemoRoom extends Room {
+   async fetch(req) {
+     const upgrade = new URL(req.url).searchParams.has('preStudio')
+     if (upgrade) {
+       this.ctx.storage.sql.exec('DROP TABLE studio_reviews; DROP TABLE studio_agenda')
+       await this.ctx.storage.delete('studioReady')
+     }
+     const response = await super.fetch(req)
+     if (upgrade) {
+       this.ctx.storage.sql.exec('SELECT 1 FROM studio_reviews,studio_agenda LIMIT 0')
+       if(await this.ctx.storage.get('studioReady') !== 2) throw Error('Missing Studio migrations')
+     }
+     return response
+   }
+ }
  export default {fetch(request,env){return demo.fetch(request,{...env,DEMO_PASSWORD:"synthetic-test-only",SESSION_KEY:"00000000000000000000000000000000",ATTEMPTS:{limit:async()=>({success:true})}})}}
  `,
       resolveDir: process.cwd(),
@@ -106,6 +120,10 @@ it('gates the actual workspace, scopes MCP per session and revokes it at logout'
   expect((await get('/api/providers/configure', a, {})).status).toBe(403)
   expect((await get('/api/mail/send', a, {})).status).toBe(403)
   expect((await get('/api/assistant', a, {})).status).toBe(403)
+  expect((await get('/api/assistant/agenda', a, {action:'review'})).status).toBe(403)
+  const upgraded = await get('/api/workspace?preStudio', a)
+  expect(upgraded.status).toBe(200)
+  expect((await upgraded.json()).workspace).toEqual(first.workspace)
   expect((await get('/api/website/github', a, {})).status).toBe(403)
   expect((await get('/api/social/media', a, {})).status).toBe(403)
   expect((await get('/api/voice', a, {})).status).toBe(403)

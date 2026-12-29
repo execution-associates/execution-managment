@@ -17,7 +17,7 @@ const source = [
   "const data={...emptyWorkspace(),tasks:[{id:'1',title:'Follow up',due:'2020-01-03',assigneeId:'demo'}],stages:[{name:'Proposals',id:'p',outcome:'open',color:'teal'}],deals:[{id:'d',value:1,stageId:'p'}]}",
   "const props={me,data,go:(section,id)=>{window.where=[section,id]},demo:window.sample,unread:4,section:'Overview',contactCount:50120,dealTotals:{p:{count:1020,value:93015}}}",
   'function App(){',
-  "const appearance=useAppearance('demo')",
+  "const appearance=useAppearance('demo'); window.setMissingDetails=appearance.chooseMissingDetails",
   "return <div className='shell home' data-menu={appearance.position}><div className='surface'><header className='topbar'>",
   '<Navigation {...props} can={()=>true} position={appearance.position}/>',
   "<div className='top-actions'>{props.demo&&<button className='sample'>Sample workspace</button>}<button className='finder'><Search size={16}/><span>Search</span><kbd>Ctrl K</kbd></button>",
@@ -96,6 +96,23 @@ try {
   assert.equal(await page.locator('.metrics strong').first().textContent(), '$93,015')
   assert.match(await page.locator('.metric').first().textContent(), /1020 open deals/)
   assert.equal(await page.locator('.metric').count(), 4)
+  const details = page.locator('.missing-details')
+  const bar = details.locator('summary')
+  const body = details.locator('.missing-details-body')
+  await bar.click()
+  const originalBodyColor = await body.evaluate((node) => getComputedStyle(node).backgroundColor)
+  const originalAccent = await page.locator('html').getAttribute('data-accent')
+  await page.evaluate(() => window.setMissingDetails('deep-purple'))
+  await page.waitForFunction(() => document.documentElement.dataset.missingDetails === 'deep-purple')
+  assert.equal(await bar.evaluate((node) => getComputedStyle(node).backgroundColor), 'rgb(64, 32, 82)')
+  assert.equal(await body.evaluate((node) => getComputedStyle(node).backgroundColor), originalBodyColor)
+  assert.equal(await page.locator('html').getAttribute('data-accent'), originalAccent)
+  await load()
+  assert.equal(await bar.evaluate((node) => getComputedStyle(node).backgroundColor), 'rgb(64, 32, 82)')
+  await page.evaluate(() => window.setMissingDetails('default'))
+  await page.waitForFunction(() => document.documentElement.dataset.missingDetails === 'default')
+  assert.notEqual(await bar.evaluate((node) => getComputedStyle(node).backgroundColor), 'rgb(64, 32, 82)')
+
   await page.getByRole('button', { name: /Import from CRM/ }).click()
   assert.equal(await page.evaluate(() => window.imported), true)
   await button('Dismiss checklist').click()

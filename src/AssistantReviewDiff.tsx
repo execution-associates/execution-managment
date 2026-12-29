@@ -3,6 +3,7 @@ import { sameReviewValue } from './assistant-review'
 
 const labels = {
   accent: 'Button accent',
+  missingDetails: 'Missing details bar color',
   theme: 'Theme preference',
   menu: 'Navigation position',
   headline: 'Headline',
@@ -15,6 +16,7 @@ const labels = {
 } as const
 
 function ReviewValue({ value }: { value: WebsiteCopy[keyof WebsiteCopy] | string | undefined }) {
+  if (value === 'deep-purple') return 'Deep purple'
   if (!Array.isArray(value)) return value || 'None'
   if (!value.length) return 'None'
   return (

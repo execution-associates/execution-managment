@@ -5,7 +5,7 @@ import { sections } from '../worker/access.ts'
 import { gate, demoSection } from './gate.mjs'
 import { demoDB, demoFiles } from './storage.mjs'
 import { fictionalWorkspace, inboxRows, ownerEmail } from './fixtures.mjs'
-import schema from './schema.mjs'
+import schema, { studioSchema } from './schema.mjs'
 import { pruneFiles } from '../worker/files.ts'
 
 const lifetime = 8 * 3600
@@ -163,6 +163,7 @@ export default {
       path.startsWith('/api/calendar-feed/') ||
       path === '/api/assistant/apply' ||
       path === '/api/website/github' ||
+      path === '/api/assistant/agenda' ||
       path === '/api/updates' ||
       path.startsWith('/api/import') ||
       path.startsWith('/api/report-data/') ||
@@ -208,23 +209,26 @@ export class DemoRoom extends DurableObject {
     const url = new URL(request.url)
     const ok = await this.ctx.blockConcurrencyWhile(async () => {
       if (until <= Date.now() || (await storage.get('revoked'))) return false
-      const ready = await storage.get('ready')
+      const versions = await storage.get(['ready', 'studioReady'])
+      const ready = versions.get('ready')
+      const studioReady = versions.get('studioReady') ?? 0
       if (ready) {
         // Older demo rooms stored a boolean after the first 14 migrations.
         // Keep an active visitor's data when a release adds tables or columns.
-        if (ready !== schema.length) {
+        if (ready !== schema.length || studioReady !== studioSchema.length) {
           const count = ready === true ? 14 : ready
           storage.transactionSync(() => {
             for (const migration of schema.slice(count)) storage.sql.exec(migration)
+            for (const migration of studioSchema.slice(studioReady)) storage.sql.exec(migration)
           })
-          await storage.put('ready', schema.length)
+          await storage.put({ ready: schema.length, studioReady: studioSchema.length })
         }
         return true
       }
       await storage.setAlarm(until)
       const sql = storage.sql
       storage.transactionSync(() => {
-        for (const migration of schema) sql.exec(migration)
+        for (const migration of [...schema, ...studioSchema]) sql.exec(migration)
         const workspace = fictionalWorkspace({
           id: 'administrator',
           role: 'admin',
@@ -268,7 +272,7 @@ export class DemoRoom extends DurableObject {
           )
         sql.exec('UPDATE diagnostics_settings SET enabled=0,share=0 WHERE id=1')
       })
-      await storage.put('ready', schema.length)
+      await storage.put({ ready: schema.length, studioReady: studioSchema.length })
       return true
     })
     if (!ok) return json({ error: 'Demo expired.' }, 401)

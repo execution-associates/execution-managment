@@ -12,6 +12,7 @@ const encoded = (b: Uint8Array) => btoa(String.fromCharCode(...b))
 const text = new TextEncoder()
 const callback = '/api/providers/google/callback'
 export const aiFields = {
+  refuseless: ['REFUSELESS_API_KEY', 'REFUSELESS_MODEL'],
   openrouter: ['OPENROUTER_API_KEY', 'OPENROUTER_MODEL'],
   cheaperinference: ['CHEAPERINFERENCE_API_KEY', 'CHEAPERINFERENCE_MODEL'],
 } as const

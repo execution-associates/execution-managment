@@ -1,12 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
-import { Sparkles, Undo2 } from 'lucide-react'
+import { ImagePlus, Sparkles, Undo2, X } from 'lucide-react'
 import { api, Field } from './ui'
 import { gateways, type ChatTurn, type Gateway } from './assistant'
 import { hostedDemo, type Connection, type LiveClient } from './AIConnections'
-import { pageCopy, targets, type PageAnswer } from './site-edit'
+import { pageCopy, parsePageAnswer, targets, type PageAnswer, type PageCopy } from './site-edit'
+import { changesOnly, sameReviewValue, selectReviewValues } from './assistant-review'
 import type { WebsiteDraft } from './website-template'
 
 const labels = { ...gateways, codex: 'Codex CLI', claude: 'Claude Code' }
+export type SiteConversation = {
+  history: ChatTurn[]
+  target?: string
+  provider?: Connection
+  undo?: { before: Partial<PageCopy>; after: Partial<PageCopy>; history: ChatTurn[] }
+}
 type Props = {
   draft: WebsiteDraft
   page: string
@@ -16,6 +23,8 @@ type Props = {
   connect: () => void
   change: (draft: WebsiteDraft) => void
   lock: (busy: boolean) => void
+  conversation: SiteConversation
+  updateConversation: (conversation: SiteConversation) => void
 }
 export default function SiteAssistant({
   draft,
@@ -26,23 +35,48 @@ export default function SiteAssistant({
   connect,
   change,
   lock,
+  conversation,
+  updateConversation,
 }: Props) {
-  const [target, focus] = useState<string>(targets[0])
   const [options, available] = useState<Connection[]>([])
   const [provider, choose] = useState<Connection>()
   const [message, write] = useState('')
-  const [history, update] = useState<ChatTurn[]>([])
-  const [undo, remember] = useState<WebsiteDraft>()
+  const { history, undo, target = targets[0] } = conversation
+  const canUndo = undo && sameReviewValue(undo.after, selectReviewValues(pageCopy(draft), undo.after))
   const [status, report] = useState('')
   const [pending, busy] = useState(false)
   const [error, fail] = useState('')
+  const [image, attach] = useState<string>()
+  const reader = useRef<FileReader>(undefined)
   const active = useRef(false)
   const cancel = useRef<() => void>(undefined)
+  const acceptsImages = provider !== undefined && provider !== 'codex' && provider !== 'claude'
+  function clearImage() {
+    reader.current?.abort()
+    reader.current = undefined
+    attach(undefined)
+  }
+  function pick(file?: File) {
+    if (!file || !acceptsImages || pending) return
+    clearImage()
+    if (!['image/png', 'image/jpeg'].includes(file.type) || file.size > 1_500_000) {
+      fail('Choose a PNG or JPEG under 1.5 MB.')
+      return
+    }
+    fail('')
+    const input = new FileReader()
+    reader.current = input
+    input.onload = () => attach(String(input.result))
+    input.onerror = () => fail('Unable to read the screenshot.')
+    input.readAsDataURL(file)
+  }
+  useEffect(clearImage, [provider, target])
   useEffect(() => {
     active.current = true
     return () => {
       active.current = false
       cancel.current?.()
+      reader.current?.abort()
     }
   }, [])
   useEffect(() => {
@@ -59,9 +93,9 @@ export default function SiteAssistant({
         )
         if (cli.online && cli.client) choices.unshift(cli.client)
         available(choices)
-        const selected = choices.find((p) => p === sessionStorage.getItem('crm.chat.' + member)) ?? choices[0]
+        const wanted = conversation.provider ?? sessionStorage.getItem('crm.chat.' + member)
+        const selected = choices.find((p) => p === wanted) ?? choices[0]
         choose(selected)
-        update([])
       })
       .catch((e) => {
         if (current) fail(e.message)
@@ -110,23 +144,35 @@ export default function SiteAssistant({
         }
         if (!result && !stopped)
           throw Error('No reply in two minutes. Check that the CLI runner is still open.')
-      } else result = await api<PageAnswer>('assistant', { provider, ...context }, 'POST', controller.signal)
-      if (stopped || !active.current || !result) return
-      update(
-        [
-          ...history,
-          { role: 'user', content: question } as const,
-          { role: 'assistant', content: result.reply } as const,
-        ].slice(-8),
-      )
-      write('')
-      if (result.changes) {
-        remember(draft)
-        change({ ...draft, ...result.changes })
-        report(
-          'Preview updated · ' + Object.keys(result.changes).join(', ') + '. Review it before publishing.',
+      } else
+        result = await api<PageAnswer>(
+          'assistant',
+          { provider, ...context, image },
+          'POST',
+          controller.signal,
         )
-      } else report('')
+      if (stopped || !active.current || !result) return
+      result = parsePageAnswer(JSON.stringify(result), context.siteEdit, question)
+      const exchange: ChatTurn[] = [
+        { role: 'user', content: question },
+        { role: 'assistant', content: result.reply },
+      ]
+      const nextHistory = [...history, ...exchange].slice(-8)
+      const before = pageCopy(draft)
+      const changes = changesOnly(before, result.changes ?? {})
+      const changed = Object.keys(changes).length > 0
+      updateConversation({
+        ...conversation,
+        provider,
+        history: nextHistory,
+        undo: changed ? { before: selectReviewValues(before, changes), after: changes, history } : undo,
+      })
+      write('')
+      clearImage()
+      if (changed) {
+        change({ ...draft, ...changes })
+        report('Preview updated. Review it before saving or publishing.')
+      } else report(result.changes ? 'The preview already matches this edit.' : '')
     } catch (e) {
       if (!stopped) {
         fail((e as Error).message)
@@ -151,8 +197,8 @@ export default function SiteAssistant({
       ) : (
         <>
           <p>
-            Only this page’s text, style, selected area and recent chat go to the model. Lead routing and
-            booking settings stay private.
+            The model receives the page’s text, style, selected area, recent chat and any screenshot you
+            attach.
           </p>
           <div className="actions">
             {provider && (
@@ -162,7 +208,12 @@ export default function SiteAssistant({
                 disabled={pending}
                 onChange={(e) => {
                   choose(e.target.value as Connection)
-                  update([])
+                  updateConversation({
+                    ...conversation,
+                    provider: e.target.value as Connection,
+                    undo: undo && { ...undo, history: [] },
+                    history: [],
+                  })
                   report('')
                 }}
               >
@@ -180,7 +231,11 @@ export default function SiteAssistant({
           {provider && (
             <>
               <Field label="What does “this” refer to?">
-                <select value={target} disabled={pending} onChange={(e) => focus(e.target.value)}>
+                <select
+                  value={target}
+                  disabled={pending}
+                  onChange={(e) => updateConversation({ ...conversation, target: e.target.value })}
+                >
                   {targets.map((t) => (
                     <option key={t}>{t}</option>
                   ))}
@@ -197,14 +252,50 @@ export default function SiteAssistant({
               )}
               <textarea
                 aria-label="Describe a website change"
-                placeholder="Change this from red to blue"
+                placeholder="Change the red buttons to black, then move About above Services."
                 rows={3}
                 value={message}
                 disabled={pending}
                 maxLength={4000}
                 onChange={(e) => write(e.target.value)}
+                onPaste={(e) => {
+                  if (acceptsImages && e.clipboardData.files.length) {
+                    e.preventDefault()
+                    pick(e.clipboardData.files[0])
+                  }
+                }}
               />
+              {image && (
+                <div className="row">
+                  <img src={image} width="96" alt="Screenshot to send" />
+                  <button
+                    className="icon-btn"
+                    type="button"
+                    aria-label="Remove screenshot"
+                    onClick={clearImage}
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+              )}
               <div className="actions">
+                {acceptsImages && (
+                  <div className="studio-tools">
+                    <label className="btn small">
+                      <ImagePlus size={16} />
+                      Screenshot
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg"
+                        disabled={pending}
+                        onChange={(e) => {
+                          pick(e.target.files?.[0])
+                          e.target.value = ''
+                        }}
+                      />
+                    </label>
+                  </div>
+                )}
                 {!pending ? (
                   <button className="btn primary" disabled={!message.trim()} onClick={() => void ask()}>
                     Update preview
@@ -220,13 +311,13 @@ export default function SiteAssistant({
                     Cancel request
                   </button>
                 )}
-                {undo && (
+                {canUndo && (
                   <button
                     className="btn small"
                     disabled={pending}
                     onClick={() => {
-                      change(undo)
-                      remember(undefined)
+                      change({ ...draft, ...undo.before })
+                      updateConversation({ ...conversation, history: undo.history, undo: undefined })
                       report('Last edit undone.')
                     }}
                   >

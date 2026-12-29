@@ -1,3 +1,6 @@
+import { storeStudioReview, beginStudioReview } from './studio-review'
+import { checkAppearanceScope } from '../src/assistant'
+import { pageInstructions } from '../src/page-context'
 import { sharedEnabled } from './member-mcp'
 import { digest, HttpError, json, readJsonObject, requiredText } from './http'
 import { requireWorkspace, type Env, type AuthContext } from './platform'
@@ -19,6 +22,7 @@ export const canPair = async (env: Env) =>
     (await sharedEnabled(env)),
   )
 export async function pruneStudio(env: Env) {
+  await env.DB.prepare('DELETE FROM studio_reviews WHERE expires<=?').bind(Date.now()).run()
   await env.DB.prepare('DELETE FROM studio_clients WHERE expires_at<=?').bind(Date.now()).run()
   await env.DB.prepare('DELETE FROM studio_turns WHERE expires_at <= ?').bind(Date.now()).run()
 }
@@ -52,6 +56,13 @@ export async function pairedChat(
       throw new HttpError(403, 'This request requires an administrator.')
     const kind = client && draftFormat(body.kind) ? body.kind : undefined
     const page = client && !kind ? sitePrompt(body.siteEdit) : undefined
+    let context = ''
+    try {
+      if (!kind && !page && allowed(auth.member, 'appearance'))
+        context = pageInstructions(body.pageContext, auth.member, section)
+    } catch {
+      throw new HttpError(400, 'Refresh this page to update your preferences.')
+    }
     const history =
       client && !kind && Array.isArray(body.history)
         ? body.history.slice(-8).map((item) => ({
@@ -60,6 +71,7 @@ export async function pairedChat(
           }))
         : []
     const id = crypto.randomUUID()
+    await beginStudioReview(env, auth, id)
     await env.DB.prepare(
       'INSERT INTO studio_turns(session_hash,pair_hash,turn_id,prompt,expires_at) VALUES(?,?,?,?,?) ON CONFLICT(session_hash) DO UPDATE SET pair_hash=excluded.pair_hash,turn_id=excluded.turn_id,prompt=excluded.prompt,expires_at=excluded.expires_at,answer=NULL',
     )
@@ -67,7 +79,16 @@ export async function pairedChat(
         session,
         hash,
         id,
-        JSON.stringify({ section, question, history, page, kind, personal: !!client }),
+        JSON.stringify({
+          section,
+          question,
+          history,
+          page,
+          siteTarget: page ? (body.siteEdit as { target: string }).target : undefined,
+          kind,
+          context,
+          personal: !!client,
+        }),
         Date.now() + ttl,
       )
       .run()
@@ -82,7 +103,7 @@ export async function pairedChat(
     .first<{ answer: string | null; prompt: string }>()
   if (!row) throw new HttpError(410, 'Request expired or replaced. Send a new message.')
   if (!row.answer) return json({ waiting: true })
-  const kind = JSON.parse(row.prompt).kind
+  const { kind, editedPage, question, section, context } = JSON.parse(row.prompt)
   if (draftFormat(kind)) {
     try {
       return json({ answer: parseDraft(kind, row.answer) })
@@ -95,9 +116,19 @@ export async function pairedChat(
   }
   try {
     return json({
-      answer: JSON.parse(row.prompt).editedPage
+      answer: editedPage
         ? parsePageAnswer(row.answer)
-        : agentSuggestion(row.answer, auth.state.workspace, auth.member),
+        : await storeStudioReview(
+            env,
+            auth,
+            'cli',
+            id,
+            checkAppearanceScope(
+              agentSuggestion(row.answer, auth.state.workspace, auth.member, Boolean(context)),
+              question ?? '',
+              section ?? 'Overview',
+            ),
+          ),
     })
   } catch {
     throw new HttpError(409, 'The workspace changed. Ask your agent for an updated proposal.')
@@ -138,16 +169,28 @@ export async function studioTurn(
       turnId: row.turn_id,
       question,
       ...(history?.length ? { history } : {}),
-      format: draftFormat(kind) ?? page ?? agentPrompt(workspace, actor, section),
+      format:
+        draftFormat(kind) ??
+        page ??
+        [agentPrompt(workspace, actor, section), prompt.context].filter(Boolean).join('\n'),
     }
   if (args.turnId !== row.turn_id) throw new HttpError(409, 'The pending message changed.')
-  const answer = requiredText(args.answer, 'JSON answer', 30000)
+  let answer = requiredText(args.answer, 'JSON answer', 30000)
   try {
     if (draftFormat(kind)) {
       // CLI failures return a reply object. End that turn so the browser can offer an immediate retry.
       if (typeof JSON.parse(answer).reply !== 'string') parseDraft(kind, answer)
-    } else if (page) parsePageAnswer(answer)
-    else agentSuggestion(answer, workspace, actor)
+    } else if (page) {
+      answer = JSON.stringify(
+        parsePageAnswer(answer, { target: prompt.siteTarget ?? 'Whole page' }, question),
+      )
+    } else {
+      checkAppearanceScope(
+        agentSuggestion(answer, workspace, actor, Boolean(prompt.context)),
+        question,
+        section,
+      )
+    }
   } catch {
     throw new HttpError(400, 'Invalid answer. Use the requested JSON format and valid fields.')
   }
@@ -157,7 +200,11 @@ export async function studioTurn(
   )
     .bind(
       answer,
-      kind ? JSON.stringify({ kind }) : page ? '{"editedPage":true}' : '{}',
+      kind
+        ? JSON.stringify({ kind })
+        : page
+          ? '{"editedPage":true}'
+          : JSON.stringify({ context: Boolean(prompt.context), question, section }),
       hash,
       row.turn_id,
       Date.now(),

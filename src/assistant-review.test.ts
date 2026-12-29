@@ -1,3 +1,4 @@
+import { checkAppearanceScope, localAppearance } from './assistant'
 import { describe, expect, it } from 'vitest'
 import {
   changesOnly,
@@ -67,4 +68,19 @@ describe('AI Studio customization review', () => {
       undoCustomization(receipt, 'admin', workspace(), appearance, { stage: { count: 1 } }),
     ).toThrow(/uses/)
   })
+})
+
+it('recognizes only compatible shortcuts and keeps the Missing details color local to its bar', () => {
+  for (const input of ['Make the buttons light', 'Switch the menu to blue', 'Turn this violet'])
+    expect(localAppearance(input, 'Overview')).toBeUndefined()
+  expect(localAppearance('Switch to dark mode')?.appearance).toEqual({ theme: 'dark' })
+  const input = 'Can you make this Missing details bar a more deep purple? Keep everything else blue.'
+  const change = localAppearance(input, 'Overview')
+  expect(change?.appearance).toEqual({ missingDetails: 'deep-purple' })
+  expect(localAppearance(input, 'Pipeline')).toBeUndefined()
+  expect(() =>
+    checkAppearanceScope({ reply: 'Edit', appearance: { accent: 'violet' } }, input, 'Overview'),
+  ).toThrow()
+  expect(() => checkAppearanceScope(change!, input, 'Pipeline')).toThrow()
+  expect(checkAppearanceScope(change!, input, 'Overview')).toEqual(change)
 })

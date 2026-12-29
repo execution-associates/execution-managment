@@ -40,13 +40,16 @@ export function Modal({
   title,
   onClose,
   children,
-  wide = false,closeLabel='Close',
+  wide = false,
+  closeLabel = 'Close',
+  side = false,
 }: {
-  closeLabel?:string
+  closeLabel?: string
   title: string
   onClose: () => void
   children: ReactNode
   wide?: boolean
+  side?: boolean
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => {
@@ -58,7 +61,7 @@ export function Modal({
     <dialog
       ref={dialog}
       aria-label={title}
-      className={wide ? 'modal wide' : 'modal'}
+      className={side ? 'modal page-assistant' : wide ? 'modal wide' : 'modal'}
       onCancel={(e) => {
         e.preventDefault()
         onClose()

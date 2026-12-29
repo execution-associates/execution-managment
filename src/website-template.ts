@@ -28,10 +28,29 @@ export interface WebsiteService {
   description: string
 }
 
+export const websiteSectionLabels = {
+  hero: 'Hero',
+  services: 'Services',
+  about: 'About',
+  custom: 'Custom sections',
+  contact: 'Contact form',
+} as const
+export type WebsiteSection = keyof typeof websiteSectionLabels
+export const websiteSectionOrder = Object.keys(websiteSectionLabels) as WebsiteSection[]
+
+export function isWebsiteSectionOrder(value: unknown): value is WebsiteSection[] {
+  return (
+    Array.isArray(value) &&
+    value.length === websiteSectionOrder.length &&
+    websiteSectionOrder.every((key) => value.includes(key))
+  )
+}
+
 export interface WebsiteDraft {
   sections?: { heading: string; body: string }[]
   heroColor?: string
   buttonColor?: string
+  sectionOrder?: WebsiteSection[]
   template: (typeof websiteTemplates)[number]['id']
   company: string
   headline: string
@@ -150,6 +169,72 @@ export function renderWebsite(
     <label>How can we help?<textarea name="message" rows="4" maxlength="${websiteLimits.message}"></textarea></label>
     ${draft.privacy ? `<p class="privacy">${escape(draft.privacy)}</p>` : ''}
   `
+  const order = isWebsiteSectionOrder(draft.sectionOrder) ? draft.sectionOrder : websiteSectionOrder
+  const nav: Partial<Record<WebsiteSection, string>> = {
+    services: services.length ? '<a href="#services">Services</a>' : '',
+    about: draft.about ? '<a href="#about">About</a>' : '',
+    contact: '<a href="#contact">Contact</a>',
+  }
+  const blocks: Record<WebsiteSection, string> = {
+    hero: `<section class="hero">
+      <div class="wrap hero-inner">
+        <div class="hero-copy">
+          ${draft.location ? `<p class="location">${escape(draft.location)}</p>` : ''}
+          <h1>${headline}</h1>
+          ${draft.introduction ? `<p class="intro">${escape(draft.introduction)}</p>` : ''}
+          <a class="button" href="#contact">${action}<span aria-hidden="true">↗</span></a>
+        </div>
+      </div>
+    </section>`,
+    services: services.length
+      ? `<section class="section wrap" id="services">
+      <h2>What we do</h2>
+      <div class="services">${services
+        .map(
+          (service) => `<article>
+        <h3>${escape(service.name)}</h3>
+        ${service.description ? `<p>${escape(service.description)}</p>` : ''}
+      </article>`,
+        )
+        .join('')}</div>
+    </section>`
+      : '',
+    about: draft.about
+      ? `<section class="section about" id="about">
+      <div class="wrap about-inner">
+        <h2>About us</h2>
+        <p>${escape(draft.about)}</p>
+      </div>
+    </section>`
+      : '',
+    custom: (draft.sections || [])
+      .map(
+        (s) =>
+          `<section class="section wrap custom-section"><h2>${escape(s.heading)}</h2><p>${escape(s.body)}</p></section>`,
+      )
+      .join(''),
+    contact: `<section class="section contact" id="contact">
+      <div class="wrap contact-inner">
+        <div>
+          <h2>${action}</h2>
+          ${draft.bookings ? '<p>Send an inquiry or request an appointment.</p>' : ''}
+        </div>
+        ${
+          preview
+            ? `<div class="contact-form"><fieldset disabled>${formFields}<button class="button" disabled>Send inquiry</button></fieldset></div>`
+            : `
+        <form class="contact-form" method="post" action="${escape(options.submitPath!)}">
+          ${options.submitted ? '<p class="notice" role="status">Thanks for reaching out. Your request has been received.</p>' : ''}
+          ${options.notice ? `<p class="notice error" role="alert">${escape(options.notice)}</p>` : ''}
+          <input type="hidden" name="token" value="${escape(options.token || '')}">
+          <div hidden aria-hidden="true"><label>Leave this blank<input name="companyWebsite" tabindex="-1" autocomplete="off"></label></div>
+          ${formFields}
+          <button class="button" type="submit">Send inquiry <span aria-hidden="true">↗</span></button>
+        </form>`
+        }
+      </div>
+    </section>`,
+  }
   return `<!doctype html>
 <html lang="en" data-template="${theme}">
 <head>
@@ -170,70 +255,12 @@ export function renderWebsite(
     <div class="wrap nav">
       <a class="brand" href="#top">${company}</a>
       <nav aria-label="Main navigation">
-        ${services.length ? '<a href="#services">Services</a>' : ''}
-        ${draft.about ? '<a href="#about">About</a>' : ''}
-        <a href="#contact">Contact</a>
+        ${order.map((section) => nav[section] ?? '').join('\n')}
       </nav>
     </div>
   </header>
   <main>
-    <section class="hero">
-      <div class="wrap hero-inner">
-        <div class="hero-copy">
-          ${draft.location ? `<p class="location">${escape(draft.location)}</p>` : ''}
-          <h1>${headline}</h1>
-          ${draft.introduction ? `<p class="intro">${escape(draft.introduction)}</p>` : ''}
-          <a class="button" href="#contact">${action}<span aria-hidden="true">↗</span></a>
-        </div>
-      </div>
-    </section>
-    ${
-      services.length
-        ? `<section class="section wrap" id="services">
-      <h2>What we do</h2>
-      <div class="services">${services
-        .map(
-          (service) => `<article>
-        <h3>${escape(service.name)}</h3>
-        ${service.description ? `<p>${escape(service.description)}</p>` : ''}
-      </article>`,
-        )
-        .join('')}</div>
-    </section>`
-        : ''
-    }
-    ${
-      draft.about
-        ? `<section class="section about" id="about">
-      <div class="wrap about-inner">
-        <h2>About us</h2>
-        <p>${escape(draft.about)}</p>
-      </div>
-    </section>`
-        : ''
-    }
-    ${(draft.sections || []).map((s) => `<section class="section wrap custom-section"><h2>${escape(s.heading)}</h2><p>${escape(s.body)}</p></section>`).join('')}
-    <section class="section contact" id="contact">
-      <div class="wrap contact-inner">
-        <div>
-          <h2>${action}</h2>
-          ${draft.bookings ? '<p>Send an inquiry or request an appointment.</p>' : ''}
-        </div>
-        ${
-          preview
-            ? `<div class="contact-form"><fieldset disabled>${formFields}<button class="button" disabled>Send inquiry</button></fieldset></div>`
-            : `
-        <form class="contact-form" method="post" action="${escape(options.submitPath!)}">
-          ${options.submitted ? '<p class="notice" role="status">Thanks for reaching out. Your request has been received.</p>' : ''}
-          ${options.notice ? `<p class="notice error" role="alert">${escape(options.notice)}</p>` : ''}
-          <input type="hidden" name="token" value="${escape(options.token || '')}">
-          <div hidden aria-hidden="true"><label>Leave this blank<input name="companyWebsite" tabindex="-1" autocomplete="off"></label></div>
-          ${formFields}
-          <button class="button" type="submit">Send inquiry <span aria-hidden="true">↗</span></button>
-        </form>`
-        }
-      </div>
-    </section>
+    ${order.map((section) => blocks[section]).join('\n')}
   </main>
   <footer class="wrap footer"><a href="#top">${company}</a><a href="#top">Back to top <span aria-hidden="true">↑</span></a></footer>
 </body>

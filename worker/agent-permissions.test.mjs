@@ -1,5 +1,6 @@
 import { identifyMember } from './member-mcp'
 import { runPersonalTool } from './personal-tools'
+import { dispatchCampaigns } from './campaigns'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -66,6 +67,15 @@ const hire = { reply: 'Review', team: { type: 'onboard', name: 'Terry', email: '
 const suspend = (name) => ({ reply: 'Review', team: { type: 'offboard', name } })
 const apply = (cookie, proposal, extra = {}) =>
   api(cookie, 'assistant/apply', { proposal, via: 'api', confirm: true, ...extra })
+async function reviewed(cookie, proposal, extra = {}) {
+  respond(proposal)
+  const message = proposal.team
+    ? 'Review teammate ' + proposal.team.name
+    : proposal.crmAction?.listName || 'Prepare a paused workflow'
+  const res = await api(cookie, 'assistant', { ...ask, message })
+  expect(res.status).toBe(200)
+  return apply(cookie, await res.json(), extra)
+}
 const ask = { provider: 'openrouter', message: 'Help me' }
 const respond = (proposal) =>
   fetch.mockResolvedValueOnce(
@@ -160,10 +170,169 @@ it('email-only saves paused validated drafts and rechecks permissions before con
   await edit((w) => (w.members[1].agentAccess = ['api']))
   expect((await apply(user, proposal)).status).toBe(403)
 })
+
+it('reviews contact lists and private email drafts before saving through the CRM assistant', async () => {
+  const user = await create('Jordan', ['api'])
+  const contactList = {
+    reply: 'Review this smart list.',
+    crmAction: {
+      type: 'contactList',
+      kind: 'smart',
+      name: 'Newsletter',
+      filters: { q: '', mode: 'all', rules: [{ field: 'tag', op: 'equals', value: 'News' }] },
+    },
+  }
+  const mailDraft = {
+    reply: 'Review this email draft.',
+    crmAction: {
+      type: 'mailDraft',
+      to: 'avery@example.org',
+      subject: 'Thank you',
+      body: 'Hi Avery,\n\nThanks for the feedback.',
+    },
+  }
+  const confirmationId = crypto.randomUUID()
+  expect((await apply(user, contactList)).status).toBe(403)
+  expect((await apply(user, mailDraft, { confirmationId })).status).toBe(403)
+  await edit((w) => w.members[1].access.push('Contacts', 'Inbox'))
+  expect((await apply(user, contactList)).status).toBe(403)
+  expect((await apply(user, mailDraft, { confirmationId })).status).toBe(403)
+  await edit((w) => w.members[1].agentAccess.push('contactList', 'mailDraft'))
+
+  respond(contactList)
+  const listReview = await api(user, 'assistant', ask)
+  expect(listReview.status).toBe(200)
+  expect(fetch.mock.calls[0][1].body).toContain('For a contact list')
+  expect(await (await api(user, 'contact-lists?listsOnly')).json()).toEqual({ lists: [] })
+  const proposal = await listReview.json()
+  expect((await apply(user, proposal, { confirm: false })).status).toBe(400)
+  expect((await apply(user, { ...proposal, rules: email.rules })).status).toBe(400)
+  expect((await apply(user, proposal)).status).toBe(200)
+  expect((await apply(user, proposal)).status).toBe(409)
+  expect((await (await api(user, 'contact-lists?listsOnly')).json()).lists).toEqual([
+    expect.objectContaining({ name: 'Newsletter', smart: true, editable: true }),
+  ])
+
+  respond(mailDraft)
+  const draftProposal = await (
+    await api(user, 'assistant', { ...ask, message: 'Draft a note to avery@example.org' })
+  ).json()
+  const readDrafts = async (cookie) => (await (await api(cookie, 'mail/drafts')).json()).drafts
+  expect(await readDrafts(user)).toEqual([])
+  expect((await apply(user, draftProposal, { confirmationId, confirm: false })).status).toBe(400)
+  expect((await apply(user, draftProposal, { confirmationId })).status).toBe(200)
+  expect((await apply(user, draftProposal, { confirmationId })).status).toBe(200)
+  expect(await readDrafts(user)).toEqual([
+    expect.objectContaining({
+      draftId: confirmationId,
+      to: 'avery@example.org',
+      subject: 'Thank you',
+      body: mailDraft.crmAction.body,
+    }),
+  ])
+  expect(await readDrafts(owner)).toEqual([])
+  expect(fetch).toHaveBeenCalledTimes(2)
+})
+
+it('freezes an opted-in campaign audience and schedules only after its separate approval', async () => {
+  const manager = await create('Rae', ['api', 'contactList', 'campaign'], 'manager')
+  const staff = await create('Mira', ['api'])
+  await edit((w) => {
+    for (const member of w.members.slice(1)) member.access.push('Contacts', 'Workflows')
+  })
+  for (const [id, emailConsent] of [
+    ['avery', true],
+    ['morgan', false],
+  ]) {
+    await env.DB.prepare("INSERT INTO crm_contacts(id,data,updated) VALUES(?,?,'today')")
+      .bind(id, JSON.stringify({ id, name: id, email: id + '@example.org', emailConsent, tags: 'News' }))
+      .run()
+  }
+  const listReview = {
+    reply: 'Review this list.',
+    crmAction: {
+      type: 'contactList',
+      kind: 'smart',
+      name: 'Newsletter',
+      filters: { q: '', mode: 'all', rules: [{ field: 'tag', op: 'equals', value: 'News' }] },
+    },
+  }
+  expect((await reviewed(manager, listReview)).status).toBe(200)
+
+  env.EMAIL_FROM = 'news@example.org'
+  env.EMAIL = { send: vi.fn(async () => ({ messageId: 'synthetic' })) }
+  env.AUTOMATION_PUBLIC_URL = origin
+  env.AUTOMATION_UNSUBSCRIBE_SECRET = 's'.repeat(32)
+  env.AUTOMATION_SEND_ENABLED = 'false'
+  const start = new Date(Date.now() + 86_400_000).toISOString().replace(/\.\d{3}Z$/, 'Z')
+  const campaign = {
+    reply: 'Review this scheduled campaign.',
+    crmAction: {
+      type: 'campaign',
+      name: 'Newsletter launch',
+      listName: 'Newsletter',
+      provider: 'cloudflare',
+      start,
+      steps: [{ subject: 'News for {{firstName}}', body: 'Hello!', wait: 0 }],
+    },
+  }
+  const confirmationId = crypto.randomUUID()
+  expect((await apply(staff, campaign, { confirmationId })).status).toBe(403)
+  expect(
+    (
+      await reviewed(
+        manager,
+        { ...campaign, crmAction: { ...campaign.crmAction, start: '2020-01-01T12:00:00Z' } },
+        { confirmationId },
+      )
+    ).status,
+  ).toBe(400)
+  expect(
+    (
+      await reviewed(
+        manager,
+        { ...campaign, crmAction: { ...campaign.crmAction, listName: 'Missing' } },
+        { confirmationId },
+      )
+    ).status,
+  ).toBe(404)
+  respond(campaign)
+  const proposal = await (
+    await api(manager, 'assistant', { ...ask, message: 'Schedule a campaign to Newsletter' })
+  ).json()
+  expect((await (await api(manager, 'campaigns')).json()).rows).toEqual([])
+  expect((await apply(manager, proposal, { confirmationId, confirm: false })).status).toBe(400)
+  const response = await apply(manager, proposal, { confirmationId })
+  expect(response.status).toBe(200)
+  const { row } = await response.json()
+  expect(row).toMatchObject({
+    id: confirmationId,
+    status: 'draft',
+    total: 1,
+    config: { start: Date.parse(start) },
+  })
+  expect((await (await apply(manager, proposal, { confirmationId })).json()).row).toEqual(row)
+
+  const launch = (approved) =>
+    api(manager, 'campaigns', { action: 'launch', id: row.id, revision: row.revision, approved })
+  expect((await launch(1)).status).toBe(400)
+  env.AUTOMATION_SEND_ENABLED = 'true'
+  expect((await launch(2)).status).toBe(409)
+  const scheduled = await launch(1)
+  expect(scheduled.status).toBe(200)
+  expect((await scheduled.json()).row).toMatchObject({ id: row.id, status: 'active', total: 1 })
+  expect((await launch(1)).status).toBe(409)
+  await dispatchCampaigns(env, Date.parse(start) - 1)
+  expect(env.EMAIL.send).not.toHaveBeenCalled()
+  await dispatchCampaigns(env, Date.parse(start))
+  expect(env.EMAIL.send).toHaveBeenCalledTimes(1)
+  expect(env.EMAIL.send.mock.calls[0][0].to).toBe('avery@example.org')
+  expect(fetch).toHaveBeenCalledTimes(4)
+})
 it('Studio undo removes only confirmed, unedited paused drafts belonging to the requester', async () => {
   const user = await create('Jordan', ['email', 'api'])
   const colleague = await create('Rae', ['email', 'api'])
-  const { addedRules } = await (await apply(user, email)).json()
+  const { addedRules } = await (await reviewed(user, email)).json()
   const undo = (cookie, extra = {}) =>
     api(cookie, 'assistant/undo', { confirm: true, rules: addedRules, ...extra })
   expect(addedRules).toEqual((await get()).workspace.rules)
@@ -174,23 +343,25 @@ it('Studio undo removes only confirmed, unedited paused drafts belonging to the 
   await edit((workspace) => (workspace.rules[0].enabled = true))
   expect((await undo(user)).status).toBe(409)
   await edit((workspace) => (workspace.rules[0].enabled = false))
-  const other = await (await apply(colleague, email)).json()
+  const other = await (await reviewed(colleague, email)).json()
   expect((await undo(user)).status).toBe(200)
   expect((await get()).workspace.rules).toEqual(other.addedRules)
   expect((await undo(user)).status).toBe(409)
-  expect(fetch).not.toHaveBeenCalled()
+  expect(fetch).toHaveBeenCalledTimes(2)
 })
 
 it('Studio undo preserves a pipeline referenced by a saved website draft', async () => {
   const pipelines = [{ id: 'studio-pipeline', name: 'Studio fixture' }]
-  const stages = [{ id: 'studio-stage', pipelineId: 'studio-pipeline', name: 'New', outcome: 'open', color: '#123456' }]
+  const stages = [
+    { id: 'studio-stage', pipelineId: 'studio-pipeline', name: 'New', outcome: 'open', color: '#123456' },
+  ]
   await edit((workspace) => {
     workspace.pipelines.push(...pipelines)
     workspace.stages.push(...stages)
   })
-  await env.DB.prepare('INSERT INTO website_settings (id, revision, draft) VALUES (1, 1, ?)').bind(
-    JSON.stringify({ dealStageId: 'studio-stage' }),
-  ).run()
+  await env.DB.prepare('INSERT INTO website_settings (id, revision, draft) VALUES (1, 1, ?)')
+    .bind(JSON.stringify({ dealStageId: 'studio-stage' }))
+    .run()
   const undo = () => api(owner, 'assistant/undo', { confirm: true, pipelines, stages })
   expect((await undo()).status).toBe(409)
   expect((await get()).workspace.stages).toContainEqual(stages[0])
@@ -200,18 +371,22 @@ it('Studio undo preserves a pipeline referenced by a saved website draft', async
   expect(fetch).not.toHaveBeenCalled()
 })
 it('Studio undo leaves a paused draft with delivery history intact', async () => {
-  const { addedRules } = await (await apply(owner, email)).json()
-  await env.DB.prepare(`
+  const { addedRules } = await (await reviewed(owner, email)).json()
+  await env.DB.prepare(
+    `
     INSERT INTO automation_outbox (
       id, event_id, rule_id, rule_name, contact_id, channel, provider, recipient, subject, body,
       status, due_at, created_at, updated_at
     ) VALUES ('fixture', 'fixture', ?, 'Welcome', 'contact', 'email', 'cloudflare',
       'fixture@example.org', 'Welcome', 'Hello', 'accepted', 0, 0, 0)
-  `).bind(addedRules[0].id).run()
+  `,
+  )
+    .bind(addedRules[0].id)
+    .run()
   const response = await api(owner, 'assistant/undo', { confirm: true, rules: addedRules })
   expect(response.status).toBe(409)
   expect((await get()).workspace.rules).toEqual(addedRules)
-  expect(fetch).not.toHaveBeenCalled()
+  expect(fetch).toHaveBeenCalledTimes(1)
 })
 
 it('separates onboarding from suspension, protects privileged accounts and revokes sessions and invites', async () => {
@@ -221,11 +396,11 @@ it('separates onboarding from suspension, protects privileged accounts and revok
   expect((await apply(operator, hire)).status).toBe(403)
   expect((await apply(recruiter, { ...hire, team: { ...hire.team, role: 'admin' } })).status).toBe(400)
   expect((await api(recruiter, 'invites', { memberId: 'Sam' })).status).toBe(403)
-  const result = await (await apply(recruiter, hire)).json()
+  const result = await (await reviewed(recruiter, hire)).json()
   const target = (await get()).workspace.members.find((m) => m.name === 'Terry')
   expect(target).toMatchObject({ active: true, role: 'member', access: ['Overview', 'Calendar'] })
   expect(target.agentAccess).toBeUndefined()
-  expect((await apply(recruiter, hire)).status).toBe(400)
+  expect((await reviewed(recruiter, hire)).status).toBe(400)
   const invited = session(
     await api('', 'login', { token: result.invitation.token, passphrase: crypto.randomUUID() }),
   )
@@ -233,7 +408,7 @@ it('separates onboarding from suspension, protects privileged accounts and revok
   for (const memberId of ['Sam', 'Jordan', 'Rae', 'administrator']) {
     expect(
       (
-        await apply(operator, suspend(memberId === 'administrator' ? 'Administrator' : memberId), {
+        await reviewed(operator, suspend(memberId === 'administrator' ? 'Administrator' : memberId), {
           memberId,
         })
       ).status,
@@ -241,12 +416,12 @@ it('separates onboarding from suspension, protects privileged accounts and revok
   }
   expect((await api(lead, 'workspace')).status).toBe(200)
   expect((await apply(recruiter, suspend('Terry'), { memberId: target.id })).status).toBe(403)
-  expect((await apply(operator, suspend('Terry'), { memberId: 'Jordan' })).status).toBe(409)
-  expect((await apply(operator, suspend('Terry'), { memberId: target.id })).status).toBe(200)
+  expect((await reviewed(operator, suspend('Terry'), { memberId: 'Jordan' })).status).toBe(409)
+  expect((await reviewed(operator, suspend('Terry'), { memberId: target.id })).status).toBe(200)
   expect((await api(invited, 'workspace')).status).toBe(401)
   expect((await api('', 'login', { token: pending.token, passphrase: crypto.randomUUID() })).status).toBe(401)
   expect((await get()).workspace.members.find((m) => m.id === target.id).active).toBe(false)
-  expect(fetch).not.toHaveBeenCalled()
+  expect(fetch).toHaveBeenCalledTimes(8)
 })
 for (const client of ['codex', 'claude'])
   it(
@@ -267,6 +442,7 @@ for (const client of ['codex', 'claude'])
       expect((await runner(grant, 'reply', { turnId: id, answer: JSON.stringify(hire) })).status).toBe(200)
       const { answer } = await (await api(user, 'assistant/live', { action: 'poll', client, id })).json()
       expect(answer).toEqual(hire)
+      expect((await api(user, 'assistant/live', { action: 'poll', client, id })).status).toBe(409)
       expect((await apply(user, answer, { via: 'cli' })).status).toBe(200)
       await askCli()
       await edit((w) => (w.members[1].agentAccess = []))
@@ -284,7 +460,7 @@ it('only allows toggling the author’s own email rule with a separate grant and
     w.members[1].access.push('Workflows')
     w.members[2].access.push('Workflows')
   })
-  expect((await apply(author, email)).status).toBe(200)
+  expect((await reviewed(author, email)).status).toBe(200)
   async function toggle(user, extra = {}) {
     const s = await get(user)
     const rule = s.workspace.rules[0]
@@ -300,7 +476,7 @@ it('only allows toggling the author’s own email rule with a separate grant and
   expect((await get()).workspace.rules[0].enabled).toBe(true)
   expect(await toggle(author)).toBe(200)
   expect((await get()).workspace.rules[0].enabled).toBe(false)
-  expect(fetch).not.toHaveBeenCalled()
+  expect(fetch).toHaveBeenCalledTimes(1)
 })
 
 const access = async (cookie, id = '') =>
@@ -731,4 +907,172 @@ it('gates Finance across sessions, roles and personal AI, clears access but reta
   expect((await view(staff)).status).toBe(403)
   expect((await (await view(owner)).json()).books.expenses).toBe(2705)
   expect((await (await settings()).json()).history).toHaveLength(7)
+})
+it('binds record approvals to the exact session, revision and reviewed content', async () => {
+  const user = await create('Mira', ['api', 'readCalendar', 'writeCalendar'])
+  await edit((w) => w.members[1].access.push('Calendar'))
+  const request = {
+    ...ask,
+    provider: 'refuseless',
+    message: 'Create a private review event',
+    useRecords: true,
+  }
+  const input = {
+    reply: 'Review',
+    record: {
+      type: 'createEvent',
+      title: 'Meet',
+      start: '2032-04-01T09:00:00-07:00',
+      end: '2032-04-01T09:30:00-07:00',
+    },
+  }
+  expect(
+    (await api(owner, 'assistant/connection', { provider: 'refuseless', key: 'fixture', model: 'fixture' }))
+      .status,
+  ).toBe(200)
+  respond(input)
+  const result = await api(user, 'assistant', request)
+  expect(result.status).toBe(200)
+  const proposal = await result.json()
+  expect(proposal.recordReview.title).toBeTruthy()
+  expect((await apply(owner, proposal)).status).toBe(409)
+  expect(
+    (await apply(user, { ...proposal, record: { ...proposal.record, title: 'Substituted' } })).status,
+  ).toBe(409)
+  expect((await apply(user, proposal, { confirm: false })).status).toBe(400)
+  respond({ reply: 'Discarded' })
+  await api(user, 'assistant', { ...request, message: 'Forget it' })
+  expect((await apply(user, proposal)).status).toBe(409)
+  respond(input)
+  const fresh = await (await api(user, 'assistant', request)).json()
+  expect((await apply(user, fresh)).status).toBe(200)
+  expect((await apply(user, fresh)).status).toBe(409)
+  expect((await get()).workspace.events).toEqual([])
+  expect((await get(user)).workspace.events.map((t) => t.title)).toEqual(['Meet'])
+  await edit((w) => (w.members[1].agentAccess = ['api', 'readCalendar']))
+  expect((await apply(user, fresh)).status).toBe(403)
+})
+
+it('persists Studio grants on a custom role, applies corrections and honors removal', async () => {
+  const user = await create('Nia')
+  const role = {
+    id: 'planner',
+    name: 'Planner',
+    base: 'member',
+    access: ['Overview', 'Projects', 'Files'],
+    agentAccess: ['api', 'readProjects', 'writeTasks', 'readFiles'],
+    tools: [],
+  }
+  await edit((w) => {
+    w.customRoles = [role]
+    w.members[1].customRoleId = role.id
+    w.projects.push({ id: 'p', name: 'Launch', ownerId: 'Nia', dealId: '', due: '', description: '' })
+  })
+  const member = async () => (await get(user)).workspace.members.find((m) => m.id === 'Nia')
+  expect((await member()).agentAccess).toEqual(role.agentAccess)
+  expect(
+    (await api(owner, 'assistant/connection', { provider: 'refuseless', key: 'fixture', model: 'fixture' }))
+      .status,
+  ).toBe(200)
+  const request = {
+    provider: 'refuseless',
+    message: 'Make a task to check signs for Launch',
+    useRecords: true,
+  }
+  const original = { reply: 'review', record: { type: 'createTask', projectId: 'p', title: 'Check signs' } }
+  respond(original)
+  const pending = await (await api(user, 'assistant', request)).json()
+  expect(pending.recordReview).toBeTruthy()
+  const corrected = { ...original, record: { ...original.record, due: '2032-04-09' } }
+  respond(corrected)
+  const followup = {
+    ...request,
+    message: 'Actually make that due April 9 2032',
+    previous: pending,
+    history: [
+      { role: 'user', content: request.message },
+      { role: 'assistant', content: pending.reply },
+    ],
+  }
+  const fresh = await (await api(user, 'assistant', followup)).json()
+  const last = JSON.parse(fetch.mock.calls.at(-1)[1].body).messages.at(-2)
+  expect(JSON.parse(last.content).record).toEqual(original.record)
+  expect((await apply(user, pending)).status).toBe(409)
+  expect((await apply(user, fresh)).status).toBe(200)
+  expect((await get(user)).workspace.tasks).toMatchObject([
+    { title: 'Check signs', due: '2032-04-09', assigneeId: 'Nia' },
+  ])
+  await edit((w) => {
+    w.customRoles[0].agentAccess = ['api', 'readProjects']
+  })
+  expect((await member()).agentAccess).toEqual(['api', 'readProjects'])
+  respond(original)
+  expect((await api(user, 'assistant', request)).status).toBe(403)
+  expect(JSON.parse(fetch.mock.calls.at(-1)[1].body).tools.map((t) => t.function.name)).not.toContain(
+    'list_files',
+  )
+  expect((await apply(user, fresh)).status).toBe(403)
+})
+
+it('rejects a late provider response, fails closed on errors and cannot replay previous actions', async () => {
+  const user = await create('Taylor', ['api', 'mailDraft'])
+  await edit((w) => w.members[1].access.push('Inbox'))
+  const draft = { reply: 'Review', crmAction: { type: 'mailDraft', subject: 'A note', body: 'A draft' } }
+  const request = { ...ask, message: 'Draft a message to myself' }
+  const started = Promise.withResolvers(),
+    delayed = Promise.withResolvers()
+  fetch.mockImplementationOnce(() => {
+    started.resolve()
+    return delayed.promise
+  })
+  const slow = api(user, 'assistant', request)
+  await started.promise
+  respond(draft)
+  const newest = await (await api(user, 'assistant', request)).json()
+  delayed.resolve(Response.json({ choices: [{ message: { content: JSON.stringify(draft) } }] }))
+  expect((await slow).status).toBe(409)
+  fetch.mockResolvedValueOnce(new Response('sensitive provider details', { status: 503 }))
+  const failure = await api(user, 'assistant', request)
+  expect(failure.status).toBe(502)
+  expect(await failure.text()).not.toContain('sensitive provider details')
+  expect((await apply(user, newest, { confirmationId: crypto.randomUUID() })).status).toBe(409)
+  expect((await (await api(user, 'mail/drafts')).json()).drafts).toEqual([])
+})
+
+it('does not reuse the previous audience on an explicit campaign list correction', async () => {
+  const manager = await create('Nia', ['api', 'campaign'], 'manager')
+  await edit((w) => w.members[1].access.push('Contacts', 'Workflows'))
+  const request = { ...ask, message: 'Schedule a campaign for the Newsletter list' }
+  const draft = {
+    reply: 'Review',
+    crmAction: {
+      type: 'campaign',
+      name: 'Summer news',
+      listName: 'Newsletter',
+      provider: 'cloudflare',
+      start: '2032-04-09T09:00:00Z',
+      steps: [{ subject: 'News', body: 'Hello', wait: 0 }],
+    },
+  }
+  respond(draft)
+  const previous = await (await api(manager, 'assistant', request)).json()
+  expect(previous.crmAction.listName).toBe('Newsletter')
+  const fix = {
+    ...request,
+    previous,
+    message: 'Use the Partners list instead',
+    history: [
+      { role: 'user', content: request.message },
+      { role: 'assistant', content: previous.reply },
+    ],
+  }
+  respond(draft)
+  expect(await (await api(manager, 'assistant', fix)).json()).not.toHaveProperty('crmAction')
+  expect(JSON.parse(JSON.parse(fetch.mock.calls.at(-1)[1].body).messages.at(-2).content).crmAction).toEqual(
+    draft.crmAction,
+  )
+  expect((await apply(manager, previous, { confirmationId: crypto.randomUUID() })).status).toBe(409)
+  respond({ ...draft, crmAction: { ...draft.crmAction, listName: 'Partners' } })
+  expect((await (await api(manager, 'assistant', fix)).json()).crmAction.listName).toBe('Partners')
+  expect((await (await api(manager, 'campaigns')).json()).rows).toEqual([])
 })

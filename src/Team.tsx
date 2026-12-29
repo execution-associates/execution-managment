@@ -13,7 +13,7 @@ import {
   UserRoundPlus,
   Users,
 } from 'lucide-react'
-import { agentKeys, agentRights, hasStudio } from './agent-permissions'
+import { canGrant, agentKeys, agentRights, hasStudio } from './agent-permissions'
 import { newId, type Member, type PageProps, type Role, type Section } from './model'
 import { api, Avatar, CopyButton, Modal, PageHeader, sections } from './ui'
 import './modules/work.css'
@@ -253,11 +253,13 @@ export default function Team({ data, me, save, notify, demo }: PageProps) {
       email,
       quotaGB,
       access,
-      agentAccess: draft.agentAccess?.filter(
-        (key) =>
-          key !== 'activate' ||
-          (draft.role === 'member' && draft.agentAccess?.includes('email') && access.includes('Workflows')),
-      ),
+      agentAccess: draft.agentAccess
+        ?.filter((k) => canGrant({ ...draft, access }, k))
+        .filter(
+          (key) =>
+            key !== 'activate' ||
+            (draft.role === 'member' && draft.agentAccess?.includes('email') && access.includes('Workflows')),
+        ),
     }
     setError('')
     setBusy(true)
@@ -873,11 +875,13 @@ function RoleManager({ data, save, close }: Pick<PageProps, 'data' | 'save'> & {
   const assigned = count(draft.id)
   function update(m: Member) {
     if (!draft || m.role === 'admin') return
-    const agentAccess = (m.agentAccess ?? []).filter(
-      (k) =>
-        k !== 'activate' ||
-        (m.role === 'member' && m.access.includes('Workflows') && m.agentAccess?.includes('email')),
-    )
+    const agentAccess = (m.agentAccess ?? [])
+      .filter((k) => canGrant(m, k))
+      .filter(
+        (k) =>
+          k !== 'activate' ||
+          (m.role === 'member' && m.access.includes('Workflows') && m.agentAccess?.includes('email')),
+      )
     edit({
       ...draft,
       base: m.role,
@@ -1026,8 +1030,9 @@ function MemberPermissions({ draft, setDraft }: { draft: Member; setDraft: (next
           <legend>AI access & actions</legend>
           <p className="work-small work-muted">
             Choose how this person can chat, then what they can do. Leave both connections off to block
-            built-in AI chat. Permission changes disconnect paired CLIs. Use Team → MCP access for external
-            agents.
+            built-in AI chat. Enable the matching CRM section and read permissions first. File search only
+            uses files already visible to the person. Permission changes disconnect paired CLIs. Use Team →
+            MCP access for external agents.
           </p>
           {agentKeys.map((key, index) => {
             if (key === 'activate' && draft.role !== 'member') return null
@@ -1036,7 +1041,7 @@ function MemberPermissions({ draft, setDraft }: { draft: Member; setDraft: (next
             const [title, help] = agentRights[key]
             return (
               <div key={key}>
-                {index === 2 && <strong className="work-small">Actions after review</strong>}
+                {index === 2 && <strong className="work-small">Data access and actions</strong>}
                 <label
                   className="work-inline work-small"
                   style={{ alignItems: 'flex-start', paddingBlock: '6px' }}
@@ -1044,8 +1049,11 @@ function MemberPermissions({ draft, setDraft }: { draft: Member; setDraft: (next
                   <input
                     type="checkbox"
                     aria-label={title}
-                    checked={rights.includes(key) && (key !== 'activate' || toggleAvailable)}
+                    checked={
+                      canGrant(draft, key) && rights.includes(key) && (key !== 'activate' || toggleAvailable)
+                    }
                     disabled={
+                      !canGrant(draft, key) ||
                       (index >= 2 && !rights.includes('api') && !rights.includes('cli')) ||
                       (key === 'activate' && !toggleAvailable)
                     }
@@ -1055,7 +1063,10 @@ function MemberPermissions({ draft, setDraft }: { draft: Member; setDraft: (next
                         : rights.filter((k) => k !== key && (key !== 'email' || k !== 'activate'))
                       setDraft({
                         ...draft,
-                        agentAccess: next.includes('api') || next.includes('cli') ? next : [],
+                        agentAccess:
+                          next.includes('api') || next.includes('cli')
+                            ? next.filter((k) => canGrant({ ...draft, agentAccess: next }, k))
+                            : [],
                       })
                     }}
                   />

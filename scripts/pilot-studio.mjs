@@ -36,14 +36,40 @@ try {
   )
   await page.setViewportSize({ width: 375, height: 812 })
   await button('Open AI studio').click()
+  await page.getByText('Current page · Overview', { exact: true }).waitFor()
   await button('Make the buttons blue').click()
   await button('Prepare').click()
   const accent = () => page.evaluate(() => document.documentElement.dataset.accent)
   assert.notEqual(await accent(), 'blue')
-  await button('Apply changes').click()
+  await button('Preview on page').click()
   await page.waitForFunction(() => document.documentElement.dataset.accent === 'blue')
+  assert.equal(
+    await page.evaluate(() => Object.keys(localStorage).some((key) => key.endsWith('.accent'))),
+    false,
+  )
+  await button('Discard').click()
+  assert.notEqual(await accent(), 'blue')
+  await message.fill('Change the buttons from red to black')
+  await button('Prepare').click()
+  await button('Apply changes').click()
+  await page.waitForFunction(() => document.documentElement.dataset.accent === 'black')
   assert.ok(await page.locator('.studio').evaluate((el) => el.scrollWidth <= el.clientWidth + 2))
   await page.setViewportSize({ width: 1360, height: 860 })
+  const firstTotal = () => page.locator('.metric').first().textContent()
+  const priorTotal = await firstTotal()
+  await guided('Put Contacts first and Sales pipeline above Inbox', {
+    reply: 'Review the new dashboard order',
+    layout: { metrics: ['contacts', 'pipeline'], panels: ['sales', 'inbox', 'agenda', 'todo'] },
+  })
+  assert.equal(await firstTotal(), priorTotal)
+  await button('Preview on page').click()
+  assert.match(await firstTotal(), /^Contacts/)
+  assert.equal(await page.locator('.overview-grid h2').first().textContent(), 'Sales pipeline')
+  await button('Apply changes').click()
+  await page.getByText('Preferences saved in this browser.', { exact: true }).waitFor()
+  assert.match(await firstTotal(), /^Contacts/)
+  await button('Undo preferences').click()
+  assert.equal(await firstTotal(), priorTotal)
   await guided('Notify Slack of new deals', {
     reply: 'Review the draft',
     rules: [
@@ -68,8 +94,10 @@ try {
   await button('Send').click()
   await button('Copy pairing instruction').click()
   const code = (await page.evaluate(() => window.pairedInstruction)).match(/code ([\da-f-]{36})/)[1]
-  const { question, turnId } = await tool('studio_read', { code })
+  const { question, turnId, format } = await tool('studio_read', { code })
   assert.equal(question, 'Build a rental pipeline')
+  assert.match(format, /current CRM page is Overview/)
+  assert.match(format, /"layout"/)
   const answer = JSON.stringify({
     reply: 'Proposed rental stages',
     pipeline: { name: 'Rentals', stages: ['New', 'Tour', 'Leased'] },
@@ -136,6 +164,7 @@ try {
   await button('Close website builder').click()
   await navigateTo(page, 'Workflows')
   await button('Describe a workflow').click()
+  await page.getByText('Current page · Workflows', { exact: true }).waitFor()
   await page.getByText('What should happen automatically?').waitFor()
   console.log(
     'Passed mobile approval, AI workflow drafts, paired agent review, site publication, public inquiry, deal routing and calendar confirmation.',

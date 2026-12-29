@@ -1,3 +1,4 @@
+import { videoHref } from '../src/video-link'
 import { agentKeys, canToggleDraft } from '../src/agent-permissions'
 import { assignRole, eligible, personalTools, roleNames } from '../src/mcp-policy'
 import { flowGroupOf, workflowConditionProblem } from '../src/workflow-conditions'
@@ -125,6 +126,7 @@ const collections = {
     blockingTeam: optional((value) => value === true),
   }),
   events: shape({
+    meetingUrl: optional((s) => typeof s === 'string' && (!s || !!videoHref(s))),
     id: identifier,
     title: text,
     start: text,

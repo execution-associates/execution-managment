@@ -1,44 +1,14 @@
-import { canAccess, type AuthContext, type Env } from './platform'
-import { HttpError, isObject, json, readJsonObject, requiredText } from './http'
+import { canAccess, type AuthContext, type Env, type sessionWriteCondition } from './platform'
+import { HttpError, json, readJsonObject, requiredText } from './http'
 import { decode, phoneKey } from './records'
 import type { Contact } from '../src/model'
-import {
-  fields,
-  operators,
-  usable,
-  phoneText,
-  takesValue,
-  type Criteria,
-  type Rule,
-} from '../src/contact-filters'
+import { parseCriteria, phoneText, type Criteria, type Rule } from '../src/contact-filters'
 
 const invalid = () => new HttpError(400, 'Check the list and filter conditions.')
 export function criteria(v: unknown): Criteria {
-  if (
-    !isObject(v) ||
-    typeof v.q !== 'string' ||
-    v.q.length > 200 ||
-    typeof v.list !== 'string' ||
-    v.list.length > 256 ||
-    (v.mode !== 'all' && v.mode !== 'any') ||
-    !Array.isArray(v.rules) ||
-    v.rules.length > 12
-  )
-    throw invalid()
-  const rules = v.rules.map((r) => {
-    if (
-      !isObject(r) ||
-      typeof r.field !== 'string' ||
-      !Object.hasOwn(fields, r.field) ||
-      typeof r.value !== 'string' ||
-      r.value.length > 256
-    )
-      throw invalid()
-    const rule = r as Rule
-    if (!operators(rule.field).includes(rule.op) || !usable(rule)) throw invalid()
-    return { field: rule.field, op: rule.op, value: takesValue(rule.op) ? rule.value.trim() : '' }
-  })
-  return { q: v.q.trim(), mode: v.mode === 'any' ? 'any' : 'all', list: v.list, rules }
+  const filters = parseCriteria(v)
+  if (!filters) throw invalid()
+  return filters
 }
 type Saved = { id: string; name: string; created_by: string; criteria: string | null }
 const missing = () => new HttpError(404, 'List no longer available. Refresh Contacts.')
@@ -131,6 +101,78 @@ export async function filterSql(env: Env, query: Criteria) {
   return { where: await where(query), bindings }
 }
 
+function selection(value: unknown) {
+  if (
+    !Array.isArray(value) ||
+    !value.length ||
+    value.length > 1000 ||
+    value.some((id) => typeof id !== 'string' || !id || id.length > 100)
+  )
+    throw invalid()
+  return JSON.stringify(value)
+}
+
+const listExists = 'EXISTS(SELECT 1 FROM crm_contact_lists WHERE id=?)'
+const add = (env: Env, id: string, ids: string) =>
+  env.DB.prepare(
+    'INSERT OR IGNORE INTO crm_contact_list_members (list_id,contact_id) SELECT ?,id FROM crm_contacts WHERE ' +
+      listExists +
+      ' AND id IN (SELECT value FROM json_each(?))',
+  ).bind(id, id, ids)
+
+export async function createContactList(
+  env: Env,
+  auth: AuthContext,
+  data: Record<string, unknown>,
+  condition?: ReturnType<typeof sessionWriteCondition>,
+) {
+  if (!canAccess(auth.member, 'Contacts')) throw new HttpError(403, 'Missing Contacts access.')
+  const name = requiredText(data.name, 'list name', 80).replace(/\s+/g, ' ')
+  const kind = data.kind
+  if (typeof kind !== 'string' || !['smart', 'empty', 'selected', 'snapshot'].includes(kind)) throw invalid()
+  const filter = criteria(data.filters)
+  if (
+    kind === 'smart' &&
+    ((filter.list && !filter.list.toLowerCase().startsWith('list:')) ||
+      (!filter.list && !filter.q && !filter.rules.length))
+  )
+    throw invalid()
+  const id = crypto.randomUUID()
+  const writes = [
+    env.DB.prepare(
+      'INSERT INTO crm_contact_lists(id,name,created_by,criteria) SELECT ?,?,?,? WHERE ' +
+        (condition?.sql ?? '1') +
+        ' ON CONFLICT(name) DO NOTHING RETURNING id',
+    ).bind(
+      id,
+      name,
+      auth.member.id,
+      kind === 'smart' ? JSON.stringify(filter) : null,
+      ...(condition?.params ?? []),
+    ),
+  ]
+  if (kind === 'selected') writes.push(add(env, id, selection(data.ids)))
+  if (kind === 'snapshot') {
+    const { where, bindings } = await filterSql(env, filter)
+    writes.push(
+      env.DB.prepare(
+        'INSERT INTO crm_contact_list_members (list_id,contact_id) SELECT ?,c.id FROM crm_contacts c WHERE ' +
+          listExists +
+          ' AND (' +
+          where +
+          ')',
+      ).bind(id, id, ...bindings),
+    )
+  }
+  const [saved] = await env.DB.batch(writes)
+  if (!saved.results.length) {
+    if (await env.DB.prepare('SELECT 1 FROM crm_contact_lists WHERE name=?').bind(name).first())
+      throw new HttpError(409, 'A list with that name already exists.')
+    throw new HttpError(409, 'Your access or the workspace changed. Review the list again.')
+  }
+  return id
+}
+
 export async function contactLists(request: Request, env: Env, auth: AuthContext) {
   const m = auth.member
   if (!canAccess(m, 'Contacts')) throw new HttpError(403, 'Missing Contacts access.')
@@ -181,56 +223,7 @@ export async function contactLists(request: Request, env: Env, auth: AuthContext
     ])
     return json({ contacts: decode<Contact>(rows.results), total: count.results[0].total })
   }
-  const selection = () => {
-    if (
-      !Array.isArray(data.ids) ||
-      !data.ids.length ||
-      data.ids.length > 1000 ||
-      data.ids.some((x) => typeof x !== 'string' || !x || x.length > 100)
-    )
-      throw invalid()
-    return JSON.stringify(data.ids)
-  }
-  const add = (id: string, ids: string) =>
-    env.DB.prepare(
-      'INSERT OR IGNORE INTO crm_contact_list_members (list_id,contact_id) SELECT ?,id FROM crm_contacts WHERE id IN (SELECT value FROM json_each(?))',
-    ).bind(id, ids)
-  if (action === 'create') {
-    const name = requiredText(data.name, 'list name', 80).replace(/\s+/g, ' ')
-    const kind = data.kind
-    if (typeof kind !== 'string' || !['smart', 'empty', 'selected', 'snapshot'].includes(kind))
-      throw invalid()
-    const filter = criteria(data.filters)
-    if (
-      kind === 'smart' &&
-      ((filter.list && !filter.list.toLowerCase().startsWith('list:')) ||
-        (!filter.list && !filter.q && !filter.rules.length))
-    )
-      throw invalid()
-    if (await env.DB.prepare('SELECT 1 FROM crm_contact_lists WHERE name=?').bind(name).first())
-      throw new HttpError(409, 'A list with that name already exists.')
-    const id = crypto.randomUUID()
-    const writes = [
-      env.DB.prepare('INSERT INTO crm_contact_lists (id,name,created_by,criteria) VALUES (?,?,?,?)').bind(
-        id,
-        name,
-        m.id,
-        kind === 'smart' ? JSON.stringify(filter) : null,
-      ),
-    ]
-    if (kind === 'selected') writes.push(add(id, selection()))
-    if (kind === 'snapshot') {
-      const { where, bindings } = await filterSql(env, filter)
-      writes.push(
-        env.DB.prepare(
-          'INSERT INTO crm_contact_list_members (list_id,contact_id) SELECT ?,c.id FROM crm_contacts c WHERE ' +
-            where,
-        ).bind(id, ...bindings),
-      )
-    }
-    await env.DB.batch(writes)
-    return json({ id })
-  }
+  if (action === 'create') return json({ id: await createContactList(env, auth, data) })
   const row = await find(env, requiredText(data.id, 'list', 100))
   if (!editable(row))
     throw new HttpError(403, 'Only the list creator or an administrator can change this list.')
@@ -239,10 +232,10 @@ export async function contactLists(request: Request, env: Env, auth: AuthContext
     return json({ ok: true })
   }
   if (row.criteria !== null || !(action === 'add' || action === 'remove')) throw invalid()
-  const ids = selection()
+  const ids = selection(data.ids)
   const stmt =
     action === 'add'
-      ? add(row.id, ids)
+      ? add(env, row.id, ids)
       : env.DB.prepare(
           'DELETE FROM crm_contact_list_members WHERE list_id=? AND contact_id IN (SELECT value FROM json_each(?))',
         ).bind(row.id, ids)
