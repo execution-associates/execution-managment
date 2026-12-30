@@ -26,7 +26,7 @@ const { outputFiles } = await build({
   write: false,
   outdir: 'build',
   define: { 'process.env.NODE_ENV': '"production"' },
-  external: ['/coast.webp', '/mark.png'],
+  external: ['/*.webp', '/*.png'],
 })
 
 const png = Buffer.from(

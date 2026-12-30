@@ -1,4 +1,5 @@
 :root {
+  --workspace-image: url(/morning.webp);
   color-scheme: light;
   --canvas: #fbf6ed;
   --paper: #fffdf9;
@@ -53,20 +54,20 @@
 }
 html[data-theme='dark'] {
   color-scheme: dark;
-  --canvas: #141416;
-  --paper: #1d1d20;
-  --wash: #28282c;
+  --canvas: #151319;
+  --paper: #211e27;
+  --wash: #302839;
   --ink: #f7f4ed;
-  --muted: #bcb9c0;
-  --line: #38383d;
+  --muted: #c9bfce;
+  --line: #443849;
   --control-line: #58565b;
   --field-line: #78777e;
   --primary: #ffca8a;
   --primary-hover: #ffdaa9;
   --on-primary: #251506;
   --gold: #ffca8a;
-  --accent-bg: #382e26;
-  --accent-line: #8b6642;
+  --accent-bg: #442b3a;
+  --accent-line: #955765;
   --success: #aadcb5;
   --success-bg: #22362a;
   --info: #96d4cc;

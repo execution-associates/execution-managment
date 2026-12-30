@@ -50,6 +50,10 @@ Use the moon or sun in the header to switch between Pacific (light) and After Ho
 
 Use the menu layout button beside the sun or moon to switch between top navigation and a side rail. In your profile, **Menu position** lets you choose **Top**, **Side** or **Theme default**. Top and Side stay fixed when the theme changes. Theme default uses top navigation for Pacific and the side rail for After Hours. On smaller screens, the menu opens from your chosen edge. Change the position from your profile.
 
+### Custom branding
+
+The dashboard and dark page headers share `--workspace-image`. In a branded build, load your CSS after the app styles. Set `--workspace-image: url('/brand.webp')` on `:root` for both themes. Use `:root[data-theme='dark']` for a dark palette. The workspace inherits `--canvas`, `--paper`, `--wash`, `--line`, `--muted`, `--accent-bg` and `--accent-line`. Set `--workspace-rail` and `--workspace-topbar` to your own colors or gradients to customize dark navigation. Keep enough contrast for white type over the banner.
+
 ## Connect accounts from the workspace
 
 [Projects](docs/projects.md) shows the next milestone, schedule health and who can move blocked work forward. Link prerequisites, record outside approvals and use **Waiting on me** to find handoffs. Your connected assistant can read the same status with project and task permissions.
