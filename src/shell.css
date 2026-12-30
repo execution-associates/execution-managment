@@ -37,37 +37,30 @@
 }
 /* Keep the same coast from the dashboard through the workspace header. */
 html[data-theme='dark'] .shell {
-  --canvas: #151319;
-  --paper: #211e27;
-  --wash: #302839;
-  --muted: #c9bfce;
-  --line: #443849;
-  --accent-bg: #442b3a;
-  --accent-line: #955765;
   background: var(--canvas);
   min-height: 100dvh;
 }
-html[data-theme='dark'] .shell:not(.home) .surface {
+:where(html[data-theme='dark'] .shell:not(.home)) .surface {
   background:
     linear-gradient(180deg, #21122f8c, #2b142a63 90px, var(--canvas) 270px),
     linear-gradient(95deg, #191324dc, #311d3d70 55%, #45213444) top / 100% 270px no-repeat,
-    url(/morning.webp) center calc(120px - max(28vw, 273px)) / max(100%, 975px) auto no-repeat;
+    var(--workspace-image) center calc(120px - max(28vw, 273px)) / max(100%, 975px) auto no-repeat;
 }
-html[data-theme='dark'] .shell:not(.home) .topbar {
-  background: #21102b5c;
+:where(html[data-theme='dark'] .shell:not(.home)) .topbar {
+  background: var(--workspace-topbar, #21102b5c);
   border-color: #ffdfc63d;
 }
-html[data-theme='dark'] .shell:not(.home) :is(.horizon, .extra-nav) > button {
+[data-theme='dark'] :where(.shell:not(.home)) :is(.horizon, .extra-nav) > button {
   opacity: 1;
   text-shadow: 0 1px 4px #230e27;
 }
-html[data-theme='dark'] .shell .page-heading h1 {
+:where(html[data-theme='dark'] .shell) .page-heading h1 {
   font: 500 clamp(33px, 3vw, 46px)/1.1 var(--serif);
   letter-spacing: -0.04em;
   color: #fff2de;
   text-shadow: 0 1px 6px #1b102b94;
 }
-html[data-theme='dark'] .shell .page-heading p {
+:where(html[data-theme='dark'] .shell) .page-heading p {
   color: #f8e9ec;
   text-shadow: 0 1px 3px #1e0e2d;
 }
@@ -361,7 +354,7 @@ html[data-theme='dark'] .shell .page-heading p {
   scrollbar-width: thin;
 }
 [data-theme='dark'] .rail {
-  background: linear-gradient(155deg, #392344, #271d32 32%, var(--canvas) 82%);
+  background: var(--workspace-rail, linear-gradient(155deg, #392344, #271d32 32%, var(--canvas) 82%));
   color: #e0d6e5;
   border-color: #ffffff1a;
 }

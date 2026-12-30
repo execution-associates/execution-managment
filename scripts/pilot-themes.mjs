@@ -34,6 +34,47 @@ try {
   await toggle('dark')
   await click('Explore with sample data')
   await page.locator('.rail').waitFor()
+  // A branded build should only need root theme tokens, with no high-specificity shell overrides.
+  const brand = await page.addStyleTag({
+    content: `
+    :root[data-theme='dark'] {
+      --canvas: #102030;
+      --paper: #142434;
+      --wash: #222831;
+      --muted: #c5d6e7;
+      --line: #234567;
+      --accent-bg: #334455;
+      --accent-line: #556677;
+      --workspace-image: url(/coast.webp);
+      --workspace-rail: #102030;
+      --workspace-topbar: #123456;
+    }
+  `,
+  })
+  const inherited = await page.locator('.shell').evaluate((shell) => {
+    const palette = (el) =>
+      ['canvas', 'paper', 'wash', 'muted', 'line', 'accent-bg', 'accent-line'].map((name) =>
+        getComputedStyle(el)
+          .getPropertyValue('--' + name)
+          .trim(),
+      )
+    return { root: palette(document.documentElement), shell: palette(shell) }
+  })
+  assert.equal(inherited.root[0], '#102030')
+  assert.deepEqual(inherited.shell, inherited.root)
+  const background = (selector) =>
+    page.locator(selector).evaluate((el) => getComputedStyle(el).backgroundImage)
+  assert.match(await background('.welcome'), /coast\.webp/)
+  assert.equal(await background('.rail'), 'none')
+  await navigateTo(page, 'Contacts')
+  await page.locator('.shell:not(.home)').waitFor()
+  assert.match(await background('.surface'), /coast\.webp/)
+  assert.equal(
+    await page.locator('.topbar').evaluate((el) => getComputedStyle(el).backgroundColor),
+    'rgb(18, 52, 86)',
+  )
+  await brand.evaluate((el) => el.remove())
+  await navigateTo(page, 'Overview')
   await click('Messages')
   await page.locator('.overview-message').filter({ hasText: '11 works' }).click()
   await page.getByRole('heading', { name: 'Text message' }).waitFor()
@@ -82,7 +123,19 @@ try {
           await page.locator('main h1').first().waitFor()
           if (section === 'Overview') {
             const banner = page.locator('.overview .welcome')
-            assert.match(await banner.evaluate((el) => getComputedStyle(el).backgroundImage), /morning\.webp/)
+            const { configured, rendered } = await banner.evaluate((el) => {
+              // Resolve relative URLs and gradient colors the same way as the banner.
+              const probe = document.createElement('span')
+              probe.style.backgroundImage = 'var(--workspace-image)'
+              el.append(probe)
+              const configured = getComputedStyle(probe).backgroundImage
+              probe.remove()
+              return { configured, rendered: getComputedStyle(el).backgroundImage }
+            })
+            assert.ok(
+              configured !== 'none' && rendered.includes(configured),
+              'Banner should use the configured workspace image',
+            )
             assert.match(await banner.locator('h1').innerText(), /^Good (morning|afternoon|evening),/i)
             assert.doesNotMatch(await page.locator('main').innerText(), /\u00c2\u00b7|\u00e2\u20ac/)
           }

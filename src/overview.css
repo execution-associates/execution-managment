@@ -8,7 +8,7 @@
   background:
     linear-gradient(180deg, #140d37ac, transparent 54%, #29162ee6 100%),
     linear-gradient(90deg, #2414319c, #31122e1a 72%),
-    url(/morning.webp) center 60% / cover;
+    var(--workspace-image) center 60% / cover;
   color: #fff;
   padding: var(--header) var(--pad) 0;
 }
@@ -359,7 +359,7 @@
     background-position: 66% 59%;
     background-image:
       linear-gradient(180deg, #140d37ac, #140d3711 47%, #29162ed9 100%),
-      linear-gradient(90deg, #24143199, #31122e50 85%), url(/morning.webp);
+      linear-gradient(90deg, #24143199, #31122e50 85%), var(--workspace-image);
   }
   .welcome-inner {
     padding-top: 38px;
