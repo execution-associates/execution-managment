@@ -8,6 +8,7 @@ try {
   await admin()
   await page.getByText('Start blank', { exact: true }).click()
   await page.locator('.welcome').waitFor()
+  await page.route('**/api/assistant/connection/models', (route) => route.fulfill({ json: { models: [] } }))
   await click('Website builder')
   await click('Edit with AI')
   await page.locator('.site-agent').getByRole('button', { name: 'Connect AI' }).click()

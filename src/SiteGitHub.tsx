@@ -227,6 +227,7 @@ export default function SiteGitHub({
                       heroColor: undefined,
                       buttonColor: undefined,
                       visual: undefined,
+                      sectionOrder: undefined,
                       ...remote.copy,
                     })
                     report('GitHub version loaded in the preview. Review it before saving.')

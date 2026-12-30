@@ -64,6 +64,7 @@ import { receivesSms, twilioInbound, twilioPath } from './sms-inbound'
 import { dispatchSocialPosts, handleIntegrations, type IntegrationDependencies } from './integrations'
 import { handleMcp } from './mcp'
 import { sendMail } from './mail'
+import { bundleEditorRoute } from './bundle-editor'
 import { releaseApi, serveRelease } from './site-releases'
 import { handleWebsite } from './site'
 import { assistantRoute } from './assistant'
@@ -286,6 +287,7 @@ async function api(request: Request, env: Env, pathname: string, ctx?: Execution
   if (pathname === '/api/support') return supportAdmin(request, env, auth)
   if (pathname === '/api/diagnostics' || pathname.startsWith('/api/diagnostics/'))
     return diagnosticsRoute(request, env, auth)
+  if (pathname === '/api/website/bundle-editor') return bundleEditorRoute(request, env, auth)
   if (pathname === '/api/website' || pathname.startsWith('/api/website/'))
     return (await handleWebsite(request, env, auth)) ?? json({ error: 'Endpoint not found.' }, 404)
   if (pathname === '/api/assistant' || pathname.startsWith('/api/assistant/'))

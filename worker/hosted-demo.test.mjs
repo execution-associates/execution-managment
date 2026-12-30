@@ -13,13 +13,13 @@ beforeAll(async () => {
    async fetch(req) {
      const upgrade = new URL(req.url).searchParams.has('preStudio')
      if (upgrade) {
-       this.ctx.storage.sql.exec('DROP TABLE studio_reviews; DROP TABLE studio_agenda')
+       this.ctx.storage.sql.exec('DROP TABLE ai_personal_connections; DROP TABLE bundle_edits; DROP TABLE studio_reviews; DROP TABLE studio_agenda')
        await this.ctx.storage.delete('studioReady')
      }
      const response = await super.fetch(req)
      if (upgrade) {
-       this.ctx.storage.sql.exec('SELECT 1 FROM studio_reviews,studio_agenda LIMIT 0')
-       if(await this.ctx.storage.get('studioReady') !== 2) throw Error('Missing Studio migrations')
+       this.ctx.storage.sql.exec('SELECT 1 FROM studio_reviews,studio_agenda,bundle_edits,ai_personal_connections LIMIT 0')
+       if(await this.ctx.storage.get('studioReady') !== 4) throw Error('Missing Studio migrations')
      }
      return response
    }

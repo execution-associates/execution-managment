@@ -1,0 +1,25 @@
+.bundle-editor .website-builder-title p {
+  overflow-wrap: anywhere;
+}
+.bundle-editor .website-builder-panel {
+  flex: 1;
+}
+.bundle-editor .website-preview-canvas {
+  position: relative;
+}
+.bundle-editor .bundle-editor-empty {
+  margin: auto;
+  color: var(--muted);
+}
+.bundle-editor .bundle-editor-danger {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.bundle-editor .design-layers {
+  max-height: 22rem;
+  overflow: auto;
+}
+.bundle-editor .website-preview-canvas iframe {
+  background: #fff;
+}

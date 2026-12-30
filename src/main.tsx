@@ -54,6 +54,7 @@ import { icons, Navigation, usePageTitle } from './Navigation'
 import './shell.css'
 import Assistant from './AssistantPanel'
 import type { PageChoice } from './WebsiteHome'
+const BundleEditor = lazy(() => import('./BundleEditor'))
 const WebsiteHome = lazy(() => import('./WebsiteHome'))
 const SiteBuilder = lazy(() => import('./SiteBuilder'))
 import type { Question } from './reports/operations'
@@ -91,6 +92,7 @@ type Overlay =
   | 'csv'
   | 'assistant'
   | 'website'
+  | 'bundle-editor'
   | 'editor'
   | 'reports'
   | 'operations'
@@ -193,13 +195,26 @@ function WorkspaceApp({
     () => sections.find((s) => s === location.hash.slice(1)) ?? 'Overview',
   )
   const appearance = useAppearance(snapshot?.memberId, demo)
-  const [overlay, setOverlay] = useState<Overlay>()
+  const [overlay, setOverlay] = useState<Overlay | undefined>(() =>
+    location.hash === '#Website' ? 'website' : undefined,
+  )
+  const [bundlePath, setBundlePath] = useState('')
+  function openWebsite() {
+    siteStart('site')
+    if (location.hash !== '#Website') history.pushState(null, '', '#Website')
+    setOverlay('website')
+  }
   const [choice, selectPage] = useState<PageChoice>({ slug: '' })
   const { pagePreview, previewPage } = appearance
   const [siteAI, configureSiteAI] = useState(false)
   const [voicePrompt, setVoicePrompt] = useState('')
   const [siteMode, siteStart] = useState<'site' | 'migration' | 'landing'>('site')
-  const [brief, prepare] = useState<{ text: string; advanced: boolean; preferConnected?: boolean; website?: boolean }>({
+  const [brief, prepare] = useState<{
+    text: string
+    advanced: boolean
+    preferConnected?: boolean
+    website?: boolean
+  }>({
     text: '',
     advanced: false,
   })
@@ -307,7 +322,12 @@ function WorkspaceApp({
     }
   }, [demo, snapshot, overlay, search])
   const saving = useRef(false)
-  const close = () => {
+  function close() {
+    if (location.hash === '#Website') history.replaceState(null, '', '#' + section)
+    resetOverlay()
+  }
+  function resetOverlay() {
+    setBundlePath('')
     previewPage(undefined)
     configureSiteAI(false)
     setVoicePrompt('')
@@ -380,7 +400,9 @@ function WorkspaceApp({
       openOffice(officeRoute())
       setSection(sections.find((s) => s === location.hash.slice(1)) || 'Overview')
       focus(undefined)
-      close()
+      const pages = location.hash === '#Website'
+      resetOverlay()
+      if (pages) setOverlay('website')
     }
     const onKey = (e: KeyboardEvent) => {
       if (
@@ -632,7 +654,7 @@ function WorkspaceApp({
         dashboard={dashboard}
         previewLayout={pagePreview?.layout}
         create={() => setOverlay('create')}
-        website={() => setOverlay('website')}
+        website={openWebsite}
         setup={() => setSetup(true)}
       />
     ),
@@ -698,6 +720,7 @@ function WorkspaceApp({
       <div className="surface">
         <header className="topbar">
           <Navigation
+            website={openWebsite}
             {...props}
             finance={finance.active}
             position={appearance.position}
@@ -812,10 +835,17 @@ function WorkspaceApp({
           <WebsiteHome
             demo={demo}
             initial={siteMode}
+            openBundle={(path) => {
+              setBundlePath(path)
+              setOverlay('bundle-editor')
+            }}
             onClose={close}
             edit={edit}
             ask={(text, slug, advanced) => ask(text, slug, advanced, true, true)}
           />
+        )}
+        {me.role === 'admin' && overlay === 'bundle-editor' && bundlePath && (
+          <BundleEditor key={bundlePath} path={bundlePath} onClose={close} back={openWebsite} />
         )}
         {me.role === 'admin' && overlay === 'editor' && (
           <SiteBuilder
@@ -827,7 +857,7 @@ function WorkspaceApp({
             suggestedCopy={choice.copy}
             connecting={siteAI}
             connectAI={() => configureSiteAI(true)}
-            back={() => setOverlay('website')}
+            back={openWebsite}
           />
         )}
       </Suspense>
@@ -865,7 +895,9 @@ function WorkspaceApp({
             onClose={close}
             appearance={appearance}
             websitePage={choice.slug}
-            pageTitle={brief.website ? (choice.slug ? '/landing/' + choice.slug : 'Website homepage') : title(active)}
+            pageTitle={
+              brief.website ? (choice.slug ? '/landing/' + choice.slug : 'Website homepage') : title(active)
+            }
             pageScope={!brief.website && overlay === 'assistant'}
             dashboard={active === 'Overview' ? dashboard : undefined}
             previewPage={previewPage}
@@ -1004,7 +1036,7 @@ function WorkspaceApp({
         <Modal title="Create" onClose={close}>
           <div className="result-list">
             {me.role === 'admin' && (
-              <button onClick={() => setOverlay('website')}>
+              <button onClick={openWebsite}>
                 <Globe />
                 Website
               </button>

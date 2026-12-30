@@ -93,7 +93,10 @@ export function workspaceSearch(
         { overlay: 'reports', label: 'Reporting studio', detail: 'Charts and calculations' },
         'dashboards reports tableau power bi looker',
       )
-    shortcut({ overlay: 'website', label: 'Website', detail: 'Builder' }, 'website builder')
+    shortcut(
+      { overlay: 'website', label: 'Website', detail: 'Pages and visual editor' },
+      'website builder edit pages design',
+    )
     shortcut(
       { section: 'Settings', id: 'ai', label: 'Connect AI', detail: 'API keys and CLI' },
       'refuseless deepseek openrouter cheaperinference claude code codex sign in chatgpt',

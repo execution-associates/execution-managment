@@ -6,6 +6,7 @@ import {
   CircleDollarSign,
   ContactRound,
   FolderClosed,
+  Globe,
   Inbox,
   Kanban,
   LayoutDashboard,
@@ -63,11 +64,12 @@ export function usePageTitle() {
 type NavProps = Pick<PageProps, 'go' | 'section' | 'me' | 'data'> & {
   position: 'top' | 'side'
   finance?: boolean
+  website: () => void
   unread: number
   can: (section: Section) => boolean
 }
 
-export function Navigation({ position, section, go, can, unread, data, me, finance }: NavProps) {
+export function Navigation({ position, section, go, can, unread, data, me, finance, website }: NavProps) {
   const { t } = useI18n()
   const title = usePageTitle()
   const labelFor = (s: Section) =>
@@ -132,8 +134,9 @@ export function Navigation({ position, section, go, can, unread, data, me, finan
   const groupLinks = (secondary = false) =>
     groups.map(([name, items]) => {
       const links = items.filter((s) => can(s) && (!secondary || !primary.includes(s)))
+      const showWebsite = name === 'Business' && me.role === 'admin'
       return (
-        links.length > 0 && (
+        (links.length > 0 || showWebsite) && (
           <div key={name} className="nav-group">
             <h3>
               {name === 'Workspace'
@@ -143,6 +146,18 @@ export function Navigation({ position, section, go, can, unread, data, me, finan
                   : t([name, 'Administración', 'Administration'])}
             </h3>
             {links.map(link)}
+            {showWebsite && (
+              <button
+                onClick={() => {
+                  setMore(false)
+                  drawer.current?.close()
+                  website()
+                }}
+              >
+                <Globe aria-hidden="true" />
+                {t(['Website', 'Sitio web', 'Site web'])}
+              </button>
+            )}
           </div>
         )
       )
@@ -199,7 +214,7 @@ export function Navigation({ position, section, go, can, unread, data, me, finan
       {brand(false)}
       <nav className="horizon">
         {primary.filter(can).map(link)}
-        {extra.length > 0 && (
+        {(extra.length > 0 || me.role === 'admin') && (
           <div className="extra-nav" ref={menu}>
             <button
               ref={trigger}
