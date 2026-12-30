@@ -11,6 +11,7 @@ const bytes = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0))
 const encoded = (b: Uint8Array) => btoa(String.fromCharCode(...b))
 const text = new TextEncoder()
 const callback = '/api/providers/google/callback'
+const hostEnvironments = new WeakMap<Secrets, Secrets>()
 export const aiFields = {
   refuseless: ['REFUSELESS_API_KEY', 'REFUSELESS_MODEL'],
   openrouter: ['OPENROUTER_API_KEY', 'OPENROUTER_MODEL'],
@@ -39,11 +40,17 @@ export async function encryptCredential(env: Secrets, name: string, value: strin
   )
   return { name, iv: encoded(iv), ciphertext: encoded(new Uint8Array(data)) }
 }
-export async function seal(env: Secrets, name: string, value: string) {
+export async function seal(
+  env: Secrets,
+  name: string,
+  value: string,
+  condition?: { sql: string; params: (string | number)[] },
+) {
   const row = await encryptCredential(env, name, value)
   return env.DB.prepare(
-    'INSERT OR REPLACE INTO provider_credentials (name,iv,ciphertext) VALUES(?,?,?)',
-  ).bind(name, row.iv, row.ciphertext)
+    'INSERT OR REPLACE INTO provider_credentials (name,iv,ciphertext) SELECT ?,?,?' +
+      (condition ? ' WHERE ' + condition.sql : ''),
+  ).bind(name, row.iv, row.ciphertext, ...(condition?.params ?? []))
 }
 async function decrypt(aes: CryptoKey, row: Row) {
   const value = await crypto.subtle.decrypt(
@@ -73,7 +80,12 @@ export async function withCredentials(env: Secrets): Promise<Secrets> {
     if (!fields.has(row.name)) continue
     Object.assign(result, { [row.name]: await decrypt(aes, row) })
   }
+  hostEnvironments.set(result, env)
   return result
+}
+
+export function hostAiKey(env: Secrets, field: (typeof aiFields)[keyof typeof aiFields][0]) {
+  return (hostEnvironments.get(env) ?? env)[field]
 }
 export async function credentialsRoute(request: Request, env: Secrets, auth: AuthContext) {
   if (auth.member.role !== 'admin') throw new HttpError(403, 'Administrator access required.')

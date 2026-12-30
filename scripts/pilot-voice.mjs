@@ -5,10 +5,14 @@ const click = (name) => page.getByRole('button', { name, exact: true }).click()
 const errors = []
 page.on('pageerror', (e) => errors.push(e.message))
 try {
+  await page.route('**/api/assistant/connection/models', (route) =>
+    route.fulfill({ json: { models: [{ id: 'example/model', name: 'Example model' }] } }),
+  )
   await admin()
   await page.getByText('Start blank', { exact: true }).click()
   await click('Connect AI')
   await click('OpenRouter')
+  await page.getByLabel('Use this connection for').selectOption('team')
   await page.getByLabel('Model ID').fill('example/model')
   await page.getByLabel('API key', { exact: true }).fill('dummy-test-key')
   await click('Save connection')

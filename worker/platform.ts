@@ -205,7 +205,7 @@ function triggeredEvents(before: Workspace, after: Workspace, writeId: string): 
   return events
 }
 
-function memberChanges(
+async function memberChanges(
   env: Env,
   previous: Workspace,
   next: Workspace,
@@ -332,6 +332,16 @@ function memberChanges(
       AND member_id IN (SELECT value FROM json_each(?)) ${guarded}`,
     ).bind(now, revoked, writeId),
   ]
+  if (
+    await env.DB.prepare(
+      "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ai_personal_connections'",
+    ).first()
+  )
+    writes.push(
+      env.DB.prepare(
+        'DELETE FROM ai_personal_connections WHERE member_id IN (SELECT value FROM json_each(?)) ' + guarded,
+      ).bind(revoked, writeId),
+    )
   // A signed-in admin changing their own address keeps their passphrase.
   // An address reassigned by another admin still requires a fresh invitation.
   if (retainedHash && retainedMember) {
@@ -453,7 +463,7 @@ export async function writeWorkspace(
       ]
     }),
     ...automation,
-    ...memberChanges(env, current.workspace, workspace, writeId, now, retained),
+    ...(await memberChanges(env, current.workspace, workspace, writeId, now, retained)),
     ...(options.writes?.(writeId) ?? []),
   ]
   const result = additional.length ? (await env.DB.batch([write, ...additional]))[0] : await write.run()

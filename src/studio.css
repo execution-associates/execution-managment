@@ -128,6 +128,25 @@ html[data-accent]:not([data-accent='default']) .btn.primary:hover {
   max-height: 180px;
   overflow: auto;
 }
+.studio-connection-form {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.studio-connection label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.studio-connection select {
+  width: 100%;
+}
+.studio-load-models {
+  justify-self: start;
+}
+.studio-team-access button {
+  margin-top: 5px;
+}
 .studio-composer textarea {
   border: 0;
   background: transparent;
@@ -359,4 +378,18 @@ html[data-theme='dark'] .modal.page-assistant:has([data-page-preview])::backdrop
   .missing-details summary {
     padding: 12px;
   }
+}
+
+.studio-team-access label.studio-grant-all {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.studio-team-access .studio-grant-all input[type='checkbox'] {
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+.studio-team-access details {
+  overflow-wrap: anywhere;
 }

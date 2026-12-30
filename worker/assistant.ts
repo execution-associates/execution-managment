@@ -2,10 +2,11 @@ import { storeStudioReview, beginStudioReview, currentStudioReview, guardStudioR
 import { studioTools, readTurn } from './studio-reads'
 import { checkAppearanceScope } from '../src/assistant'
 import { studioRecordInstruction } from '../src/studio-records'
-import { aiFields, seal } from './credentials'
+import { activeAiConnection, aiConnectionRoute, aiProvider, aiStatus } from './ai-connections'
+import { connectionRoute, modelCatalogRoute } from '../src/ai-connection'
 import { allowed, hasStudio } from '../src/agent-permissions'
 import { agentPrompt, agentSuggestion, applyAgentAction } from './agent-permissions'
-import { type Gateway, type ChatTurn } from '../src/assistant'
+import type { ChatTurn } from '../src/assistant'
 import type { AuthContext, Env } from './platform'
 import { HttpError, isObject, json, readBoundedStream, readJsonObject, requiredText } from './http'
 import { sections } from './access'
@@ -21,7 +22,9 @@ export const endpoints = {
   openrouter: 'https://openrouter.ai/api/v1/chat/completions',
   cheaperinference: 'https://api.cheaperinference.com/v1/chat/completions',
 }
-const validModel = /^[\w.:/-]{1,160}$/
+const chatPath = '/api/assistant'
+const connectionPath = '/api/' + connectionRoute
+const catalogPath = '/api/' + modelCatalogRoute
 export async function assistantRoute(
   request: Request,
   env: Env & { CREDENTIALS_KEY?: string },
@@ -35,10 +38,11 @@ export async function assistantRoute(
   if (!hasStudio(member)) return deny()
   const path = new URL(request.url).pathname
   if (path === '/api/assistant/apply') return applyAgentAction(request, env, auth)
-  if (!admin && (path === '/api/assistant/connection' || path === '/api/assistant/pair')) return deny()
+  if (!admin && path === '/api/assistant/pair') return deny()
   if ((path === '/api/assistant/client' || path === '/api/assistant/live') && !allowed(member, 'cli'))
     return deny()
-  if (path === '/api/assistant' && request.method === 'POST' && !allowed(member, 'api')) return deny()
+  if ([chatPath, connectionPath, catalogPath].includes(path) && request.method === 'POST' && !allowed(member, 'api'))
+    return deny()
   if (path === '/api/assistant/client') return clientAdmin(request, env, auth)
   if (path === '/api/assistant/live' && request.method === 'POST') {
     const client = await connectedClient(env, auth.sessionHash)
@@ -46,49 +50,13 @@ export async function assistantRoute(
     return pairedChat(request, env, auth, client)
   }
   if (path === '/api/assistant/pair' && request.method === 'POST') return pairedChat(request, env, auth)
-  if (request.method === 'GET' && path === '/api/assistant') {
-    const names = Object.values(aiFields).flat()
-    const stored = await env.DB.prepare(
-      `SELECT name FROM provider_credentials WHERE name IN (${names.map(() => '?').join(',')})`,
-    )
-      .bind(...names)
-      .all<{ name: string }>()
-    return json({
-      pair: admin && (await canPair(env)),
-      editable: admin && (env.CREDENTIALS_KEY?.length ?? 0) >= 32,
-      connections: Object.fromEntries(
-        Object.entries(aiFields).map(([provider, [key, model]]) => [
-          provider,
-          {
-            configured: allowed(member, 'api') && Boolean(env[key] && env[model]),
-            model: admin ? env[model] || '' : '',
-            saved: admin && stored.results.some((s) => s.name === key),
-          },
-        ]),
-      ),
-    })
-  }
-  if (request.method !== 'POST' || !['/api/assistant', '/api/assistant/connection'].includes(path))
+  if (request.method === 'GET' && path === chatPath) return aiStatus(env, auth, admin && (await canPair(env)))
+  if (request.method !== 'POST' || ![chatPath, connectionPath, catalogPath].includes(path))
     throw new HttpError(404, 'Unknown assistant endpoint.')
-  const body = await readJsonObject(request, path.endsWith('connection') ? 8192 : 2_200_000)
-  if (typeof body.provider !== 'string' || !Object.hasOwn(endpoints, body.provider))
-    throw new HttpError(400, 'Select a supported AI provider.')
-  const provider = body.provider as Gateway
-  const [key, model] = aiFields[provider]
-  if (path.endsWith('/connection')) {
-    if (body.remove === true) {
-      await env.DB.prepare('DELETE FROM provider_credentials WHERE name IN (?,?)').bind(key, model).run()
-    } else {
-      const secret = requiredText(body.key, 'API key', 2048)
-      const id = requiredText(body.model, 'model ID', 160)
-      if (!validModel.test(id) || !/^[!-~]+$/.test(secret))
-        throw new HttpError(400, 'Check your API key and model ID.')
-      await env.DB.batch([await seal(env, key, secret), await seal(env, model, id)])
-    }
-    return json({ ok: true })
-  }
-  if (!env[key] || !env[model] || !validModel.test(env[model]))
-    throw new HttpError(400, 'Connect your AI provider and choose a model first.')
+  const body = await readJsonObject(request, path === chatPath ? 2_200_000 : 8192)
+  if (path !== chatPath) return aiConnectionRoute(env, auth, body, path === catalogPath)
+  const provider = aiProvider(body.provider)
+  const { key, model } = await activeAiConnection(env, auth, provider)
   const message = requiredText(body.message, 'request', 4000)
   const history = body.history ?? []
   if (!Array.isArray(history) || history.length > 8) throw new HttpError(400, 'Start a new conversation.')
@@ -212,7 +180,7 @@ export async function assistantRoute(
   }
   const payload = {
     ...(provider === 'refuseless' && { thinking: { type: 'disabled' }, temperature: 0 }),
-    model: env[model],
+    model,
     max_tokens: 2600,
     messages: [
       {
@@ -256,7 +224,7 @@ export async function assistantRoute(
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: 'Bearer ' + env[key],
+          Authorization: 'Bearer ' + key,
         },
         // Workers reject redirect: 'error' on our compatibility date. Fail on every non-2xx below.
         redirect: 'manual',

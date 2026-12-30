@@ -128,11 +128,12 @@ it('defaults to no AI and prevents permission escalation and disclosure in ordin
   expect((await api(user, 'workspace', data)).status).toBe(403)
   expect(fetch).not.toHaveBeenCalled()
 })
-it('permits questions but no model actions, pairing, connection changes or other privileged prompts', async () => {
+it('permits API chat and personal connections while restricting team settings and privileged prompts', async () => {
   const user = await create('Jordan', ['api'])
   const status = await (await api(user, 'assistant')).json()
   expect(status.connections.openrouter).toEqual({ configured: true, model: '', saved: false })
-  expect(status.editable || status.pair).toBe(false)
+  expect(status.editable).toBe(true)
+  expect(status.pair).toBe(false)
   for (const path of ['assistant/client', 'assistant/connection', 'assistant/pair', 'assistant/live'])
     expect((await api(user, path, ask)).status).toBe(403)
   for (const key of ['operations', 'siteEdit', 'briefing', 'report'])
@@ -927,7 +928,7 @@ it('binds record approvals to the exact session, revision and reviewed content',
     },
   }
   expect(
-    (await api(owner, 'assistant/connection', { provider: 'refuseless', key: 'fixture', model: 'fixture' }))
+    (await api(owner, 'assistant/connection', { provider: 'refuseless', key: 'fixture-key', model: 'fixture' }))
       .status,
   ).toBe(200)
   respond(input)
@@ -971,7 +972,7 @@ it('persists Studio grants on a custom role, applies corrections and honors remo
   const member = async () => (await get(user)).workspace.members.find((m) => m.id === 'Nia')
   expect((await member()).agentAccess).toEqual(role.agentAccess)
   expect(
-    (await api(owner, 'assistant/connection', { provider: 'refuseless', key: 'fixture', model: 'fixture' }))
+    (await api(owner, 'assistant/connection', { provider: 'refuseless', key: 'fixture-key', model: 'fixture' }))
       .status,
   ).toBe(200)
   const request = {

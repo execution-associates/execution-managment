@@ -5,11 +5,12 @@ import { ArrowUp, Check, Code2, Globe, ImagePlus, KeyRound, RotateCcw, Sparkles,
 import {
   AIConnections,
   CliSetup,
-  HostHelp,
+  ProviderConnection,
   hostedDemo,
   type Connection,
   type LiveClient,
 } from './AIConnections'
+import { connectionRoute, teamChatPlan, scopeLabels, type AssistantStatus } from './ai-connection'
 import type { PageProps, Rule } from './model'
 import { api, CopyButton, Modal } from './ui'
 import type { useAppearance } from './Appearance'
@@ -45,16 +46,10 @@ import {
   parseSuggestion,
   systemPrompt,
   type ChatTurn,
-  type Gateway,
   type Suggestion,
 } from './assistant'
 
 type Mode = Connection | 'guided' | 'code' | 'paired'
-interface Status {
-  editable: boolean
-  pair: boolean
-  connections: Record<Gateway, { configured: boolean; model: string; saved: boolean }>
-}
 const modes = {
   guided: 'Copy to another chat',
   codex: 'Codex CLI',
@@ -80,11 +75,6 @@ const crmSamples = {
   contactList: 'Create a smart contact list for contacts tagged Newsletter.',
   mailDraft: 'Draft a short email thanking a client for their feedback.',
   campaign: 'Help me schedule an email campaign for an existing contact list.',
-}
-const providerUrls = {
-  refuseless: 'https://refuseless.com/console/api-keys',
-  openrouter: 'https://openrouter.ai/settings/keys',
-  cheaperinference: 'https://www.cheaperinference.com/docs',
 }
 const link = 'https://github.com/execution-associates/execution-managment/blob/main/docs/'
 function downloadRequest(section: string, message: string, image?: string) {
@@ -134,6 +124,7 @@ export default function Assistant({
   previewPage?: (preview?: PagePreview) => void
 }) {
   const admin = me.role === 'admin'
+  const accessPlan = admin ? teamChatPlan(data) : undefined
   const crmActions = availableCrmActions(me)
   const examples = [
     ...(admin ? (section === 'Workflows' ? workflowSamples : samples) : delegatedExamples(me)),
@@ -150,20 +141,19 @@ export default function Assistant({
   const preference = 'crm.chat.' + me.id
   const [mode, setMode] = useState<Mode>(() => {
     const saved = sessionStorage.getItem(preference)
+    if (admin && advanced) return 'code'
+    if (initialConnection && validMode(initialConnection)) return initialConnection
     if (!admin)
       return saved && validMode(saved) ? (saved as Mode) : allowed(me, 'api') ? 'openrouter' : 'codex'
-    return advanced
-      ? 'code'
-      : (initialConnection ??
-          (!demo &&
-          !hostedDemo &&
-          (saved === 'refuseless' ||
-            saved === 'openrouter' ||
-            saved === 'cheaperinference' ||
-            saved === 'claude' ||
-            saved === 'codex')
-            ? saved
-            : 'guided'))
+    return !demo &&
+      !hostedDemo &&
+      (saved === 'refuseless' ||
+        saved === 'openrouter' ||
+        saved === 'cheaperinference' ||
+        saved === 'claude' ||
+        saved === 'codex')
+      ? saved
+      : 'guided'
   })
   const client = mode === 'codex' || mode === 'claude' ? mode : undefined
   const [live, setLive] = useState<LiveClient>()
@@ -172,7 +162,7 @@ export default function Assistant({
   const route = client ? 'assistant/live' : 'assistant/pair'
   const provider =
     mode === 'refuseless' || mode === 'openrouter' || mode === 'cheaperinference' ? mode : undefined
-  const [status, setStatus] = useState<Status>()
+  const [status, setStatus] = useState<AssistantStatus>()
   const [error, fail] = useState('')
   const [pending, busy] = useState(false)
   const acting = useRef(false)
@@ -195,16 +185,17 @@ export default function Assistant({
   }>()
   const [receipt, setReceipt] = useState<CustomizationUndo>()
   const [image, attach] = useState<string>()
-  const [settings, configure] = useState(false)
+  const [settings, configure] = useState(
+    Boolean(initialConnection && Object.hasOwn(gateways, initialConnection)),
+  )
   const [prompt, setPrompt] = useState('')
   const [answer, paste] = useState('')
   const [codeTarget, setCodeTarget] = useState('codex')
   const [code, pair] = useState(() => crypto.randomUUID())
   const [turn, wait] = useState('')
   const [result, report] = useState('')
-  const [model, setModel] = useState('')
-  const [secret, setSecret] = useState('')
   const connection = provider && status?.connections[provider]
+  const scopes = provider ? status?.scopes?.[provider] : undefined
   const currentAppearance = {
     missingDetails: appearance.missingDetails,
     accent: appearance.accent,
@@ -253,13 +244,11 @@ export default function Assistant({
     clearPreview()
     attach(undefined)
     configure(false)
-    setSecret('')
-    setModel('')
     wait('')
     pair(crypto.randomUUID())
   }
   const load = async () => {
-    const value = await api<Status>('assistant')
+    const value = await api<AssistantStatus>('assistant')
     setStatus(value)
     if (
       admin &&
@@ -274,7 +263,7 @@ export default function Assistant({
       )
       if (active) setMode((prev) => (prev === 'guided' ? active : prev))
     }
-    if (!admin && allowed(me, 'api') && !sessionStorage.getItem(preference)) {
+    if (!admin && !initialConnection && allowed(me, 'api') && !sessionStorage.getItem(preference)) {
       const active = (['refuseless', 'openrouter', 'cheaperinference'] as const).find(
         (k) => value.connections[k]?.configured,
       )
@@ -783,17 +772,15 @@ export default function Assistant({
                 ))}
             </select>
           </label>
-          {admin && provider && connection?.configured && (
+          {provider && allowed(me, 'api') && connection?.configured && (
             <button
+              type="button"
               className="btn small"
-              title="Manage connection"
-              aria-label="Manage connection"
-              onClick={() => {
-                setModel(connection.model)
-                configure(!settings)
-              }}
+              disabled={pending}
+              aria-expanded={settings}
+              onClick={() => configure(!settings)}
             >
-              <KeyRound /> Manage API key
+              <KeyRound /> {settings ? (connectionOnly ? 'Done' : 'Back to chat') : 'Manage connection'}
             </button>
           )}
           {admin && !connectionOnly && (
@@ -834,6 +821,7 @@ export default function Assistant({
             choose={(target) => {
               reset()
               setMode(target)
+              configure(Object.hasOwn(gateways, target))
             }}
           />
         )}
@@ -849,88 +837,48 @@ export default function Assistant({
               })
             }
           />
-        ) : provider && showConnection && !admin ? (
-          <p className="studio-box">
-            {status
-              ? 'Ask an administrator to connect ' + gateways[provider] + ' or choose another assistant.'
-              : 'Checking connection…'}
-          </p>
         ) : provider && showConnection ? (
-          <form
-            className="studio-box"
-            onSubmit={(e) => {
-              e.preventDefault()
+          <ProviderConnection
+            key={JSON.stringify([provider, Boolean(status), accessPlan?.names, accessPlan?.roleNames])}
+            provider={provider}
+            scopes={scopes}
+            admin={admin}
+            members={admin ? data.members.filter((member) => allowed(member, 'api')).length : 0}
+            accessPlan={accessPlan}
+            openTeam={() => go('Team')}
+            editable={status?.editable}
+            pending={pending}
+            demo={demo || hostedDemo}
+            save={(scope, model, key, grantAll) =>
               void act(async () => {
-                await api('assistant/connection', { provider, model, key: secret })
-                setSecret('')
+                await api(connectionRoute, { provider, scope, model, ...(key ? { key } : {}) })
+                reset()
                 await load()
-                configure(false)
-                report('Connection saved. Send a prompt to test your model.')
+                if (grantAll && accessPlan && accessPlan.names.length) {
+                  const granted = await save(accessPlan.changes(), 'API chat enabled for the team.')
+                  if (!granted)
+                    throw Error(
+                      'Connection saved. Team access could not be updated. Check permissions in Team and try again.',
+                    )
+                }
+                report(scopeLabels[scope] + ' connection saved.')
               })
-            }}
-          >
-            <h3>Connect {gateways[provider]} with an API key</h3>
-            <p>
-              Use a{' '}
-              <a href={providerUrls[provider]} target="_blank" rel="noreferrer">
-                provider key
-              </a>{' '}
-              for this workspace. Administrators share its billing. Choose a vision model for screenshots.
-            </p>
-            {demo || hostedDemo ? (
-              <p>API connections are disabled in the sample workspace.</p>
-            ) : !status ? (
-              <p>Checking key storage…</p>
-            ) : !status.editable ? (
-              <HostHelp />
-            ) : (
-              <>
-                <label>
-                  Model ID
-                  <input
-                    required
-                    value={model}
-                    maxLength={160}
-                    placeholder="Exact ID from the provider catalog"
-                    onChange={(e) => setModel(e.target.value)}
-                  />
-                </label>
-                <label>
-                  API key
-                  <input
-                    autoComplete="off"
-                    type="password"
-                    value={secret}
-                    onChange={(e) => setSecret(e.target.value)}
-                    required
-                  />
-                </label>
-                <div className="actions">
-                  <button className="btn primary" disabled={pending}>
-                    Save connection
-                  </button>
-                  {connection?.saved && (
-                    <button
-                      type="button"
-                      disabled={pending}
-                      className="btn"
-                      onClick={() =>
-                        void act(async () => {
-                          await api('assistant/connection', { provider, remove: true })
-                          setSecret('')
-                          sessionStorage.removeItem(preference)
-                          await load()
-                          report('Saved credentials removed. Host settings still apply.')
-                        })
-                      }
-                    >
-                      Remove saved key
-                    </button>
-                  )}
-                </div>
-              </>
-            )}
-          </form>
+            }
+            disconnect={(scope) =>
+              void act(async () => {
+                await api(connectionRoute, { provider, scope, remove: true })
+                reset()
+                sessionStorage.removeItem(preference)
+                const updated = await load()
+                const active = updated.scopes[provider].active
+                report(
+                  scopeLabels[scope] +
+                    ' saved connection disconnected.' +
+                    (active ? ' Current connection · ' + scopeLabels[active] + '.' : ''),
+                )
+              })
+            }
+          />
         ) : connectionOnly && mode !== 'guided' ? (
           <div className="studio-box">
             <button className="btn primary" onClick={onClose}>
@@ -1079,8 +1027,10 @@ export default function Assistant({
                     </p>
                   ) : (
                     <p className="studio-note">
-                      {admin && connection?.model} Sends messages, permitted context and any screenshot to{' '}
-                      {provider && gateways[provider]}. Usage fees may apply.
+                      {scopes?.active && <strong>{scopeLabels[scopes.active]} · </strong>}
+                      {connection && connection.model ? connection.model + ' · ' : ''}
+                      Sends messages, permitted context and any screenshot to {provider && gateways[provider]}
+                      . Usage fees may apply.
                     </p>
                   )}
                   {provider === 'refuseless' &&

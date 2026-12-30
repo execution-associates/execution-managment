@@ -2,7 +2,7 @@ import { flowGroupOf } from './workflow-conditions'
 import type { Member, Rule, Section } from './model'
 
 export const agentRights = {
-  api: ['Use API chat', 'Use the company’s configured models and credits. Keys stay private.'],
+  api: ['Use API chat', 'Use a personal API key or the workspace’s shared models and credits.'],
   cli: ['Pair a personal CLI', 'Connect Codex or Claude Code to this person’s session.'],
   appearance: ['Customize personal view', 'Review changes to your own dashboard and appearance.'],
   readCalendar: [
