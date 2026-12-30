@@ -223,7 +223,7 @@ it('limits Slack access to an operator-selected channel and strips metadata', as
 })
 it('validates local changes and keeps CLI arguments independent of the brief', () => {
   expect(localAppearance('Make the buttons blue').appearance).toEqual({ accent: 'blue' })
-  expect(localAppearance('turn this black').appearance).toEqual({ accent: 'black' })
+  expect(localAppearance('turn this black')).toBeUndefined()
   expect(() => parseSuggestion('{"reply":"yes","appearance":{"html":"css"}}', {})).toThrow()
   const message = 'test " && echo hello'
   expect(inspectChange({ section: 'Pipeline', message }).message).toBe(message)

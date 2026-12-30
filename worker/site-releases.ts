@@ -42,7 +42,7 @@ const types: Record<string, string> = {
   wasm: 'application/wasm',
   zip: 'application/zip',
 }
-function contentType(path: string) {
+export function contentType(path: string) {
   const ext = path.slice(path.lastIndexOf('.') + 1).toLowerCase()
   const mime = Object.hasOwn(types, ext) ? types[ext] : 'application/octet-stream'
   return mime + (mime.startsWith('text/') ? '; charset=utf-8' : '')
@@ -91,7 +91,7 @@ export function parseRedirects(s: string) {
   }
   return rules
 }
-const objectKey = (release: string, object: string) => 'website/releases/' + release + '/' + object
+export const objectKey = (release: string, object: string) => 'website/releases/' + release + '/' + object
 async function upload(request: Request, env: Env, url: URL, id: string) {
   const path = url.searchParams.get('path') ?? ''
   if (!allowed(path)) throw new HttpError(400, 'Use a public file path outside reserved CRM routes.')
@@ -271,7 +271,44 @@ function redirect(url: URL, target: string, status: number, preview: boolean) {
 }
 const policy =
   "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; worker-src 'none'"
-type Asset = { path: string; size: number; object_id: string }
+type Asset = { path: string; size: number; object_id: string; etag: string | null; html: string | null }
+type ByteRange = { offset: number; length: number }
+/** Answers conditional and byte-range requests for one immutable file or published page edit. */
+export async function assetResponse(
+  request: Request,
+  headers: Headers,
+  id: string,
+  size: number,
+  read: (range?: ByteRange) => Promise<BodyInit | null>,
+) {
+  const etag = '"' + id + '"'
+  headers.set('ETag', etag)
+  headers.set('Accept-Ranges', 'bytes')
+  if (
+    request.headers
+      .get('If-None-Match')
+      ?.split(',')
+      .some((s) => ['*', etag].includes(s.trim().replace(/^W\//, '')))
+  )
+    return new Response(null, { status: 304, headers })
+  const match = request.headers.get('If-Range')
+  const range = fileRange(match && match !== etag ? null : request.headers.get('Range'), size)
+  if (range === null) {
+    headers.set('Content-Range', 'bytes */' + size)
+    return new Response(null, { status: 416, headers })
+  }
+  if (range) headers.set('Content-Range', `bytes ${range.offset}-${range.offset + range.length - 1}/${size}`)
+  headers.set('Content-Length', String(range?.length ?? size))
+  const status = range ? 206 : 200
+  if (request.method === 'HEAD') return new Response(null, { status, headers })
+  const body = await read(range)
+  if (!body) throw new HttpError(503, 'This website asset is unavailable.')
+  return new Response(body, { status, headers })
+}
+export async function readAsset(env: Env, release: string, object: string, range?: ByteRange) {
+  const file = await env.FILES.get(objectKey(release, object), range ? { range } : undefined)
+  return file && 'body' in file ? file.body : null
+}
 export async function serveRelease(request: Request, env: Env, preview = false) {
   if (env.WEBSITE_BUNDLES !== 'true' || !['GET', 'HEAD'].includes(request.method)) return null
   const url = new URL(request.url)
@@ -312,44 +349,32 @@ export async function serveRelease(request: Request, env: Env, preview = false) 
   const index = path + '/index.html'
   const html = path + '.html'
   const asset = await env.DB.prepare(
-    `SELECT path,size,object_id FROM site_assets WHERE release_id=? AND path IN (?,?,?)
-    ORDER BY CASE path WHEN ? THEN 1 WHEN ? THEN 2 ELSE 3 END LIMIT 1`,
+    `SELECT a.path,a.size,a.object_id,e.etag,e.html FROM site_assets a
+    LEFT JOIN bundle_edits e ON e.release_id=a.release_id AND e.path=a.path
+    WHERE a.release_id=? AND a.path IN (?,?,?)
+    ORDER BY CASE a.path WHEN ? THEN 1 WHEN ? THEN 2 ELSE 3 END LIMIT 1`,
   )
     .bind(release.id, direct, directory ? direct : index, directory ? direct : html, direct, index)
     .first<Asset>()
   if (!asset) return preview ? null : dynamicPage(env, path, request.method)
   if (path.endsWith('/index.html')) return redirect(url, path.slice(0, -10), 308, preview)
   if (!directory && asset.path === index) return redirect(url, path + '/', 308, preview)
-  const etag = '"' + asset.object_id + '"'
   const headers = new Headers({
-    ETag: etag,
     'Cache-Control': preview ? 'no-store' : 'public, max-age=0, must-revalidate',
     'Content-Type': contentType(asset.path),
     'Content-Security-Policy': policy,
     'X-Content-Type-Options': 'nosniff',
-    'Accept-Ranges': 'bytes',
     'Referrer-Policy': 'strict-origin-when-cross-origin',
     ...(preview ? { 'X-Robots-Tag': 'noindex, nofollow' } : {}),
   })
-  if (
-    request.headers
-      .get('If-None-Match')
-      ?.split(',')
-      .some((s) => ['*', etag].includes(s.trim().replace(/^W\//, '')))
-  )
-    return new Response(null, { status: 304, headers })
-  const match = request.headers.get('If-Range')
-  const range = fileRange(match && match !== etag ? null : request.headers.get('Range'), asset.size)
-  if (range === null) {
-    headers.set('Content-Range', 'bytes */' + asset.size)
-    return new Response(null, { status: 416, headers })
+  // Published page edits stand in for the uploaded file. The release itself never changes.
+  if (asset.etag && asset.html !== null) {
+    const bytes = new TextEncoder().encode(asset.html)
+    return assetResponse(request, headers, asset.etag, bytes.length, async (range) =>
+      range ? bytes.slice(range.offset, range.offset + range.length) : bytes,
+    )
   }
-  if (range)
-    headers.set('Content-Range', `bytes ${range.offset}-${range.offset + range.length - 1}/${asset.size}`)
-  headers.set('Content-Length', String(range?.length ?? asset.size))
-  const status = range ? 206 : 200
-  if (request.method === 'HEAD') return new Response(null, { status, headers })
-  const object = await env.FILES.get(objectKey(release.id, asset.object_id), range ? { range } : undefined)
-  if (!object || !('body' in object)) throw new HttpError(503, 'This website asset is unavailable.')
-  return new Response(object.body, { status, headers })
+  return assetResponse(request, headers, asset.object_id, asset.size, (range) =>
+    readAsset(env, release.id, asset.object_id, range),
+  )
 }

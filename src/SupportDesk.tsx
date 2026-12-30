@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Bot, Globe, Inbox, Mail, MessageCircle, MessageSquare, Send } from 'lucide-react'
 import { CopyButton, Field, Modal, api } from './ui'
-import { gateways } from './assistant'
+import { gateways as studioGateways } from './assistant'
 import { teamAccess, type SupportSettings as Settings, type SupportAccess } from './support-policy'
 import SupportTraining from './SupportTraining'
 import VoiceSetup from './VoiceSetup'
@@ -13,6 +13,7 @@ const channels = {
   sms: ['SMS', MessageSquare],
   email: ['Email', Mail],
 } as const
+const gateways = { openrouter: studioGateways.openrouter, cheaperinference: studioGateways.cheaperinference }
 const engines = { manual: 'Team only', cli: 'Local CLI', ...gateways }
 const roles = {
   user: 'Customer',

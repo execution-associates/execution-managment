@@ -45,10 +45,15 @@ export async function cloudPilot(env) {
     await db.batch(sql.map((stmt) => db.prepare(stmt)))
   }
   const server = createServer(async (req, res) => {
+    async function forward(response) {
+      res.writeHead(response.status, Object.fromEntries(response.headers))
+      if (response.body) await pipeline(Readable.fromWeb(response.body), res)
+      else res.end()
+    }
     try {
       const url = new URL(req.url, env.PUBLIC_URL)
       if (url.origin !== env.PUBLIC_URL) throw Error('Unexpected host')
-      if (url.pathname.startsWith('/api/') || url.pathname === '/mcp') {
+      if (url.pathname.startsWith('/api/') || url.pathname === '/mcp' || url.pathname === '/site') {
         const response = await mf.dispatchFetch(url.href, {
           method: req.method,
           headers: req.headers,
@@ -56,12 +61,24 @@ export async function cloudPilot(env) {
           duplex: 'half',
           redirect: 'manual',
         })
-        res.writeHead(response.status, Object.fromEntries(response.headers))
-        if (response.body) await pipeline(Readable.fromWeb(response.body), res)
-        else res.end()
-        return
+        return await forward(response)
       }
       const path = url.pathname === '/' ? '/index.html' : url.pathname
+      // Website pilots exercise real public forms and redirects without any staff credentials.
+      if (/^\/(?:site|landing)(?:\/|$)/.test(path)) {
+        const headers = new Headers(req.headers)
+        headers.delete('cookie')
+        headers.delete('authorization')
+        return await forward(
+          await mf.dispatchFetch(url.href, {
+            method: req.method,
+            headers,
+            body: ['GET', 'HEAD'].includes(req.method) ? undefined : Readable.toWeb(req),
+            duplex: 'half',
+            redirect: 'manual',
+          }),
+        )
+      }
       if (!/^\/(assets\/)?[\w.-]+$/.test(path)) {
         res.writeHead(404).end()
         return

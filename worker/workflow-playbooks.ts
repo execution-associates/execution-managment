@@ -181,6 +181,7 @@ async function overview(env: Env, auth: AuthContext): Promise<PlaybookOverview> 
     destinations: await listDestinations(env),
     allowedHosts: auth.member.role === 'admin' ? allowedHosts(env) : [],
     ai: {
+      refuseless: connected(aiFields.refuseless),
       openrouter: connected(aiFields.openrouter),
       cheaperinference: connected(aiFields.cheaperinference),
     },
@@ -588,10 +589,11 @@ async function askModel(env: Env, node: AiNode, context: RecordContext, state: W
   const response = await fetch(endpoints[node.provider], {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
-    redirect: 'error',
+    redirect: 'manual',
     signal: AbortSignal.timeout(45_000),
     body: JSON.stringify({
       model,
+      ...(node.provider === 'refuseless' && { thinking: { type: 'disabled' } }),
       max_tokens: 600,
       messages: [
         {

@@ -1,0 +1,85 @@
+.ve-site :is([data-edit], [data-style], [data-block]) {
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.ve-site [data-edit] {
+  cursor: text;
+}
+.ve-site [data-edit]:empty::before {
+  content: 'Edit text';
+  opacity: 0.6;
+}
+.ve-site [data-ve-selected],
+.ve-site [data-edit]:focus {
+  outline: 2px solid #8844ef;
+  outline-offset: 3px;
+}
+.ve-site [data-ve-drop='before'] {
+  box-shadow: inset 0 5px #8844ef;
+}
+.ve-site [data-ve-drop='after'] {
+  box-shadow: inset 0 -5px #8844ef;
+}
+.ve-panel {
+  background: #221c32;
+  color: #fff;
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  font: 14px/1.4 system-ui;
+  overflow-wrap: anywhere;
+}
+.ve-panel .ve-row {
+  display: flex;
+  align-items: end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ve-panel [hidden],
+.ve-panel .ve-status:empty {
+  display: none;
+}
+.ve-panel .ve-status {
+  color: #f8ca87;
+}
+.ve-panel label {
+  display: grid;
+  gap: 4px;
+  flex: 1;
+  min-width: 86px;
+}
+.ve-panel :is(button, input, select) {
+  border: 1px solid #685984;
+  border-radius: 7px;
+  box-sizing: border-box;
+  font: inherit;
+  color: #fff;
+  background: #382c51;
+  padding: 6px;
+  min-height: 36px;
+}
+.ve-panel :is(input, select) {
+  width: 100%;
+  min-width: 0;
+}
+.ve-panel button {
+  cursor: pointer;
+  background: #6742b2;
+  padding-inline: 10px;
+}
+.ve-panel button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.ve-panel .ve-grip {
+  position: fixed;
+  touch-action: none;
+  cursor: ew-resize;
+  border-radius: 50%;
+  padding: 0;
+  z-index: 8;
+  width: 36px;
+}
+.ve-panel .ve-drag {
+  cursor: grab;
+}

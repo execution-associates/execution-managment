@@ -51,7 +51,7 @@ const empty: PlaybookOverview = {
   runs: [],
   destinations: [],
   allowedHosts: [],
-  ai: { openrouter: false, cheaperinference: false },
+  ai: { refuseless: false, openrouter: false, cheaperinference: false },
   delivery: false,
   canStoreSecrets: false,
 }

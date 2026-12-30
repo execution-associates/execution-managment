@@ -1,6 +1,14 @@
 # Publish your CRM website
 
-Apply all pending migrations. As an administrator open **Overview → Website builder**. Start with a description, [bring an existing site by URL](site-migration.md), or create a **Landing page**. AI studio can draft editable content, sections and a brand color. You can also edit directly or use an optional starting style. For full design freedom, hand a custom build to a coding agent and review the source separately.
+Apply all pending migrations. As an administrator choose **Website** in navigation or **Overview → Website builder**. Start with a description, [bring an existing site by URL](site-migration.md), or create a **Landing page**. AI studio can draft editable content, sections and a brand color. You can also edit directly or use an optional starting style. For full design freedom, hand a custom build to a coding agent and review the source separately.
+
+## Edit on the page
+
+Your website opens to a searchable page list when you have an existing site. Click a page or **Edit visually**. Choose **New page** for a new campaign landing page. Click a heading, paragraph, navigation item or form label and type. Use **Design** to adjust font size, alignment, text color or background. Drag the double arrow to resize the selection or use the width slider. Use the grip to move its section. The **Page order** list also supports drag and drop and has up and down buttons.
+
+On built-in pages, choose **Ask AI** with an element selected to request a change such as “Make this larger and blue.” A connected model or paired CLI can suggest wording and styles for that selection. Manual edits work without a connected model. Use **Undo** and **Redo** during this editing session. Check the mobile preview, then **Save draft** to keep your work or publish when ready. Closing without saving discards local edits. The public page has no editor controls.
+
+The CRM lists HTML pages from the active [hosted release](website-releases.md) alongside its built-in pages. [Hosted page edits](bundle-editor.md) apply to that release only. Update the source before deploying a new release to keep those edits. For a separately hosted site, give your coding agent the [edit-site-visually skill](../skills/edit-site-visually/SKILL.md) and the site repository. The agent needs to connect the site's own sign-in, draft storage and publish process. Importing a URL alone does not make an external site editable.
 
 Each installation supports a homepage and independent campaign pages at `/landing/<slug>`. Give each campaign a unique address and review its own draft, routing, inquiries and booking requests. The homepage stays in place. `website:draft` enables MCP draft creation with a limit of 100 unpublished campaign drafts. An administrator publishes each page.
 

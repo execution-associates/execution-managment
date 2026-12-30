@@ -71,7 +71,7 @@ const icons = {
   webhook: Webhook,
 }
 const kinds = Object.keys(kindLabels) as NodeKind[]
-const providers = { openrouter: 'OpenRouter', cheaperinference: 'CheaperInference' }
+const providers = { refuseless: 'Refuseless', openrouter: 'OpenRouter', cheaperinference: 'CheaperInference' }
 
 type EditorProps<T extends PlaybookNode> = {
   node: T
@@ -621,6 +621,7 @@ export default function PlaybookBuilder({
               className="btn small"
               onClick={() => {
                 const node = newNode(kind)
+                if (node.kind === 'ai' && ai.refuseless) node.provider = 'refuseless'
                 editSteps((steps) => insertNode(steps, parentId, lane, index, node))
                 setOpen(node.id)
                 setAdding('')

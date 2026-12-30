@@ -2,9 +2,11 @@ import { contactForEmail, addRecords } from './records'
 import { webEnabled } from './support'
 import { readWebsite } from './public-page'
 import { siteGithub } from './site-github'
+import { checkedVisual } from '../src/site-visual'
 import type { CalendarEvent, Contact, Deal, Workspace } from '../src/model'
 import {
   defaultWebsite,
+  isWebsiteSectionOrder,
   renderWebsite,
   websiteLimits,
   websiteTemplates,
@@ -87,11 +89,24 @@ function normalizeDraft(value: unknown, publish: boolean): WebsiteDraft {
     if (color !== undefined && (typeof color !== 'string' || !/^#[a-f0-9]{6}$/i.test(color)))
       throw new HttpError(400, 'Choose a valid color.')
   const sections = value.sections ?? []
+  const sectionOrder = value.sectionOrder
+  if (sectionOrder !== undefined && !isWebsiteSectionOrder(sectionOrder))
+    throw new HttpError(400, 'Include each page section once.')
   if (!Array.isArray(sections) || sections.length > 8)
     throw new HttpError(400, 'Add up to eight custom sections.')
+  let visual: WebsiteDraft['visual']
+  if (value.visual !== undefined) {
+    try {
+      visual = checkedVisual(value.visual)
+    } catch (error) {
+      throw new HttpError(400, (error as Error).message)
+    }
+  }
   return {
+    ...(visual && { visual }),
     ...(typeof value.heroColor === 'string' ? { heroColor: value.heroColor } : {}),
     ...(typeof value.buttonColor === 'string' ? { buttonColor: value.buttonColor } : {}),
+    ...(sectionOrder ? { sectionOrder } : {}),
     ...(sections.length
       ? {
           sections: sections.map((s) => {
@@ -201,6 +216,7 @@ async function readSettings(env: Env, page = '') {
 }
 
 const copyFields = [
+  'visual',
   'headline',
   'introduction',
   'about',
@@ -209,6 +225,7 @@ const copyFields = [
   'buttonColor',
   'services',
   'sections',
+  'sectionOrder',
   'location',
 ]
 export async function websiteCopy(
@@ -241,7 +258,7 @@ export async function websiteCopy(
     !Object.keys(patch).length ||
     Object.keys(patch).some((k) => !copyFields.includes(k))
   )
-    throw new HttpError(400, 'Only page text and colors can change.')
+    throw new HttpError(400, 'Only page text, sections and visual settings can change.')
   const next = normalizeDraft({ ...draft, ...patch }, false)
   const result = await env.DB.prepare(
     `UPDATE ${pageTable(page)} SET draft=?,revision=revision+1 WHERE id=? AND revision=? AND (${guard.sql})`,

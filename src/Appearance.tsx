@@ -2,6 +2,7 @@ import { useI18n, type Messages } from './i18n'
 import { LanguagePicker } from './LanguagePicker'
 import { useLayoutEffect, useState, useSyncExternalStore } from 'react'
 import { Monitor, Moon, PanelLeft, PanelTop, Settings2, Sun } from 'lucide-react'
+import type { PagePreview } from './page-context'
 
 const themes = [
   ['light', ['Pacific', 'Pacific', 'Pacific'], ['Light', 'Claro', 'Clair'], Sun],
@@ -13,6 +14,7 @@ const menus = [
   ['side', ['Side', 'Lateral', 'Sur le côté'], PanelLeft],
   ['auto', ['Theme default', 'Según el tema', 'Selon le thème'], Settings2],
 ] as const
+const missingDetailsColors = [['default'], ['deep-purple']] as const
 const accents = [['default'], ['blue'], ['black'], ['teal'], ['violet']] as const
 const colors: Record<(typeof accents)[number][0], Messages> = {
   default: ['Theme default', 'Según el tema', 'Selon le thème'],
@@ -77,23 +79,50 @@ function usePreference<T extends string>(
 }
 
 export function useAppearance(memberId?: string, demo = false) {
+  const [pagePreview, previewPage] = useState<PagePreview>()
+  const preview = pagePreview?.appearance
   const key = keyPrefix + (demo ? 'sample' : memberId ? 'member.' + memberId : 'entry')
   const [preference, choose] = usePreference(key, themes, 'system', keyPrefix + 'entry')
   const [menu, chooseMenu] = usePreference(key + '.menu', menus, 'auto')
   const [accent, chooseAccent] = usePreference(key + '.accent', accents, 'default')
+  const [missingDetails, chooseMissingDetails] = usePreference(
+    key + '.missing-details',
+    missingDetailsColors,
+    'default',
+  )
+  const shownMissingDetails = preview?.missingDetails ?? missingDetails
   useLayoutEffect(() => {
-    document.documentElement.dataset.accent = accent
-  }, [accent])
+    document.documentElement.dataset.missingDetails = shownMissingDetails
+  }, [shownMissingDetails])
+  const shownAccent = preview?.accent ?? accent
+  useLayoutEffect(() => {
+    document.documentElement.dataset.accent = shownAccent
+  }, [shownAccent])
   const dark = useMedia(systemDark)
-  const theme = preference === 'system' ? (dark ? 'dark' : 'light') : preference
-  const position = menu === 'auto' ? (theme === 'dark' ? 'side' : 'top') : menu
+  const shownTheme = preview?.theme ?? preference
+  const shownMenu = preview?.menu ?? menu
+  const theme = shownTheme === 'system' ? (dark ? 'dark' : 'light') : shownTheme
+  const position = shownMenu === 'auto' ? (theme === 'dark' ? 'side' : 'top') : shownMenu
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme
     document
       .querySelector('meta[name="theme-color"]')
       ?.setAttribute('content', theme === 'dark' ? '#141416' : '#fbf6ed')
   }, [theme])
-  return { theme, preference, choose, menu, position, chooseMenu, accent, chooseAccent } as const
+  return {
+    theme,
+    preference,
+    choose,
+    menu,
+    position,
+    chooseMenu,
+    accent,
+    chooseAccent,
+    missingDetails,
+    chooseMissingDetails,
+    pagePreview,
+    previewPage,
+  } as const
 }
 
 export function ThemeSwitch({ appearance }: { appearance: Appearance }) {

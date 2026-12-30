@@ -363,7 +363,7 @@ function personalDefinition(name: PersonalTool) {
       return tool(
         name,
         label +
-          '. Omit slug for homepage. Patch headline, introduction, about, action, location, heroColor, buttonColor, services or sections. Cannot publish.',
+          '. Omit slug for homepage. Patch headline, introduction, about, action, location, heroColor, buttonColor, services, sections or visual. Read first and preserve other visual settings when replacing visual. Example visual.styles.headline fields include fontSize (10-144 px), width (20-100 percent), color and background (#RRGGBB). visual.order lists section IDs. Cannot publish.',
         { slug: string, revision: integer, copy: { type: 'object' } },
         ['revision', 'copy'],
       )

@@ -35,7 +35,7 @@ import { sample } from './demo'
 import Overview from './Overview'
 import { hasStudio } from './agent-permissions'
 import { hostedDemo } from './AIConnections'
-import { NotificationCenter } from './DashboardTools'
+import { NotificationCenter, useDashboardLayout } from './DashboardTools'
 import { mergeById, type ContactPage, type DealPage } from './crm-data'
 const ImportModule = lazy(() => import('./ImportModule'))
 import { ContactEditor, Contacts, DealEditor, Pipeline } from './CRM'
@@ -54,6 +54,7 @@ import { icons, Navigation, usePageTitle } from './Navigation'
 import './shell.css'
 import Assistant from './AssistantPanel'
 import type { PageChoice } from './WebsiteHome'
+const BundleEditor = lazy(() => import('./BundleEditor'))
 const WebsiteHome = lazy(() => import('./WebsiteHome'))
 const SiteBuilder = lazy(() => import('./SiteBuilder'))
 import type { Question } from './reports/operations'
@@ -91,6 +92,7 @@ type Overlay =
   | 'csv'
   | 'assistant'
   | 'website'
+  | 'bundle-editor'
   | 'editor'
   | 'reports'
   | 'operations'
@@ -193,12 +195,26 @@ function WorkspaceApp({
     () => sections.find((s) => s === location.hash.slice(1)) ?? 'Overview',
   )
   const appearance = useAppearance(snapshot?.memberId, demo)
-  const [overlay, setOverlay] = useState<Overlay>()
+  const [overlay, setOverlay] = useState<Overlay | undefined>(() =>
+    location.hash === '#Website' ? 'website' : undefined,
+  )
+  const [bundlePath, setBundlePath] = useState('')
+  function openWebsite() {
+    siteStart('site')
+    if (location.hash !== '#Website') history.pushState(null, '', '#Website')
+    setOverlay('website')
+  }
   const [choice, selectPage] = useState<PageChoice>({ slug: '' })
+  const { pagePreview, previewPage } = appearance
   const [siteAI, configureSiteAI] = useState(false)
   const [voicePrompt, setVoicePrompt] = useState('')
   const [siteMode, siteStart] = useState<'site' | 'migration' | 'landing'>('site')
-  const [brief, prepare] = useState<{ text: string; advanced: boolean; preferConnected?: boolean }>({
+  const [brief, prepare] = useState<{
+    text: string
+    advanced: boolean
+    preferConnected?: boolean
+    website?: boolean
+  }>({
     text: '',
     advanced: false,
   })
@@ -208,12 +224,20 @@ function WorkspaceApp({
     selectPage(choice)
     setOverlay('editor')
   }
-  function ask(text: string, slug = '', advanced = false, preferConnected = false) {
-    prepare({ text, advanced, preferConnected })
+  function ask(text: string, slug = '', advanced = false, preferConnected = false, website = false) {
+    prepare({ text, advanced, preferConnected, website })
     selectPage({ slug })
     setOverlay('assistant')
   }
   const [toast, notify] = useState('')
+  const data = snapshot?.workspace
+  const me = data?.members.find((m) => m.id === snapshot?.memberId && m.active)
+  const dashboard = useDashboardLayout(
+    me,
+    demo,
+    !(snapshot?.contactCount ?? data?.contacts.length) || !data?.pipelines.length,
+    notify,
+  )
   const memberKey = (demo ? 'demo:' : '') + snapshot?.memberId
   const finance = useFinance(
     snapshot?.workspace.members.find((m) => m.id === snapshot.memberId),
@@ -298,7 +322,13 @@ function WorkspaceApp({
     }
   }, [demo, snapshot, overlay, search])
   const saving = useRef(false)
-  const close = () => {
+  function close() {
+    if (location.hash === '#Website') history.replaceState(null, '', '#' + section)
+    resetOverlay()
+  }
+  function resetOverlay() {
+    setBundlePath('')
+    previewPage(undefined)
     configureSiteAI(false)
     setVoicePrompt('')
     selectPage({ slug: '' })
@@ -370,7 +400,9 @@ function WorkspaceApp({
       openOffice(officeRoute())
       setSection(sections.find((s) => s === location.hash.slice(1)) || 'Overview')
       focus(undefined)
-      close()
+      const pages = location.hash === '#Website'
+      resetOverlay()
+      if (pages) setOverlay('website')
     }
     const onKey = (e: KeyboardEvent) => {
       if (
@@ -451,8 +483,6 @@ function WorkspaceApp({
         <img width="68" alt="Execution Associates" src="/mark.png" />
       </div>
     )
-  const data = snapshot?.workspace
-  const me = data?.members.find((m) => m.id === snapshot?.memberId && m.active)
   if (!snapshot || !data || !me)
     return (
       <>
@@ -621,8 +651,10 @@ function WorkspaceApp({
         openImport={() => setOverlay('import')}
         voice={() => setOverlay('voice')}
         theme={appearance.theme}
+        dashboard={dashboard}
+        previewLayout={pagePreview?.layout}
         create={() => setOverlay('create')}
-        website={() => setOverlay('website')}
+        website={openWebsite}
         setup={() => setSetup(true)}
       />
     ),
@@ -670,7 +702,7 @@ function WorkspaceApp({
         openId={openId}
         designerRequested={designerRequested}
         onDesignerOpened={() => designer(false)}
-        describe={() => setOverlay('assistant')}
+        describe={() => ask('', '', false, true)}
       />
     ),
     Payments: finance.active ? (
@@ -688,6 +720,7 @@ function WorkspaceApp({
       <div className="surface">
         <header className="topbar">
           <Navigation
+            website={openWebsite}
             {...props}
             finance={finance.active}
             position={appearance.position}
@@ -713,8 +746,8 @@ function WorkspaceApp({
               <button
                 className="icon-btn studio-open"
                 aria-label="Open AI studio"
-                title="AI chat · Ask about your CRM or request changes"
-                onClick={() => setOverlay('assistant')}
+                title={'AI chat · ' + title(active)}
+                onClick={() => ask('', '', false, true)}
               >
                 <Sparkles />
                 <span>AI chat</span>
@@ -799,7 +832,20 @@ function WorkspaceApp({
           />
         )}
         {me.role === 'admin' && overlay === 'website' && (
-          <WebsiteHome demo={demo} initial={siteMode} onClose={close} edit={edit} ask={ask} />
+          <WebsiteHome
+            demo={demo}
+            initial={siteMode}
+            openBundle={(path) => {
+              setBundlePath(path)
+              setOverlay('bundle-editor')
+            }}
+            onClose={close}
+            edit={edit}
+            ask={(text, slug, advanced) => ask(text, slug, advanced, true, true)}
+          />
+        )}
+        {me.role === 'admin' && overlay === 'bundle-editor' && bundlePath && (
+          <BundleEditor key={bundlePath} path={bundlePath} onClose={close} back={openWebsite} />
         )}
         {me.role === 'admin' && overlay === 'editor' && (
           <SiteBuilder
@@ -811,7 +857,7 @@ function WorkspaceApp({
             suggestedCopy={choice.copy}
             connecting={siteAI}
             connectAI={() => configureSiteAI(true)}
-            back={() => setOverlay('website')}
+            back={openWebsite}
           />
         )}
       </Suspense>
@@ -831,20 +877,30 @@ function WorkspaceApp({
           {...props}
           onClose={() => configureSiteAI(false)}
           appearance={appearance}
+          connectionOnly
+          pageTitle={choice.slug ? '/landing/' + choice.slug : 'Website homepage'}
           website={() => configureSiteAI(false)}
         />
       )}
       {hasStudio(me) &&
         (overlay === 'assistant' ||
+          overlay === 'refuseless' ||
           overlay === 'openrouter' ||
           overlay === 'cheaperinference' ||
           overlay === 'codex' ||
           overlay === 'claude') && (
           <Assistant
             {...props}
+            key={active + ':' + (brief.website ? choice.slug || 'homepage' : 'workspace')}
             onClose={close}
             appearance={appearance}
             websitePage={choice.slug}
+            pageTitle={
+              brief.website ? (choice.slug ? '/landing/' + choice.slug : 'Website homepage') : title(active)
+            }
+            pageScope={!brief.website && overlay === 'assistant'}
+            dashboard={active === 'Overview' ? dashboard : undefined}
+            previewPage={previewPage}
             initialMessage={brief.text}
             preferConnected={brief.preferConnected}
             initialConnection={overlay === 'assistant' ? undefined : overlay}
@@ -980,7 +1036,7 @@ function WorkspaceApp({
         <Modal title="Create" onClose={close}>
           <div className="result-list">
             {me.role === 'admin' && (
-              <button onClick={() => setOverlay('website')}>
+              <button onClick={openWebsite}>
                 <Globe />
                 Website
               </button>

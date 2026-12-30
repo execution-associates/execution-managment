@@ -791,7 +791,8 @@ async function runPilot() {
     await fill('Post text', 'Synthetic scheduled post')
     await field('Publishing account').selectOption('composio')
     await dialog.locator('select:has(option[value="scheduled"])').selectOption('scheduled')
-    await dialog.locator('input[name="scheduledAt"]').fill(localInput(Date.now() + 10 * 60_000))
+    const publishTime = Date.now() + 10 * 60_000
+    await dialog.locator('input[name="scheduledAt"]').fill(localInput(publishTime))
     await click('Schedule post', dialog)
     await dialog.waitFor({ state: 'hidden' }).catch(async (error) => {
       throw new Error(await dialog.innerText(), { cause: error })
@@ -807,7 +808,8 @@ async function runPilot() {
         workspace.posts.push({
           id: crypto.randomUUID(),
           text,
-          scheduledAt: new Date().toISOString(),
+          // Keep the fixtures on the day selected by the composer, including across midnight.
+          scheduledAt: new Date(publishTime).toISOString(),
           status: 'scheduled',
           platform: 'LinkedIn',
           fileId: '',

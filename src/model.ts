@@ -79,6 +79,7 @@ export interface Task {
   blockingTeam?: true
 }
 export interface CalendarEvent {
+  meetingUrl?: string
   id: string
   title: string
   start: string

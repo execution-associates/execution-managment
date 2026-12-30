@@ -1,7 +1,14 @@
-import { campaignAccess, asRule, senders, type Campaign, type Sender } from '../src/campaigns'
+import {
+  campaignAccess,
+  asRule,
+  senders,
+  type Campaign,
+  type CampaignRecord,
+  type Sender,
+} from '../src/campaigns'
 import { previewAutomation, validateWorkflowDraft } from '../src/workflow-template'
 import type { Contact, Member } from '../src/model'
-import { type Env, type AuthContext } from './platform'
+import { sessionWriteCondition, type Env, type AuthContext } from './platform'
 import { criteria, filterSql } from './contact-lists'
 import { digest, HttpError, json, readJsonObject, requiredText, isObject } from './http'
 import { getProviderStatus, ProviderError, sendMessage } from './providers'
@@ -14,7 +21,7 @@ type Stored = {
   owner_email: string
   revision: string
   config: string
-  status: string
+  status: CampaignRecord['status']
 }
 const bad = (s: string) => new HttpError(400, s)
 const conflict = () =>
@@ -71,32 +78,30 @@ const summary = `SELECT c.*,count(r.contact_id) total,coalesce(sum(r.step),0) ac
  count(CASE WHEN r.status='uncertain' THEN 1 END) uncertain
  FROM email_campaigns c LEFT JOIN campaign_recipients r ON c.id=r.campaign_id `
 type Row = Stored & { total: number; accepted: number; skipped: number; failed: number; uncertain: number }
-const guard = `EXISTS(SELECT 1 FROM workspace_state WHERE id=1 AND revision=?)
- AND EXISTS(SELECT 1 FROM member_sessions WHERE token_hash=? AND member_id=? AND revoked_at IS NULL AND expires_at>?)`
+const owns = (row: Stored, member: Member) => row.owner_id === member.id && row.owner_email === member.email
+
+function view(row: Row, member: Member): CampaignRecord {
+  const { id, revision, status, total, accepted, skipped, failed, uncertain } = row
+  return {
+    id,
+    revision,
+    status,
+    total,
+    accepted,
+    skipped,
+    failed,
+    uncertain,
+    own: owns(row, member),
+    notice: row.notice,
+    config: JSON.parse(row.config),
+  }
+}
 
 export async function campaigns(request: Request, env: Env, auth: AuthContext) {
   const m = auth.member
   if (!campaignAccess(m))
     throw new HttpError(403, 'Campaigns require manager access to Contacts and Workflows.')
   const db = env.DB
-  const settings = delivery(env)
-  const own = (row: Stored) => row.owner_id === m.id && row.owner_email === m.email
-  function view(row: Row) {
-    const { id, revision, status, total, accepted, skipped, failed, uncertain } = row
-    return {
-      id,
-      revision,
-      status,
-      total,
-      accepted,
-      skipped,
-      failed,
-      uncertain,
-      own: own(row),
-      notice: row.notice,
-      config: JSON.parse(row.config),
-    }
-  }
   if (request.method === 'GET') {
     const offset = Number(new URL(request.url).searchParams.get('offset') || 0)
     if (!Number.isSafeInteger(offset) || offset < 0) throw bad('Invalid page.')
@@ -109,10 +114,27 @@ export async function campaigns(request: Request, env: Env, auth: AuthContext) {
       )
       .bind(Number(m.role === 'admin'), m.id, m.email, offset)
       .all<Row>()
-    return json({ settings, rows: results.slice(0, 20).map(view), more: results.length > 20 })
+    return json({
+      settings: delivery(env),
+      rows: results.slice(0, 20).map((row) => view(row, m)),
+      more: results.length > 20,
+    })
   }
   if (request.method !== 'POST') throw new HttpError(405, 'Use GET or POST.')
   const body = await readJsonObject(request, 128000)
+  return updateCampaign(env, auth, body)
+}
+
+export function reviewScheduledCampaign(env: Env, auth: AuthContext, draft: Campaign, reviewId: string) {
+  if (!campaignAccess(auth.member)) throw new HttpError(403, 'Campaign access required.')
+  if (!(draft.start > Date.now())) throw bad('Choose a future time for this campaign.')
+  return updateCampaign(env, auth, { action: 'review', config: draft }, reviewId)
+}
+
+async function updateCampaign(env: Env, auth: AuthContext, body: Record<string, unknown>, reviewId?: string) {
+  const { member: m } = auth
+  const db = env.DB
+  const settings = delivery(env)
   const { action } = body
   const current =
     body.id === undefined
@@ -123,18 +145,20 @@ export async function campaigns(request: Request, env: Env, auth: AuthContext) {
           .first<Stored>()
   if (!current && (body.id !== undefined || action !== 'review')) throw conflict()
   if (current) {
-    if (!own(current) && (m.role !== 'admin' || !['pause', 'cancel', 'discard'].includes(String(action))))
+    if (!owns(current, m) && (m.role !== 'admin' || !['pause', 'cancel', 'discard'].includes(String(action))))
       throw new HttpError(403, 'Only the campaign creator can edit or start it.')
     if (body.revision !== current.revision) throw conflict()
   }
   const now = Date.now(),
-    id = current?.id ?? crypto.randomUUID(),
+    id = current?.id ?? reviewId ?? crypto.randomUUID(),
     rev = crypto.randomUUID()
-  const proof = [auth.state.revision, auth.sessionHash, m.id, new Date(now).toISOString()]
+  const { sql: guard, params: proof } = sessionWriteCondition(auth, now)
   const match = [id, current?.revision ?? '', ...proof]
+  let reviewedConfig: string | undefined
   if (action === 'review') {
     if (current && current.status !== 'draft') throw conflict()
     const value = config(body.config)
+    reviewedConfig = JSON.stringify(value)
     const { where, bindings } = await filterSql(env, value.filters)
     // The revision gates every write, including replacement of a draft's frozen audience.
     // D1 batch and the VM adapter transact all three statements together.
@@ -144,13 +168,15 @@ export async function campaigns(request: Request, env: Env, auth: AuthContext) {
             `UPDATE email_campaigns SET revision=?,config=?,updated=? WHERE id=? AND revision=? AND status='draft' AND ` +
               guard,
           )
-          .bind(rev, JSON.stringify(value), now, ...match)
+          .bind(rev, reviewedConfig, now, ...match)
       : db
           .prepare(
             `INSERT INTO email_campaigns(id,owner_id,owner_email,revision,config,status,updated)
-     SELECT ?,?,?,?,?,'draft',? WHERE ` + guard,
+     SELECT ?,?,?,?,?,'draft',? WHERE ` +
+              guard +
+              ' ON CONFLICT(id) DO NOTHING',
           )
-          .bind(id, m.id, m.email, rev, JSON.stringify(value), now, ...proof)
+          .bind(id, m.id, m.email, rev, reviewedConfig, now, ...proof)
     const fresh = 'EXISTS(SELECT 1 FROM email_campaigns WHERE id=? AND revision=?)'
     await db.batch([
       save,
@@ -220,12 +246,23 @@ export async function campaigns(request: Request, env: Env, auth: AuthContext) {
       ])
     } else await transition.run()
   }
-  const row = await db
+  let row = await db
     .prepare(summary + ' WHERE c.id=? AND c.revision=? GROUP BY c.id')
     .bind(id, rev)
     .first<Row>()
+  if (!row && reviewId && reviewedConfig) {
+    row = await db
+      .prepare(
+        summary +
+          " WHERE c.id=? AND c.owner_id=? AND c.owner_email=? AND c.status='draft' AND c.config=? AND " +
+          guard +
+          ' GROUP BY c.id',
+      )
+      .bind(id, m.id, m.email, reviewedConfig, ...proof)
+      .first<Row>()
+  }
   if (!row) throw conflict()
-  return json({ row: view(row), settings })
+  return json({ row: view(row, m), settings })
 }
 
 type Job = { campaign_id: string; contact_id: string; address: string; step: number }

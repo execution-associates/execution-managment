@@ -111,7 +111,7 @@ export interface EachNode extends Base {
 }
 export interface AiNode extends Base {
   kind: 'ai'
-  provider: 'openrouter' | 'cheaperinference'
+  provider: 'refuseless' | 'openrouter' | 'cheaperinference'
   question: string
   labels: string[]
   fields: string[]
@@ -538,7 +538,11 @@ export function readPlaybook(value: unknown): Playbook {
               return {
                 id,
                 kind,
-                provider: choice<AiNode['provider']>(raw.provider, { openrouter: 1, cheaperinference: 1 }),
+                provider: choice<AiNode['provider']>(raw.provider, {
+                  refuseless: 1,
+                  openrouter: 1,
+                  cheaperinference: 1,
+                }),
                 question: text(raw.question),
                 labels: list(raw.labels, playbookLimits.labels, (v) => text(v, 40)),
                 fields: [...new Set(list(raw.fields, 20, (v) => text(v, 210)))],

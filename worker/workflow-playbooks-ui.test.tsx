@@ -40,7 +40,7 @@ const builder = (playbook = newPlaybook(), who = me) =>
       initial={playbook}
       page={{ ...page, me: who }}
       destinations={[]}
-      ai={{ openrouter: false, cheaperinference: false }}
+      ai={{ refuseless: false, openrouter: false, cheaperinference: false }}
       save={async () => {}}
       close={() => {}}
     />,

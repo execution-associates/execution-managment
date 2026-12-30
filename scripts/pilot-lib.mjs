@@ -45,6 +45,9 @@ export async function startPilot(extraEnv = {}) {
     ENVIRONMENT: 'development',
     DATA_DIR: dataDir,
   }
+  // Bundle installations require two HTTPS origins. Emulate TLS termination
+  // on the loopback-only server, preserving the production origin checks.
+  if (env.WEBSITE_ORIGIN) env.PUBLIC_URL = url.replace(/^http:/, 'https:')
   const stopWorker =
     process.env.CRM_E2E_TARGET === 'cloudflare'
       ? await (await import('./pilot-cloudflare.mjs')).cloudPilot(env)
@@ -78,7 +81,18 @@ export async function startPilot(extraEnv = {}) {
     browser = await chromium.launch({ executablePath: process.env.CHROME_PATH, headless: true })
     const page = await browser.newPage({ viewport: { width: 1440, height: 920 } })
     page.setDefaultTimeout(6000)
-    await page.goto(url)
+    if (env.WEBSITE_ORIGIN) {
+      await page.route(env.PUBLIC_URL + '/**', async (route) => {
+        const response = await route.fetch({
+          url: route
+            .request()
+            .url()
+            .replace(/^https:/, 'http:'),
+        })
+        await route.fulfill({ response })
+      })
+    }
+    await page.goto(env.PUBLIC_URL)
     await page.getByText('Welcome back').waitFor()
     async function admin() {
       await page.getByRole('button', { name: 'Admin sign in' }).click()

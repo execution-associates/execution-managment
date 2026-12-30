@@ -70,6 +70,8 @@ export interface Env extends AutomationEnv {
   COMPOSIO_SLACK_CHANNEL_ID?: string
   COMPOSIO_SLACK_TOOL_VERSION?: string
   COMPOSIO_SLACK_USER_ID?: string
+  REFUSELESS_API_KEY?: string
+  REFUSELESS_MODEL?: string
   OPENROUTER_API_KEY?: string
   OPENROUTER_MODEL?: string
   CHEAPERINFERENCE_API_KEY?: string
@@ -90,6 +92,14 @@ export interface AuthContext {
   member: Member
   state: WorkspaceState
   sessionHash: string
+}
+
+export function sessionWriteCondition(auth: AuthContext, now = Date.now()) {
+  return {
+    sql: `EXISTS(SELECT 1 FROM workspace_state WHERE id=1 AND revision=?)
+ AND EXISTS(SELECT 1 FROM member_sessions WHERE token_hash=? AND member_id=? AND revoked_at IS NULL AND expires_at>?)`,
+    params: [auth.state.revision, auth.sessionHash, auth.member.id, new Date(now).toISOString()],
+  }
 }
 
 export async function readWorkspace(env: Env): Promise<WorkspaceState | null> {
@@ -195,7 +205,7 @@ function triggeredEvents(before: Workspace, after: Workspace, writeId: string): 
   return events
 }
 
-function memberChanges(
+async function memberChanges(
   env: Env,
   previous: Workspace,
   next: Workspace,
@@ -322,6 +332,16 @@ function memberChanges(
       AND member_id IN (SELECT value FROM json_each(?)) ${guarded}`,
     ).bind(now, revoked, writeId),
   ]
+  if (
+    await env.DB.prepare(
+      "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ai_personal_connections'",
+    ).first()
+  )
+    writes.push(
+      env.DB.prepare(
+        'DELETE FROM ai_personal_connections WHERE member_id IN (SELECT value FROM json_each(?)) ' + guarded,
+      ).bind(revoked, writeId),
+    )
   // A signed-in admin changing their own address keeps their passphrase.
   // An address reassigned by another admin still requires a fresh invitation.
   if (retainedHash && retainedMember) {
@@ -443,7 +463,7 @@ export async function writeWorkspace(
       ]
     }),
     ...automation,
-    ...memberChanges(env, current.workspace, workspace, writeId, now, retained),
+    ...(await memberChanges(env, current.workspace, workspace, writeId, now, retained)),
     ...(options.writes?.(writeId) ?? []),
   ]
   const result = additional.length ? (await env.DB.batch([write, ...additional]))[0] : await write.run()
