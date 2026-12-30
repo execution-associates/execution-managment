@@ -1,4 +1,8 @@
+import { parseStudioRecordAction, type StudioRecordAction } from './studio-records'
 import type { TeamAction } from './agent-permissions'
+import { crmActionPrompt, parseCrmAction, type CrmAction } from './assistant-crm'
+import type { Layout } from './dashboard'
+import { parseLayoutPatch } from './page-context'
 import { reportGuide } from './module-catalog'
 import { interview, staging } from './cutover'
 import type { Rule, Workspace } from './model'
@@ -13,21 +17,35 @@ import {
   workflowTriggers,
 } from './workflow-template'
 
-export type Gateway = 'openrouter' | 'cheaperinference'
+export type Gateway = 'refuseless' | 'openrouter' | 'cheaperinference'
 export type ChatTurn = { role: 'user' | 'assistant'; content: string }
+export type MissingDetailsColor = 'default' | 'deep-purple'
 export type Accent = 'blue' | 'black' | 'teal' | 'violet' | 'default'
 export interface Suggestion {
+  record?: StudioRecordAction
+  recordReview?: { title: string; details: string[] }
   team?: TeamAction
+  crmAction?: CrmAction
   reply: string
   website?: Pick<
     WebsiteDraft,
     'headline' | 'introduction' | 'about' | 'services' | 'action' | 'sections' | 'heroColor'
   >
-  appearance?: { accent?: Accent; theme?: 'light' | 'dark' | 'system'; menu?: 'side' | 'top' | 'auto' }
+  appearance?: {
+    accent?: Accent
+    theme?: 'light' | 'dark' | 'system'
+    menu?: 'side' | 'top' | 'auto'
+    missingDetails?: MissingDetailsColor
+  }
+  layout?: Partial<Layout>
   pipeline?: { name: string; stages: string[] }
   rules?: Rule[]
 }
-export const gateways = { openrouter: 'OpenRouter', cheaperinference: 'CheaperInference' }
+export const gateways = {
+  refuseless: 'Refuseless',
+  openrouter: 'OpenRouter',
+  cheaperinference: 'CheaperInference',
+}
 export const accents: Accent[] = ['blue', 'black', 'teal', 'violet', 'default']
 export function workflowSpec(data: Workspace) {
   return {
@@ -52,7 +70,7 @@ export function workflowSpec(data: Workspace) {
   }
 }
 export const teamInstructions =
-  'For teammate requests use only reply plus one team object. To onboard use {"type":"onboard","name":"full name","email":"work email"}. To suspend use {"type":"offboard","name":"exact full name"}. Ask for missing details. Never infer a target. A person must review and confirm.'
+  'For teammate requests use only reply plus one team object. Example {"reply":"Review this invitation.","team":{"type":"onboard","name":"Casey Example","email":"casey@example.org"}}. Never use crmAction for invitations. New members have Overview and Calendar access only. Never propose an invitation for another role. To onboard use {"type":"onboard","name":"full name","email":"work email"}. To suspend use {"type":"offboard","name":"exact full name"}. Ask for missing details. Never infer a target. A person must review and confirm.'
 export function systemPrompt(
   data: Workspace,
   section: string,
@@ -60,6 +78,7 @@ export function systemPrompt(
 ) {
   return [
     teamInstructions,
+    crmActionPrompt(['contactList', 'mailDraft', 'campaign']),
     'You advise the admin of Execution Managment, a self-hosted CRM. The visible page is ' + section + '.',
     'During onboarding or migration only, follow these discovery questions. ' +
       interview +
@@ -84,7 +103,7 @@ export function systemPrompt(
     'Optional top-level fields are "appearance":{"accent":"blue|black|teal|violet|default","theme":"light|dark|system","menu":"top|side|auto"} and "pipeline":{"name":"...","stages":["New","Won","Lost"]} to add one pipeline. Omit unchanged fields.',
     'For website requests, return only reply and "website" with plain-text headline, introduction, about, action (CTA label) and services (up to 12 objects, each with name and description). Optionally choose heroColor (six-digit #hex) and sections (up to 8 objects with heading up to 100 characters and body up to 1600) in any order for FAQs, benefits or other business needs. Omit optional fields unless the user requested a change. Empty sections explicitly removes all extra sections. Do not invent claims, facts or testimonials. Ask if the business description is missing. Limits: ' +
       JSON.stringify(websiteLimits),
-    'For a workflow include "rules" with 1-8 independent steps. Each item has name, trigger, channel, provider, body, delayMinutes (whole minutes from event), subject (required for email), optional stageId (exact ID), optional minimumAmount (USD except contact.created). Drafts start paused. No loops, arbitrary code, custom webhooks, or auto-send. Ask for clarification for ambiguous stages or providers. If the request needs unsupported features, explain and suggest the Advanced CLI option instead of approximating it.',
+    'For an event-triggered workflow use "rules", never "crmAction". If trigger, provider and message are given, propose the paused draft now. Consent and activation are enforced separately by the CRM. For example, a Cloudflare welcome email triggered by creating a contact uses "rules":[{"name":"Welcome","trigger":"contact.created","channel":"email","provider":"cloudflare","subject":"Welcome","body":"Thanks for joining.","delayMinutes":0}]. For a workflow include "rules" with 1-8 independent steps. Each item has name, trigger, channel, provider, body, delayMinutes (whole minutes from event), subject (required for email), optional stageId (exact ID), optional minimumAmount (USD except contact.created). Drafts start paused. No loops, arbitrary code, custom webhooks, or auto-send. Ask for clarification for ambiguous stages or providers. If the request needs unsupported features, explain and suggest the Advanced CLI option instead of approximating it.',
     'Use {{field}} placeholders only from the following schema. SMS has the same fields as email. Chat means internal team notifications.',
     JSON.stringify(workflowSpec(data)),
   ].join('\n')
@@ -163,6 +182,18 @@ export function parseSuggestion(raw: string, data: Workspace): Suggestion {
   }
   check(record(value))
   const result: Suggestion = { reply: label(value.reply, 5000) }
+  if (value.record !== undefined) {
+    check(Object.keys(value).every((k) => ['record', 'recordReview', 'reply'].includes(k)))
+    return { ...result, record: parseStudioRecordAction(value.record) }
+  }
+  if (value.crmAction !== undefined) {
+    check(Object.keys(value).every((key) => key === 'reply' || key === 'crmAction'))
+    return { ...result, crmAction: parseCrmAction(value.crmAction) }
+  }
+  if (value.layout !== undefined) {
+    check(Object.keys(value).every((key) => ['reply', 'appearance', 'layout'].includes(key)))
+    result.layout = parseLayoutPatch(value.layout)
+  }
   if (value.team !== undefined) {
     const team = value.team
     check(Object.keys(value).every((k) => k === 'reply' || k === 'team') && record(team))
@@ -223,8 +254,11 @@ export function parseSuggestion(raw: string, data: Workspace): Suggestion {
     check(
       record(a) &&
         Object.keys(a).length &&
-        Object.keys(a).every((k) => ['accent', 'menu', 'theme'].includes(k)) &&
+        Object.keys(a).every((k) => ['accent', 'menu', 'theme', 'missingDetails'].includes(k)) &&
         (a.accent === undefined || accents.includes(a.accent as Accent)) &&
+        (a.missingDetails === undefined ||
+          a.missingDetails === 'default' ||
+          a.missingDetails === 'deep-purple') &&
         (a.theme === undefined ||
           (['light', 'dark', 'system'].includes(String(a.theme)) && typeof a.theme === 'string')) &&
         (a.menu === undefined ||
@@ -243,17 +277,89 @@ export function parseSuggestion(raw: string, data: Workspace): Suggestion {
     result.rules = draftRules(value.rules, data)
   return result
 }
-export function localAppearance(input: string): Suggestion | undefined {
-  const command = input.trim().toLowerCase().replace(/[.!]$/, '')
-  const match = command.match(
-    /^(?:(?:please )?(?:set|turn|change|make|switch|move|use) )?(?:(?:my|the|this|it|buttons?|primary|accent|color|colour|theme|navigation|menu|to|on|a) )*(blue|black|default|violet|teal|light|dark|system|top|side)(?: (?:theme|mode|buttons?|menu|navigation|accent))?$/,
+const missingDetailsTarget = /\bmissing details (?:bar|heading|header)\b/i
+const appearanceWord =
+  /\b(?:blue|black|default|purple|violet|teal|light|dark|system|background|color|colour|recolor|reset)\b/i
+
+export function checkAppearanceScope(suggestion: Suggestion, input: string, section: string) {
+  if (missingDetailsTarget.test(input) && appearanceWord.test(input)) {
+    check(
+      !suggestion.layout &&
+        !suggestion.record &&
+        !suggestion.website &&
+        !suggestion.crmAction &&
+        !suggestion.team &&
+        !suggestion.pipeline &&
+        !suggestion.rules &&
+        Object.keys(suggestion.appearance ?? {}).every((key) => key === 'missingDetails'),
+    )
+  }
+  if (suggestion.appearance?.missingDetails !== undefined) {
+    check(section === 'Overview' && missingDetailsTarget.test(input) && appearanceWord.test(input))
+  }
+  if (suggestion.appearance?.accent !== undefined) {
+    check(!/\b(?:menu|navigation|this|it)\b/i.test(input) || /\b(?:buttons?|accent)\b/i.test(input))
+  }
+  if (suggestion.appearance?.theme !== undefined) {
+    check(!/\b(?:buttons?|menu|navigation)\b/i.test(input) || /\b(?:theme|mode)\b/i.test(input))
+  }
+  return suggestion
+}
+
+export function localAppearance(input: string, section?: string): Suggestion | undefined {
+  const command = input
+    .trim()
+    .toLowerCase()
+    .replace(/[.!?]$/, '')
+  if (section === 'Overview' && missingDetailsTarget.test(command)) {
+    const scoped = command.replace(/[.!?]\s+keep everything else (?:blue|unchanged|the same)[.!?]?$/, '')
+    if (
+      /^(?:please |can you )?(?:make|change|turn|set) (?:(?:my|the|this) )?missing details (?:bar|heading|header) (?:(?:to|a|more) )*deep[ -]purple$/.test(
+        scoped,
+      )
+    ) {
+      return {
+        reply: 'Review the color of your Missing details bar.',
+        appearance: { missingDetails: 'deep-purple' },
+      }
+    }
+    if (
+      /^(?:please )?reset (?:(?:my|the|this) )?missing details (?:bar|heading|header)(?: colou?r)?$/.test(
+        scoped,
+      )
+    ) {
+      return {
+        reply: 'Review the color of your Missing details bar.',
+        appearance: { missingDetails: 'default' },
+      }
+    }
+  }
+  const request = command.replace(/^(?:please )?(?:set|turn|change|make|switch|move|use) /, '')
+  const theme = request.match(
+    /^(?:(?:my|the) )?theme (?:to )?(light|dark|system)$|^(?:to )?(light|dark|system) (?:theme|mode)$/,
   )
-  if (!match) return
-  const part = match[1]
-  const key = ['top', 'side'].includes(part)
-    ? 'menu'
-    : ['light', 'dark', 'system'].includes(part)
-      ? 'theme'
-      : 'accent'
-  return { reply: 'Review this change to your personal ' + key + '.', appearance: { [key]: part } }
+  if (theme)
+    return {
+      reply: 'Review this change to your personal theme.',
+      appearance: { theme: (theme[1] ?? theme[2]) as 'light' | 'dark' | 'system' },
+    }
+  const menu = request.match(
+    /^(?:(?:my|the) )?(?:menu|navigation)(?: position)? (?:to )?(?:the )?(top|side|auto)$/,
+  )
+  if (menu)
+    return {
+      reply: 'Review this change to your personal menu.',
+      appearance: { menu: menu[1] as 'top' | 'side' | 'auto' },
+    }
+  const accent = request
+    .replace(/\b(?:red|blue|black|teal|violet) (buttons?|accent)\b/g, '$1')
+    .replace(/\b(buttons?|accent) from (?:red|blue|black|teal|violet) to\b/g, '$1 to')
+    .match(
+      /^(?:(?:my|the) )?(?:buttons?|accent)(?: colou?r)? (?:to )?(blue|black|default|violet|teal)$|^(?:to )?(blue|black|default|violet|teal) (?:buttons?|accent)$/,
+    )
+  if (accent)
+    return {
+      reply: 'Review this change to your personal accent.',
+      appearance: { accent: (accent[1] ?? accent[2]) as Accent },
+    }
 }

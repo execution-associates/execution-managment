@@ -1,5 +1,9 @@
 # AI studio
 
+## AI Studio permissions and reviews
+
+Back up the database and apply pending migrations in filename order, including `0057_studio_agenda.sql` and `0058_studio_reviews.sql`, before upgrading all server processes. VM startup applies migrations automatically. Check [Studio permissions and rollout](studio-permissions.md) before enabling lookups. Review existing Team and custom role grants for contact lists, email drafts, campaigns and personal appearance. Non-admin users now need explicit grants for those features. Existing personal MCP keys do not gain tools.
+
 ## Limit AI actions by teammate
 
 In **Team → Add member** or **Team → Edit member**, choose Member or Manager, then open **AI access & actions**. Administrators have full access. Other roles start with all AI switches off. Save changes and have the person refresh their workspace. They can open **AI chat** in the header or their profile.
@@ -8,8 +12,12 @@ Choose one or both connections first. With no actions selected, the person can a
 
 | Permission | What it allows |
 | --- | --- |
-| Use API chat | Chat with OpenRouter or CheaperInference models configured by an administrator. Usage goes on the company account. Only administrators manage keys. |
+| Use API chat | Chat with Refuseless, OpenRouter or CheaperInference models configured by an administrator. Usage goes on the company account. Only administrators manage keys. |
 | Pair a personal CLI | Use Codex or Claude Code in this person's own session. Pair in AI Studio using the local connector. No shared MCP token is needed. |
+| Read CRM records | Grant access separately for each section. Reading message text also requires Inbox summaries. |
+| Change CRM records | Grant each action separately. Task, event, deal and social changes require matching read access. |
+| Prepare lists, drafts and campaigns | Each needs its own grant. Only managers and admins can prepare campaigns. Scheduling needs another approval. |
+| Schedule my agenda | Schedule a one-time email to the signed-in address. Requires Inbox, Calendar, Projects and the calendar and project read grants. |
 | Set up email automations | Review and save paused email rules. SMS, team chat and automatic activation are excluded. Add Pipeline access for stage-specific requests. |
 | Enable own email drafts | For Members who also have Workflows access and email setup. Open Workflows and use **Review & enable** or **Review & pause** on their own standalone AI email rules. Normal consent, delivery and provider checks still apply. |
 | Onboard teammates | Create a new ordinary member with Overview, Calendar, no AI access and zero storage quota. The person who confirms gets a private 72-hour invite link to share. Only an administrator can grant more access or reissue invitations. |
@@ -29,14 +37,14 @@ Open the sparkle button in the CRM header or **Settings → General → AI studi
 
 ## Live chat after sign-in
 
-Choose **Overview → Connect AI** or **Settings → AI agents** as an administrator. Pick OpenRouter or CheaperInference for a key and model ID. Saving opens the chat. Send a test question to check billing and model access. For subscription-based chat, pick Codex CLI or Claude Code instead.
+Choose **Overview → Connect AI** or **Settings → AI agents** as an administrator. Pick Refuseless, OpenRouter or CheaperInference for a key and model ID. Saving opens the chat. Send a test question to check billing and model access. For subscription-based chat, pick Codex CLI or Claude Code instead.
 
 1. Choose **Copy chat setup instructions** and paste them into your trusted desktop agent. It checks whether your chosen app is installed and signed in. Complete any sign-in in the app. If this is unavailable, use an API connection if allowed, or ask the administrator for help.
 2. When the desktop agent is ready, choose **Get pairing code**. Check the workspace address and enter the code only in the agent’s secure input. If it expires after five minutes, use **Replace code**. Never send the code in a chat or use a personal MCP key here.
 3. Your agent starts the reviewed chat connector in the background on your computer. AI studio shows the connection. The agent needs the native client, Node 24.15+ and a protected input channel. If the computer disconnects, return here and pair again. The session lasts up to eight hours. Choose **Disconnect CLI** or sign out to revoke it.
 4. For CRM tools inside an external client, use [Personal MCP](personal-mcp.md) instead. The two connections have separate permissions.
 
-Administrator API and CLI requests include the screen name, recent conversation, workspace record counts and pipeline stage labels. CLI chat excludes screenshots. These tools do not read individual email, file or contact contents. Your chosen provider processes the submitted context.
+Administrator API and CLI requests include the screen name, recent conversation, workspace record counts and pipeline stage labels. CLI chat excludes screenshots. Refuseless can also request permitted CRM records when **Use permitted CRM records in replies** is checked. This starts on for people with read grants. The model can receive matching contact details, personal message excerpts or file metadata within those grants. Studio file lookups exclude contents and share links. Turning off lookups clears the conversation. Your chosen provider processes the submitted context.
 
 ## Start without a model key
 
@@ -55,11 +63,11 @@ Use a client with a protected bearer credential field. If it is unavailable, cho
 
 ## Direct in-app chat
 
-Choose [OpenRouter](https://openrouter.ai/docs/api/reference/overview) or [CheaperInference](https://www.cheaperinference.com/docs). Pick an exact model ID from that provider. Use a model that supports images for a PNG or JPEG screenshot up to 1.5 MB. Provider usage is billed to the key owner and shared by workspace admins and users granted API chat. Limit spending at the provider.
+Choose Refuseless, [OpenRouter](https://openrouter.ai/docs/api/reference/overview) or [CheaperInference](https://www.cheaperinference.com/docs). Pick an exact model ID from that provider. Use a model that supports images for a PNG or JPEG screenshot up to 1.5 MB. Provider usage is billed to the key owner and shared by workspace admins and users granted API chat. Limit spending at the provider.
 
-Set a protected `CREDENTIALS_KEY` of at least 32 random characters on the host before saving keys in the app. Back it up securely. The encrypted store takes precedence over host settings. As an alternative, set either `OPENROUTER_API_KEY` and `OPENROUTER_MODEL` or `CHEAPERINFERENCE_API_KEY` and `CHEAPERINFERENCE_MODEL` in the host environment. Removing a saved key restores host defaults. Saving a key only stores it. Send a test question to verify access and model support.
+Set a protected `CREDENTIALS_KEY` of at least 32 random characters on the host before saving keys in the app. Back it up securely. The encrypted store takes precedence over host settings. As an alternative, set `REFUSELESS_API_KEY` and `REFUSELESS_MODEL`, `OPENROUTER_API_KEY` and `OPENROUTER_MODEL` or `CHEAPERINFERENCE_API_KEY` and `CHEAPERINFERENCE_MODEL` in the host environment. Removing a saved key restores host defaults. Saving a key only stores it. Send a test question to verify access and model support.
 
-The provider receives the current request, up to eight recent messages, page name, workspace record counts, the supported schema, pipeline and stage labels and IDs, and the screenshot you attach for this turn. Review screenshots for private data. Chat history stays in the open panel and clears on close or mode change. Provider retention terms apply. The in-app model has no autonomous access to tools.
+The provider receives the current request, up to eight recent messages, page name, workspace record counts, the supported schema, pipeline and stage labels and IDs, and the screenshot you attach for this turn. Review screenshots for private data. Chat history stays in the open panel and clears on close or mode change. Provider retention terms apply. Live lookups allow up to three rounds of five read requests per question. Saving a proposed change requires a separate review. A personal agenda requires approval before scheduling and refreshes your calendar and task details at delivery.
 
 ## Review a change
 

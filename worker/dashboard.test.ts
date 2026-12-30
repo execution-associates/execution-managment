@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { emptyWorkspace, type Member, type Rule, type SocialPost } from '../src/model'
+import { applyLayoutPatch, pageInstructions } from '../src/page-context'
 import {
   deliveryAlerts,
   layoutOptions,
@@ -78,6 +79,21 @@ describe('Dashboard preferences', () => {
       }),
     ).toEqual({ metrics: ['tasks'], panels: [], checklist: false })
     expect(layoutOptions({ ...admin, active: false })).toEqual({ metrics: [], panels: [] })
+  })
+  it('accepts ordered personal changes only within current dashboard grants', () => {
+    const current = readLayout(member, false)
+    const appearance = { accent: 'default', theme: 'system', menu: 'auto' }
+    expect(applyLayoutPatch(member, current, { metrics: ['tasks', 'projects'] }).metrics).toEqual([
+      'tasks',
+      'projects',
+    ])
+    expect(() => applyLayoutPatch(member, current, { panels: ['sales'] })).toThrow()
+    expect(() => applyLayoutPatch(member, current, { metrics: ['tasks', 'tasks'] })).toThrow()
+    expect(() => applyLayoutPatch(member, current, { metrics: [], panels: [] })).toThrow()
+    expect(() => pageInstructions({ appearance, layout: current }, member, 'Projects')).toThrow()
+    const context = pageInstructions({ appearance, layout: current }, member, 'Overview')
+    expect(context).toContain('"My task list"')
+    expect(context).not.toContain('"Sales pipeline"')
   })
 })
 

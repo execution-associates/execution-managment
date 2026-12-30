@@ -40,6 +40,38 @@ export const phoneText = (s: string) => s.replace(/[\s()+.-]/g, '').toLowerCase(
 export function usable(r: Rule) {
   return !takesValue(r.op) || !!(r.field === 'phone' ? phoneText(r.value) : r.value.trim())
 }
+const object = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+export function parseCriteria(value: unknown): Criteria | undefined {
+  if (
+    !object(value) ||
+    typeof value.q !== 'string' ||
+    value.q.length > 200 ||
+    typeof value.list !== 'string' ||
+    value.list.length > 256 ||
+    (value.mode !== 'all' && value.mode !== 'any') ||
+    !Array.isArray(value.rules) ||
+    value.rules.length > 12
+  )
+    return
+  const rules: Rule[] = []
+  for (const item of value.rules) {
+    if (
+      !object(item) ||
+      typeof item.field !== 'string' ||
+      !Object.hasOwn(fields, item.field) ||
+      typeof item.value !== 'string' ||
+      item.value.length > 256
+    )
+      return
+    const rule = item as Rule
+    if (!operators(rule.field).includes(rule.op) || !usable(rule)) return
+    rules.push({ field: rule.field, op: rule.op, value: takesValue(rule.op) ? rule.value.trim() : '' })
+  }
+  return { q: value.q.trim(), list: value.list, mode: value.mode, rules }
+}
+
 export function importedName(t: string) {
   return t
     .slice(5)

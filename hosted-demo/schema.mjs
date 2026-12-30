@@ -1,3 +1,5 @@
+import studioAgenda from '../migrations/0057_studio_agenda.sql'
+import studioReviews from '../migrations/0058_studio_reviews.sql'
 import m0 from '../migrations/0001_core.sql'
 import m1 from '../migrations/0002_automation.sql'
 import m2 from '../migrations/0003_providers.sql'
@@ -100,3 +102,6 @@ export default [
   m48,
   m49,
 ]
+// Keep the legacy numeric cursor stable while the earlier Files migrations
+// roll out independently. Studio runs after all available core migrations.
+export const studioSchema = [studioAgenda, studioReviews]

@@ -67,6 +67,7 @@ import { sendMail } from './mail'
 import { releaseApi, serveRelease } from './site-releases'
 import { handleWebsite } from './site'
 import { assistantRoute } from './assistant'
+import { dispatchStudioAgendas, studioAgendaRoute } from './studio-agenda'
 import { studioRunner } from './studio-client'
 import { pruneStudio } from './paired'
 import { diagnosticsRoute, pruneDiagnostics } from './diagnostics'
@@ -260,6 +261,7 @@ async function api(request: Request, env: Env, pathname: string, ctx?: Execution
     return contactCleanupRoute(request, env, auth)
   if (pathname === '/api/modules') return moduleRoute(request, env, auth)
   if (pathname === '/api/record-audit') return recordAuditRoute(request, env, auth)
+  if (pathname === '/api/assistant/agenda') return studioAgendaRoute(request, env, auth)
   if (pathname === '/api/assistant/undo') return undoAssistantCustomization(request, env, auth)
   if (pathname === '/api/mcp-oauth') return mcpOAuthRoute(request, env, auth)
   if (pathname === '/api/calendar-links') return calendarRoute(request, env, auth)
@@ -354,6 +356,7 @@ export async function runScheduled(env: Env) {
       syncMailAccounts(env),
       prepareMonthlyDrafts(env),
       dispatchCampaigns(env),
+      dispatchStudioAgendas(env),
       pruneVoice(env),
       dispatchSupport(env),
       dispatchAutomation(env, state.workspace, {

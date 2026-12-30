@@ -1,8 +1,9 @@
 import type { Suggestion } from './assistant'
 import type { Workspace } from './model'
 
-export type AppearanceValues = Required<NonNullable<Suggestion['appearance']>>
-export type AppearancePatch = Partial<AppearanceValues>
+export type AppearancePatch = NonNullable<Suggestion['appearance']>
+export type AppearanceValues = Required<Omit<AppearancePatch, 'missingDetails'>> &
+  Pick<AppearancePatch, 'missingDetails'>
 export type WebsiteCopy = NonNullable<Suggestion['website']>
 export type AddedCustomization = Partial<Pick<Workspace, 'pipelines' | 'stages' | 'rules'>>
 export type CustomizationUndo = {

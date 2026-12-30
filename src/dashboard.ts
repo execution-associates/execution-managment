@@ -50,7 +50,9 @@ export function readLayout(me: Member, autoSetup: boolean, input?: unknown): Lay
     0,
     4,
   )
-  const blocks = allowed.panels.map(([id]) => id).filter((id) => !visible || visible.includes(id))
+  const blocks = visible
+    ? [...new Set(visible.filter((id) => allowed.panels.some(([key]) => id === key)))]
+    : allowed.panels.map(([id]) => id)
   const empty = !filtered.length && !blocks.length
   return {
     metrics:

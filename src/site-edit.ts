@@ -1,4 +1,12 @@
-import { checkedVisual, isVisualId, labelDefaults, visualOrder } from './site-visual'
+import {
+  checkedVisual,
+  effectiveSectionOrder,
+  isVisualId,
+  isWebsiteSectionOrder,
+  labelDefaults,
+  visualOrder,
+  withSectionOrder,
+} from './site-visual'
 import { websiteLimits, websiteTemplates, type WebsiteDraft } from './website-template'
 
 const limits = {
@@ -17,14 +25,105 @@ const keys = [
   'services',
   'sections',
   'visual',
+  'sectionOrder',
 ] as const
 export type PageCopy = Pick<
   WebsiteDraft,
-  keyof typeof limits | 'template' | 'heroColor' | 'buttonColor' | 'services' | 'sections' | 'visual'
+  | keyof typeof limits
+  | 'template'
+  | 'heroColor'
+  | 'buttonColor'
+  | 'services'
+  | 'sections'
+  | 'visual'
+  | 'sectionOrder'
 >
 export type PageAnswer = { reply: string; text?: string; changes?: Partial<PageCopy> }
 export const pageFile = (slug: string) => (slug ? 'pages/landing/' + slug + '.json' : 'pages/home.json')
-export const targets = ['Whole page', 'Hero', 'Buttons', 'Services', 'About', 'Custom sections'] as const
+export const targets = [
+  'Whole page',
+  'Hero',
+  'Buttons',
+  'Services',
+  'About',
+  'Custom sections',
+  'Contact form',
+] as const
+type Target = (typeof targets)[number]
+type Scope = Target | 'Page layout'
+const areaFields: Record<Scope, readonly string[]> = {
+  'Whole page': keys,
+  Hero: ['headline', 'introduction', 'location', 'heroColor'],
+  Buttons: ['action', 'buttonColor'],
+  Services: ['services'],
+  About: ['about'],
+  'Custom sections': ['sections'],
+  'Contact form': ['action'],
+  'Page layout': ['sectionOrder'],
+}
+
+const areaNames: ReadonlyArray<[Target, RegExp]> = [
+  ['Hero', /\b(hero|headline|introduction)\b/i],
+  ['Buttons', /\b(buttons?|call to action|cta)\b/i],
+  ['Services', /\bservices?\b/i],
+  ['About', /\babout (?:section|copy|text)\b/i],
+  ['Custom sections', /\bcustom sections?\b/i],
+  ['Contact form', /\bcontact form\b/i],
+]
+
+const visualAreas: Partial<Record<Target, RegExp>> = {
+  Hero: /^(?:hero|headline|introduction|location)$/,
+  Buttons: /^(?:action|labels\.submit)$/,
+  Services: /^(?:services$|services?\.|labels\.(?:servicesTitle|navServices)$)/,
+  About: /^(?:about|aboutBlock|labels\.(?:aboutTitle|navAbout))$/,
+  'Custom sections': /^sections?\./,
+  'Contact form':
+    /^(?:contact|privacy|labels\.(?:navContact|contactTitle|bookingIntro|name|email|phone|appointment|preferredDate|preferredTime|message|submit))$/,
+}
+const layoutTerms = /\b(?:sections?|hero|services|about|contact|above|below|before|after)\b/i
+
+function scopedAreas(target: unknown, request: string) {
+  const selected = targets.find((item) => item === target)
+  check(selected)
+  const exclusive = request.match(/\bonly\s+(?:(?:change|edit|update|make|set|turn)\s+)?([^.!?;]+)/i)?.[1]
+  if (exclusive && /^(move|reorder)\b/i.test(exclusive) && layoutTerms.test(exclusive))
+    return new Set<Scope>(['Page layout'])
+  const exclusivelyNamed = exclusive && areaNames.find(([, name]) => name.test(exclusive))?.[0]
+  if (exclusivelyNamed)
+    return new Set<Scope>(
+      selected === 'Whole page' || selected === exclusivelyNamed ? [exclusivelyNamed] : [],
+    )
+
+  const allowed = new Set<Scope>([selected])
+  if (selected === 'Whole page') return allowed
+  for (const part of request.split(/\b(?:and|then|but|leaving|without|while)\b|[.!?;]/i)) {
+    const edit = part.trim().match(/^(change|edit|update|make|set|move|reorder)\s+(.+)/i)
+    if (!edit) continue
+    const [, action, clause] = edit
+    if (/^(move|reorder)$/i.test(action) && layoutTerms.test(clause)) {
+      allowed.add('Page layout')
+      continue
+    }
+    const named = areaNames.find(([, name]) => name.test(clause))?.[0]
+    if (named) allowed.add(named)
+  }
+  return allowed
+}
+
+function allowsChanges(changes: Partial<PageCopy>, areas: Set<Scope>) {
+  if (areas.has('Whole page')) return true
+  const allowedFields = [...areas].flatMap((area) => areaFields[area])
+  if (Object.keys(changes).some((key) => key !== 'visual' && !allowedFields.includes(key))) return false
+  const { order, labels, styles } = changes.visual ?? {}
+  if (order && !areas.has('Page layout')) return false
+  const ids = [...Object.keys(styles ?? {}), ...Object.keys(labels ?? {}).map((key) => 'labels.' + key)]
+  return ids.every((id) => [...areas].some((area) => area !== 'Page layout' && visualAreas[area]?.test(id)))
+}
+
+const publishingTerms =
+  /\b(?:publish(?:ed|ing)?|go(?:ne|es|ing)? live|now live|is live|went live|live site|deployed|saved|committed|pushed|production|publicly available|public site|everyone can see|visitors can (?:see|access|open))\b/i
+const siteControls = 'Use Save draft or Publish website to apply changes outside this preview.'
+
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 function check(value: unknown): asserts value {
   if (!value) throw Error('Invalid page edit. Check the fields, lengths and colors.')
@@ -45,6 +144,7 @@ export function checkedCopy(value: unknown, full = true) {
   }
   if (value.visual !== undefined) checkedVisual(value.visual)
   if (value.template !== undefined) check(websiteTemplates.some((t) => t.id === value.template))
+  if (value.sectionOrder !== undefined) check(isWebsiteSectionOrder(value.sectionOrder))
   for (const color of [value.heroColor, value.buttonColor]) {
     if (color !== undefined) check(typeof color === 'string' && /^#[a-f0-9]{6}$/i.test(color))
   }
@@ -138,15 +238,22 @@ export function editPrompt(context: unknown) {
   return [
     ...instructions,
     'Return {"reply":"short explanation","changes":{"heroColor":"#2563eb"}}. "This" refers to the selected target.',
+    'Include edits outside the target only when the user separately names the area and requests an edit to it.',
     'Editable text limits ' +
       JSON.stringify(limits) +
       '. Colors heroColor and buttonColor require #RRGGBB. template can be studio, local or professional. Replace an array only when asked, preserving other entries. services has up to 12 {name,description} (85/320 characters), sections up to 8 {heading,body} (100/1600).',
-    'For layout changes use changes.visual. order is the complete reordered list of block IDs. styles maps block IDs or individual copy keys to partial visual styles. Example {"visual":{"styles":{"headline":{"fontSize":54}}}}.',
-    JSON.stringify({ ...page, target, order: visualOrder(copy), copy }),
+    'For layout changes use either sectionOrder (each of hero, services, about, custom and contact once) or visual.order (the full list of block IDs). custom represents all custom sections. Preserve existing content when moving sections.',
+    'Visual styles map block IDs or individual copy keys to partial styles. Example {"visual":{"styles":{"headline":{"fontSize":54}}}}.',
+    JSON.stringify({
+      ...page,
+      target,
+      order: visualOrder(copy),
+      copy: { ...copy, sectionOrder: effectiveSectionOrder(copy) },
+    }),
   ].join('\n')
 }
 
-export function parsePageAnswer(raw: string, context?: unknown): PageAnswer {
+export function parsePageAnswer(raw: string, context?: unknown, request = ''): PageAnswer {
   const answer = JSON.parse(
     raw
       .trim()
@@ -175,17 +282,36 @@ export function parsePageAnswer(raw: string, context?: unknown): PageAnswer {
       check(
         typeof answer.text === 'string' && answer.text.trim() && answer.text.length <= textLimit(selection),
       )
-  } else check(answer.text === undefined)
+  } else {
+    check(answer.text === undefined)
+    if (context !== undefined) {
+      check(object(context))
+      if (changes && !allowsChanges(changes, scopedAreas(context.target, request)))
+        return {
+          reply:
+            'The proposal includes fields outside the requested area. Select Whole page for edits spanning multiple areas, or describe one change at a time.',
+        }
+    }
+  }
+  const changed = changes && Object.keys(changes).length
+  const reply =
+    publishingTerms.test(answer.reply) || publishingTerms.test(request)
+      ? (changed || answer.text !== undefined ? 'Review the proposed changes in the preview. ' : '') +
+        siteControls
+      : answer.reply
   return {
-    reply: answer.reply,
-    ...(changes && Object.keys(changes).length ? { changes } : {}),
+    reply,
+    ...(changed ? { changes } : {}),
     ...(answer.text !== undefined ? { text: answer.text } : {}),
   }
 }
 
 export function applyPageAnswer(draft: WebsiteDraft, answer: PageAnswer, selection?: string): WebsiteDraft {
-  const { changes, text } = parsePageAnswer(JSON.stringify(answer), { selection })
-  const result = { ...draft, ...changes }
+  const { changes, text } = parsePageAnswer(
+    JSON.stringify(answer),
+    selection === undefined ? undefined : { selection },
+  )
+  let result = { ...draft, ...changes }
   const update = changes?.visual
   if (update) {
     const visual = { ...draft.visual, ...update }
@@ -196,6 +322,9 @@ export function applyPageAnswer(draft: WebsiteDraft, answer: PageAnswer, selecti
         visual.styles[id] = { ...visual.styles[id], ...style }
     }
     result.visual = visual
+  }
+  if (changes?.sectionOrder && !update?.order) {
+    result = withSectionOrder({ ...result, sectionOrder: draft.sectionOrder }, changes.sectionOrder)
   }
   if (selection && text !== undefined) {
     check(typeof currentText(draft, selection) === 'string')

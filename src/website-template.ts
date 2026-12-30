@@ -1,6 +1,20 @@
 import type { Contact } from './model'
-import { checkedVisual, labelDefaults, visualOrder, type SiteVisual, type VisualStyle } from './site-visual'
+import {
+  checkedVisual,
+  labelDefaults,
+  visualOrder,
+  type SiteVisual,
+  type VisualStyle,
+  type WebsiteSection,
+} from './site-visual'
 import { websiteStyles } from './website-public-style'
+
+export {
+  isWebsiteSectionOrder,
+  websiteSectionLabels,
+  websiteSectionOrder,
+  type WebsiteSection,
+} from './site-visual'
 
 export const websiteTemplates = [
   { id: 'studio', name: 'Studio', description: 'Editorial layout with warm, high-contrast color' },
@@ -34,6 +48,7 @@ export interface WebsiteDraft {
   sections?: { heading: string; body: string }[]
   heroColor?: string
   buttonColor?: string
+  sectionOrder?: WebsiteSection[]
   template: (typeof websiteTemplates)[number]['id']
   company: string
   headline: string
@@ -259,6 +274,12 @@ export function renderWebsite(
       <p${attrs('sections.' + i + '.body')}>${escape(section.body)}</p>
     </section>`
   })
+  const order = visualOrder(draft)
+  const nav: Record<string, string> = {
+    services: `<a href="#services"${attrs('labels.navServices')}>${label('navServices')}</a>`,
+    aboutBlock: `<a href="#about"${attrs('labels.navAbout')}>${label('navAbout')}</a>`,
+    contact: `<a href="#contact"${attrs('labels.navContact')}>${label('navContact')}</a>`,
+  }
   return `<!doctype html>
 <html lang="en" data-template="${theme}">
 <head>
@@ -284,16 +305,12 @@ export function renderWebsite(
     <div class="wrap nav">
       <a class="brand" href="#top"${attrs('company')}>${escape(company)}</a>
       <nav aria-label="Main navigation">
-        ${services ? `<a href="#services"${attrs('labels.navServices')}>${label('navServices')}</a>` : ''}
-        ${draft.about ? `<a href="#about"${attrs('labels.navAbout')}>${label('navAbout')}</a>` : ''}
-        <a href="#contact"${attrs('labels.navContact')}>${label('navContact')}</a>
+        ${order.map((id) => nav[id] ?? '').join('')}
       </nav>
     </div>
   </header>
   <main>
-    ${visualOrder(draft)
-      .map((id) => blocks[id])
-      .join('\n    ')}
+    ${order.map((id) => blocks[id]).join('\n    ')}
   </main>
   <footer class="wrap footer"${attrs('footer', 'style')}>
     <a href="#top"${attrs('labels.footerCompany')}>${label('footerCompany', company)}</a>

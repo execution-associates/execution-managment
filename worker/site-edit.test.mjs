@@ -71,12 +71,37 @@ it('sends only public page content to the API and accepts a narrow edit', async 
   expect((await api('assistant', req)).status).toBe(422)
   expect((await (await api('website?page=summer')).json()).draft).toBeNull()
 })
+it('keeps API proposals within the requested target and reports only preview status', async () => {
+  const req = { siteEdit, provider: 'openrouter', message: 'Only change the hero background to black.' }
+  const patch = { heroColor: '#000000', buttonColor: '#000000' }
+  fetch.mockResolvedValueOnce(answer({ reply: 'Done', changes: patch }))
+  const rejected = await (await api('assistant', req)).json()
+  expect(rejected.changes).toBeUndefined()
+  expect(rejected.reply).toContain('outside the requested area')
+
+  fetch.mockResolvedValueOnce(answer({ reply: 'Your page is now live.', changes: { heroColor: '#000000' } }))
+  const preview = await (await api('assistant', req)).json()
+  expect(preview.changes).toEqual({ heroColor: '#000000' })
+  expect(preview.reply).toMatch(/Review the proposed changes.*Publish website/)
+  expect((await (await api('website?page=summer')).json()).publishedAt).toBeNull()
+
+  fetch.mockResolvedValueOnce(answer({ reply: 'Hero and buttons updated', changes: patch }))
+  const multiple = await (
+    await api('assistant', {
+      ...req,
+      message: 'Change the hero to black and set the buttons to black.',
+    })
+  ).json()
+  expect(multiple.changes).toEqual(patch)
+})
+
 it('rejects scriptable colors, arbitrary changes and embedded routing fields', () => {
   for (const patch of [
     { buttonColor: 'red;}' },
     { dealStageId: 'x' },
     { sections: [{ heading: 'ok', body: 'ok', extra: 1 }] },
     { template: 'unknown' },
+    { sectionOrder: ['hero', 'services', 'about', 'contact', 'hero'] },
     { headline: 'x'.repeat(126) },
   ])
     expect(() => parsePageAnswer(JSON.stringify({ reply: 'ok', changes: patch }))).toThrow()
@@ -105,6 +130,30 @@ for (const client of ['codex', 'claude'])
     expect((await (await api('assistant/live', { action: 'poll', client, id })).json()).answer).toEqual(
       changes,
     )
+    const { id: scopedId } = await (
+      await api('assistant/live', {
+        action: 'ask',
+        client,
+        siteEdit,
+        message: 'Only change the hero background.',
+      })
+    ).json()
+    expect(
+      (
+        await runner(grant, 'reply', {
+          turnId: scopedId,
+          answer: JSON.stringify({
+            reply: 'Your page is now live.',
+            changes: { ...changes.changes, buttonColor: '#000000' },
+          }),
+        })
+      ).status,
+    ).toBe(200)
+    const { answer: scoped } = await (
+      await api('assistant/live', { action: 'poll', client, id: scopedId })
+    ).json()
+    expect(scoped.changes).toBeUndefined()
+    expect(scoped.reply).toContain('outside the requested area')
   })
 it('creates only private repos, discards the creation credential and rejects public destinations', async () => {
   const create = { action: 'create', token, repo: 'private' }

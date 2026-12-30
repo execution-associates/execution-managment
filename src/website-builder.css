@@ -102,6 +102,9 @@
 }
 
 .website-builder-nav button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
   min-height: 2.4rem;
   padding: 0.45rem 0.8rem;
   border: 0;
@@ -111,6 +114,13 @@
   font-weight: 600;
   font-size: 0.79rem;
   white-space: nowrap;
+}
+
+.website-section-order {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 0.5rem;
 }
 
 .website-builder-nav button[aria-current] {

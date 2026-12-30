@@ -179,16 +179,7 @@ function HealthRows({
         note="Review scheduled posts before enabling publishing on the host."
         open={() => go('Social')}
       />
-      {providers(
-        'composio',
-        'zernio',
-        'adaptlypost',
-        'robinreach',
-        'facebook',
-        'instagram',
-        'linkedin',
-        'x',
-      )}
+      {providers('composio', 'zernio', 'adaptlypost', 'robinreach', 'facebook', 'instagram', 'linkedin', 'x')}
       <h3>Workflows</h3>
       <StatusRow
         label="Workflow delivery"
@@ -358,10 +349,10 @@ function Customize({
 }: Close & { me: Member; layout: Layout; autoSetup: boolean; apply: (value: Layout) => void }) {
   const [draft, setDraft] = useState(layout)
   const options = layoutOptions(me)
-  const move = (i: number, delta: number) => {
-    const metrics = draft.metrics.slice()
-    metrics.splice(i + delta, 0, ...metrics.splice(i, 1))
-    setDraft({ ...draft, metrics })
+  const move = (field: 'metrics' | 'panels', i: number, delta: number) => {
+    const order = [...draft[field]]
+    order.splice(i + delta, 0, ...order.splice(i, 1))
+    setDraft({ ...draft, [field]: order })
   }
   const empty = !draft.metrics.length && !draft.panels.length
   return createPortal(
@@ -398,7 +389,7 @@ function Customize({
                     className="icon-btn"
                     disabled={index === 0}
                     aria-label={'Move ' + label + ' up'}
-                    onClick={() => move(index, -1)}
+                    onClick={() => move('metrics', index, -1)}
                   >
                     <ArrowUp size={16} />
                   </button>
@@ -406,7 +397,7 @@ function Customize({
                     className="icon-btn"
                     disabled={index === draft.metrics.length - 1}
                     aria-label={'Move ' + label + ' down'}
-                    onClick={() => move(index, 1)}
+                    onClick={() => move('metrics', index, 1)}
                   >
                     <ArrowDown size={16} />
                   </button>
@@ -416,23 +407,49 @@ function Customize({
           )
         })}
         {(options.panels.length > 0 || has(me, 'Settings')) && <h3>Sections</h3>}
-        {options.panels.map(([id, label]) => (
-          <div className="dash-option" key={id}>
-            <label>
-              <input
-                type="checkbox"
-                checked={draft.panels.includes(id)}
-                onChange={(e) =>
-                  setDraft({
-                    ...draft,
-                    panels: e.target.checked ? [...draft.panels, id] : draft.panels.filter((k) => k !== id),
-                  })
-                }
-              />
-              {label}
-            </label>
-          </div>
-        ))}
+        {[
+          ...draft.panels.map((id) => options.panels.find(([key]) => key === id)!),
+          ...options.panels.filter(([id]) => !draft.panels.includes(id)),
+        ].map(([id, label]) => {
+          const index = draft.panels.indexOf(id)
+          return (
+            <div className="dash-option" key={id}>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={index !== -1}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      panels: e.target.checked ? [...draft.panels, id] : draft.panels.filter((k) => k !== id),
+                    })
+                  }
+                />
+                {label}
+              </label>
+              {index !== -1 && (
+                <>
+                  <button
+                    className="icon-btn"
+                    disabled={index === 0}
+                    aria-label={'Move ' + label + ' up'}
+                    onClick={() => move('panels', index, -1)}
+                  >
+                    <ArrowUp size={16} />
+                  </button>
+                  <button
+                    className="icon-btn"
+                    disabled={index === draft.panels.length - 1}
+                    aria-label={'Move ' + label + ' down'}
+                    onClick={() => move('panels', index, 1)}
+                  >
+                    <ArrowDown size={16} />
+                  </button>
+                </>
+              )}
+            </div>
+          )
+        })}
         {has(me, 'Settings') && (
           <div className="dash-option">
             <label>
@@ -460,30 +477,72 @@ function Customize({
   )
 }
 
-export function useDashboard(
-  props: Tools & Pick<PageProps, 'notify' | 'contactCount'> & { openImport?: () => void },
+function readStoredDashboard(key: string) {
+  try {
+    return JSON.parse(localStorage.getItem(key) ?? 'null') as unknown
+  } catch {
+    return null
+  }
+}
+
+export function useDashboardLayout(
+  me: Member | undefined,
+  demo: boolean,
+  empty: boolean,
+  notify: (s: string) => void,
 ) {
-  const { data, me, go, demo, notify, openImport } = props
-  const contacts = props.contactCount ?? data.contacts.length
-  const autoSetup = !demo && !hostedDemo && (!contacts || !data.pipelines.length)
-  const key = 'execution-dashboard-v1:' + (demo ? 'demo:' : '') + me.id
-  const [raw, setRaw] = useState<unknown>(() => {
-    try {
-      return JSON.parse(localStorage.getItem(key) ?? 'null')
-    } catch {
-      return null
+  const autoSetup = !demo && !hostedDemo && empty
+  const key = me ? 'execution-dashboard-v1:' + (demo ? 'demo:' : '') + me.id : undefined
+  const [choices, setChoices] = useState<Record<string, unknown>>({})
+  useEffect(() => {
+    if (!key) return
+    function sync(event: StorageEvent) {
+      if (!event.key || event.key === key)
+        setChoices((old) => ({ ...old, [key!]: readStoredDashboard(key!) }))
     }
-  })
-  const [panel, show] = useState<'custom' | 'health'>()
-  const layout = readLayout(me, autoSetup, raw)
-  const close = () => show(undefined)
-  function apply(value: Layout) {
-    setRaw(value)
+    window.addEventListener('storage', sync)
+    return () => window.removeEventListener('storage', sync)
+  }, [key])
+  const layout =
+    me && key
+      ? readLayout(me, autoSetup, Object.hasOwn(choices, key) ? choices[key] : readStoredDashboard(key))
+      : undefined
+  function saveLayout(value: Layout) {
+    if (!key) return
+    setChoices((old) => ({ ...old, [key]: value }))
     try {
       localStorage.setItem(key, JSON.stringify(value))
     } catch {
       notify('Layout updated for this visit. Browser storage is unavailable.')
     }
+  }
+  return { layout, autoSetup, saveLayout }
+}
+
+export type DashboardLayout = ReturnType<typeof useDashboardLayout>
+
+export function useDashboard(
+  props: Tools &
+    Pick<PageProps, 'notify' | 'contactCount'> & {
+      openImport?: () => void
+      dashboard?: DashboardLayout
+      previewLayout?: Layout
+    },
+) {
+  const { data, me, go, demo, notify, openImport, dashboard, previewLayout } = props
+  const contacts = props.contactCount ?? data.contacts.length
+  const standalone = useDashboardLayout(
+    dashboard ? undefined : me,
+    demo,
+    !contacts || !data.pipelines.length,
+    notify,
+  )
+  const { layout: saved, autoSetup, saveLayout } = dashboard ?? standalone
+  const layout = previewLayout ? readLayout(me, autoSetup, previewLayout) : saved!
+  const [panel, show] = useState<'custom' | 'health'>()
+  const close = () => show(undefined)
+  function apply(value: Layout) {
+    saveLayout(value)
     close()
   }
   const steps = [

@@ -6,6 +6,7 @@ import { checkedVisual } from '../src/site-visual'
 import type { CalendarEvent, Contact, Deal, Workspace } from '../src/model'
 import {
   defaultWebsite,
+  isWebsiteSectionOrder,
   renderWebsite,
   websiteLimits,
   websiteTemplates,
@@ -88,6 +89,9 @@ function normalizeDraft(value: unknown, publish: boolean): WebsiteDraft {
     if (color !== undefined && (typeof color !== 'string' || !/^#[a-f0-9]{6}$/i.test(color)))
       throw new HttpError(400, 'Choose a valid color.')
   const sections = value.sections ?? []
+  const sectionOrder = value.sectionOrder
+  if (sectionOrder !== undefined && !isWebsiteSectionOrder(sectionOrder))
+    throw new HttpError(400, 'Include each page section once.')
   if (!Array.isArray(sections) || sections.length > 8)
     throw new HttpError(400, 'Add up to eight custom sections.')
   let visual: WebsiteDraft['visual']
@@ -102,6 +106,7 @@ function normalizeDraft(value: unknown, publish: boolean): WebsiteDraft {
     ...(visual && { visual }),
     ...(typeof value.heroColor === 'string' ? { heroColor: value.heroColor } : {}),
     ...(typeof value.buttonColor === 'string' ? { buttonColor: value.buttonColor } : {}),
+    ...(sectionOrder ? { sectionOrder } : {}),
     ...(sections.length
       ? {
           sections: sections.map((s) => {
@@ -220,6 +225,7 @@ const copyFields = [
   'buttonColor',
   'services',
   'sections',
+  'sectionOrder',
   'location',
 ]
 export async function websiteCopy(

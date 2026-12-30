@@ -14,6 +14,24 @@ export interface SiteVisual {
   labels?: Record<string, string>
 }
 
+export const websiteSectionLabels = {
+  hero: 'Hero',
+  services: 'Services',
+  about: 'About',
+  custom: 'Custom sections',
+  contact: 'Contact form',
+} as const
+export type WebsiteSection = keyof typeof websiteSectionLabels
+export const websiteSectionOrder = Object.keys(websiteSectionLabels) as WebsiteSection[]
+
+export function isWebsiteSectionOrder(value: unknown): value is WebsiteSection[] {
+  return (
+    Array.isArray(value) &&
+    value.length === websiteSectionOrder.length &&
+    websiteSectionOrder.every((key) => value.includes(key))
+  )
+}
+
 // The contact title and footer brand follow the page's own copy until edited independently.
 export const labelDefaults: Record<string, string> = {
   navServices: 'Services',
@@ -113,7 +131,17 @@ export function checkedVisual(input: unknown): SiteVisual {
   return input as SiteVisual
 }
 
-type PageBlocks = Pick<WebsiteDraft, 'services' | 'about' | 'sections' | 'visual'>
+type PageBlocks = Pick<WebsiteDraft, 'services' | 'about' | 'sections' | 'visual' | 'sectionOrder'>
+
+function sectionForBlock(id: string): WebsiteSection {
+  if (id === 'aboutBlock') return 'about'
+  if (id.startsWith('section.')) return 'custom'
+  return id as 'hero' | 'services' | 'contact'
+}
+
+function groupBlocks(ids: string[], order: WebsiteSection[]) {
+  return order.flatMap((section) => ids.filter((id) => sectionForBlock(id) === section))
+}
 
 export function defaultBlockOrder(draft: PageBlocks): string[] {
   return [
@@ -126,7 +154,26 @@ export function defaultBlockOrder(draft: PageBlocks): string[] {
 }
 
 export function visualOrder(draft: PageBlocks): string[] {
-  const existing = defaultBlockOrder(draft)
+  const defaults = defaultBlockOrder(draft)
+  const existing = draft.sectionOrder ? groupBlocks(defaults, draft.sectionOrder) : defaults
   // Optional blocks may be hidden when their content is cleared. Order cannot hide the form or duplicate it.
   return [...new Set([...(draft.visual?.order ?? []).filter((id) => existing.includes(id)), ...existing])]
+}
+
+export function effectiveSectionOrder(draft: PageBlocks): WebsiteSection[] {
+  const order = draft.sectionOrder ?? websiteSectionOrder
+  if (!draft.visual?.order?.length) return order
+  const shown = [...new Set(visualOrder(draft).map(sectionForBlock))]
+  const visible = new Set(shown)
+  return order.map((section) => (visible.has(section) ? shown.shift()! : section))
+}
+
+export function withSectionOrder(draft: WebsiteDraft, order: WebsiteSection[]): WebsiteDraft {
+  if (!draft.visual?.order?.length) return { ...draft, sectionOrder: order }
+  const blocks = [...new Set([...visualOrder(draft), 'services', 'aboutBlock'])]
+  return {
+    ...draft,
+    sectionOrder: order,
+    visual: { ...draft.visual, order: groupBlocks(blocks, order) },
+  }
 }

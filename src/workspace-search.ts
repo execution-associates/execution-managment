@@ -96,7 +96,7 @@ export function workspaceSearch(
     shortcut({ overlay: 'website', label: 'Website', detail: 'Builder' }, 'website builder')
     shortcut(
       { section: 'Settings', id: 'ai', label: 'Connect AI', detail: 'API keys and CLI' },
-      'openrouter cheaperinference claude code codex sign in chatgpt',
+      'refuseless deepseek openrouter cheaperinference claude code codex sign in chatgpt',
     )
     shortcut({ overlay: 'assistant', label: 'AI studio', detail: 'Assistant' }, 'ai chat')
   }

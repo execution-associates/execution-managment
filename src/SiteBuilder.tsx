@@ -1,16 +1,20 @@
 import SiteCanvas, { type Sample } from './SiteCanvas'
 import SiteInspector from './SiteInspector'
 import { useDraftHistory, removeItem, moveBlock } from './site-design'
-import { visualOrder } from './site-visual'
+import { effectiveSectionOrder, visualOrder, withSectionOrder } from './site-visual'
 import { Redo2, Undo2, Eye, MousePointer2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowUp,
   CalendarDays,
   ExternalLink,
   Globe,
   Monitor,
   Plus,
   Smartphone,
+  Sparkles,
   Trash2,
   WandSparkles,
   X,
@@ -21,12 +25,13 @@ import {
   defaultWebsite,
   renderWebsite,
   websiteLimits,
+  websiteSectionLabels,
   websiteTemplates,
   type WebsiteDraft,
   type WebsiteSettings,
 } from './website-template'
 import './website-builder.css'
-import SiteAssistant from './SiteAssistant'
+import SiteAssistant, { type SiteConversation } from './SiteAssistant'
 import SiteGitHub from './SiteGitHub'
 
 const tabs = ['Content', 'Design', 'Edit with AI', 'GitHub', 'Lead routing', 'Bookings', 'Domains'] as const
@@ -139,6 +144,7 @@ export default function SiteBuilder({
   const [viewport, setViewport] = useState<'desktop' | 'mobile'>('desktop')
   const [working, setWorking] = useState(!demo)
   const [locked, lock] = useState(false)
+  const [conversation, updateConversation] = useState<SiteConversation>({ history: [] })
   const [published, publishedNow] = useState(false)
   const [error, setError] = useState('')
   const [askUnpublish, setAskUnpublish] = useState(false)
@@ -166,6 +172,7 @@ export default function SiteBuilder({
           setDomain(crmHost.slice(4))
         replace({ ...(result.draft ?? initial.current), ...suggestedCopy }, true)
         select('')
+        updateConversation({ history: [] })
         setError('')
       })
       .catch((error: Error) => {
@@ -186,6 +193,12 @@ export default function SiteBuilder({
       'services',
       draft.services.map((service, i) => (i === index ? { ...service, [key]: value } : service)),
     )
+  const sectionOrder = effectiveSectionOrder(draft)
+  function moveSection(index: number, offset: number) {
+    const next = [...sectionOrder]
+    next.splice(index + offset, 0, ...next.splice(index, 1))
+    setDraft(withSectionOrder(draft, next))
+  }
   const savedDraft = settings?.draft ?? initial.current
   const dirty = JSON.stringify(draft) !== JSON.stringify(savedDraft)
   const live = Boolean(settings?.publishedAt)
@@ -268,6 +281,9 @@ export default function SiteBuilder({
       revision: base.revision,
     })
     if (result.revision !== base.revision + 1) throw Error('The page changed. Reload before continuing.')
+    if ((action === 'publish' && !result.publishedAt) || (action === 'unpublish' && result.publishedAt)) {
+      throw Error('The website response did not confirm the publication change. Reload before continuing.')
+    }
     setSettings(result)
     if (action !== 'unpublish' && result.draft) replace(result.draft)
     publishedNow(action === 'publish')
@@ -339,13 +355,14 @@ export default function SiteBuilder({
         </div>
         <div className="website-builder-actions" inert={locked}>
           <button
-            className="btn small"
+            className="btn"
+            type="button"
             disabled={working}
             onClick={() => {
               if (!dirty || window.confirm('Discard unsaved page changes?')) back()
             }}
           >
-            All pages
+            <ArrowLeft size={16} /> Back to pages
           </button>
           {live && (
             <a className="btn" href={settings?.publicUrl} target="_blank" rel="noreferrer">
@@ -403,6 +420,7 @@ export default function SiteBuilder({
                   if (item === 'Content') select('')
                 }}
               >
+                {item === 'Edit with AI' && <Sparkles size={14} aria-hidden="true" />}
                 {item}
               </button>
             ))}
@@ -437,6 +455,8 @@ export default function SiteBuilder({
                 connect={connectAI}
                 change={setDraft}
                 lock={lock}
+                conversation={conversation}
+                updateConversation={updateConversation}
               />
             )}
             {tab === 'GitHub' && (
@@ -466,6 +486,34 @@ export default function SiteBuilder({
                     <MousePointer2 size={15} /> Edit on the page
                   </button>
                   <p>Click text in the preview to type. Select a section to move, resize or restyle it.</p>
+                </section>
+                <section className="website-builder-section">
+                  <h3>Page section order</h3>
+                  {sectionOrder.map((key, index) => (
+                    <div className="website-section-order" key={key}>
+                      <span>{websiteSectionLabels[key]}</span>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        aria-label={'Move ' + websiteSectionLabels[key] + ' up'}
+                        disabled={index === 0}
+                        onClick={() => moveSection(index, -1)}
+                      >
+                        <ArrowUp size={16} />
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        aria-label={'Move ' + websiteSectionLabels[key] + ' down'}
+                        disabled={index === sectionOrder.length - 1}
+                        onClick={() => moveSection(index, 1)}
+                      >
+                        <ArrowDown size={16} />
+                      </button>
+                    </div>
+                  ))}
+                </section>
+                <section className="website-builder-section">
                   <h3>Business details</h3>
                   <Field label="Company name">
                     <input
@@ -534,7 +582,7 @@ export default function SiteBuilder({
                   <h3>Optional starting styles</h3>
                   <p>
                     Choose a starting look or personalize the color and build your own sections below. For a
-                    custom codebase, use the agent brief in All pages.
+                    custom codebase, use the agent brief on the page list.
                   </p>
                   <label className="row">
                     Hero color

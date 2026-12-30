@@ -29,7 +29,9 @@ export function useDraft(enabled: boolean) {
       if (!signal.aborted)
         setClients([
           ...(cli?.online && ['claude', 'codex'].includes(cli.client) ? [cli.client] : []),
-          ...['openrouter', 'cheaperinference'].filter((k) => status?.connections?.[k]?.configured),
+          ...['refuseless', 'openrouter', 'cheaperinference'].filter(
+            (k) => status?.connections?.[k]?.configured,
+          ),
         ])
     })
     return () => {
@@ -78,6 +80,7 @@ export function useDraft(enabled: boolean) {
 export const clientNames: Record<string, string> = {
   claude: 'Claude Code',
   codex: 'Codex',
+  refuseless: 'Refuseless',
   openrouter: 'OpenRouter',
   cheaperinference: 'Cheaper Inference',
 }
