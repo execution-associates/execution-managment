@@ -59,7 +59,7 @@ const { outputFiles } = await build({
   outdir: 'build',
   write: false,
   define: { 'process.env.NODE_ENV': '"production"' },
-  external: ['/coast.webp', '/mark.png'],
+  external: ['/*.webp', '/*.png'],
 })
 const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_PATH })
 try {

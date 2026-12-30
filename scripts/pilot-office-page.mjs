@@ -31,7 +31,7 @@ const { outputFiles } = await build({
   write: false,
   outdir: 'build',
   define: { 'process.env.NODE_ENV': '"production"' },
-  external: ['/coast.webp', '/mark.png'],
+  external: ['/*.webp', '/*.png'],
 })
 
 const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME_PATH })
@@ -70,6 +70,11 @@ try {
       }
       if (pathname === '/mark.png' || pathname === '/favicon.ico') return route.fulfill({ status: 204 })
       if (pathname.startsWith('/api/files') && !demo) {
+        if (request.method() === 'GET' && pathname === '/api/files') {
+          const file = files.get(new URL(request.url()).searchParams.get('id'))
+          if (file && (file.ownerId === member || file.shared)) return route.fulfill({ json: { file } })
+          return route.fulfill({ status: 404, json: { error: 'File unavailable' } })
+        }
         const id = pathname.split('/')[3]
         if (request.method() === 'GET' && contents.has(id)) return route.fulfill({ body: contents.get(id) })
         if (
