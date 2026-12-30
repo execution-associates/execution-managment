@@ -155,7 +155,7 @@ export default function Overview({
     tasks: {
       value: tasks.length,
       caption:
-        (overdue ? overdue + ' overdue Â· ' : '') + tasks.filter((t) => t.due === day).length + ' due today',
+        (overdue ? overdue + ' overdue · ' : '') + tasks.filter((t) => t.due === day).length + ' due today',
     },
     contacts: {
       value: (contactCount ?? data.contacts.length).toLocaleString('en-US'),
@@ -198,7 +198,7 @@ export default function Overview({
           {!event.allDay && (
             <>
               {' '}
-              Â· {time(event.start)} â€“ {time(event.end)}
+              · {time(event.start)} – {time(event.end)}
             </>
           )}
         </small>
@@ -229,14 +229,14 @@ export default function Overview({
       >
         <b>{task.title}</b>
         <small>
-          {waiting(task, taskById) ? 'Waiting Â· ' : ''}
-          {task.milestone ? 'Milestone Â· ' : ''}
+          {waiting(task, taskById) ? 'Waiting · ' : ''}
+          {task.milestone ? 'Milestone · ' : ''}
           {data.projects.find((p) => p.id === task.projectId)?.name}
         </small>
       </button>
       {dark && <span className="queue-kind">Task</span>}
       <time className={task.due && task.due < day ? 'task-overdue' : undefined}>
-        {task.due && task.due < day ? 'Overdue Â· ' : ''}
+        {task.due && task.due < day ? 'Overdue · ' : ''}
         {task.due === day ? 'Today' : task.due || 'No due date'}
       </time>
     </div>
@@ -299,7 +299,7 @@ export default function Overview({
     </button>
   )
   const emptyMessages =
-    messages === null ? 'Unable to load messages.' : messages ? 'No messages yet.' : 'Loading messagesâ€¦'
+    messages === null ? 'Unable to load messages.' : messages ? 'No messages yet.' : 'Loading messages…'
   const agendaEmpty = (
     <div className="empty">
       {links.warning
@@ -313,7 +313,7 @@ export default function Overview({
     </div>
   )
   const showSchedule = visible('Calendar') && (filter === 'All' || filter === 'Meetings')
-  const scheduleHeading = offset === 0 ? 'Todayâ€™s agenda' : selectedDay
+  const scheduleHeading = offset === 0 ? 'Today’s agenda' : selectedDay
   const hasQueueItems =
     (visible('Projects') && tasks.length) || (visible('Calendar') && events.length) || previews?.length
   const queueRows = { Tasks: taskRows.slice(0, 2), Meetings: agenda, Messages: previews?.slice(0, 3) }
@@ -347,14 +347,14 @@ export default function Overview({
             <Fragment key={name}>{queueRows[name]}</Fragment>
           ))}
           {!hasQueueItems && !links.warning && !links.pending && (
-            <div className="empty">{visible('Inbox') && !messages ? emptyMessages : 'Youâ€™re caught up.'}</div>
+            <div className="empty">{visible('Inbox') && !messages ? emptyMessages : 'You’re caught up.'}</div>
           )}
         </>
       )}
       {filter === 'Messages' && (previews?.length ? previews : <div className="empty">{emptyMessages}</div>)}
       {filter === 'Tasks' &&
         visible('Projects') &&
-        (tasks.length ? taskRows : <div className="empty">Youâ€™re caught up.</div>)}
+        (tasks.length ? taskRows : <div className="empty">You’re caught up.</div>)}
       {filter === 'Meetings' && visible('Calendar') && (events.length ? agenda : agendaEmpty)}
     </section>
   )
@@ -393,7 +393,7 @@ export default function Overview({
                 .map((s) => (
                   <span
                     key={s.id}
-                    title={s.name + ' Â· ' + money(s.total)}
+                    title={s.name + ' · ' + money(s.total)}
                     style={{ backgroundColor: s.color, flex: sum ? s.total : s.count }}
                   />
                 ))}
@@ -427,7 +427,7 @@ export default function Overview({
           <h2>My tasks</h2>
           {projectsLink}
         </div>
-        {tasks.length ? taskRows : <div className="empty">Youâ€™re caught up.</div>}
+        {tasks.length ? taskRows : <div className="empty">You’re caught up.</div>}
       </section>
     ),
   }
@@ -441,16 +441,8 @@ export default function Overview({
             {today.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
           </div>
           <h1>
-            {dark ? (
-              <>
-                Today<em>.</em>
-              </>
-            ) : (
-              <>
-                Good {today.getHours() < 12 ? 'morning' : today.getHours() < 18 ? 'afternoon' : 'evening'},{' '}
-                <em>{me.name.split(' ')[0]}.</em>
-              </>
-            )}
+            Good {today.getHours() < 12 ? 'morning' : today.getHours() < 18 ? 'afternoon' : 'evening'},{' '}
+            <em>{me.name.split(' ')[0]}.</em>
           </h1>
           <div className="welcome-bottom">
             {(['Projects', 'Pipeline', 'Payments', 'Social'] as Section[]).some(can) && (

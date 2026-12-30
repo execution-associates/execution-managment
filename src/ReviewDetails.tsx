@@ -41,7 +41,7 @@ export function ReviewDetails({ data, me, go }: Pick<PageProps, 'data' | 'me' | 
         <small>
           {[deals.length && count(deals.length, 'deal'), projects.length && count(projects.length, 'project')]
             .filter(Boolean)
-            .join(' Â· ')}
+            .join(' · ')}
         </small>
         <ChevronDown size={17} />
       </summary>

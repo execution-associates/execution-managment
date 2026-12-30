@@ -109,59 +109,6 @@
   color: #fff4e2;
   font-size: 12px;
 }
-[data-theme='dark'] .overview .welcome {
-  background: linear-gradient(110deg, #1a191c 44%, #3d2725 105%);
-  border-bottom: 1px solid var(--line);
-  overflow: hidden;
-}
-[data-theme='dark'] .overview .welcome::before {
-  position: absolute;
-  inset: var(--header) 0 -9% 69%;
-  content: '';
-  z-index: -1;
-  background: repeating-linear-gradient(0deg, #f09959 0, #f09959 1px, transparent 1.4px, transparent 5px);
-  mask: url(/mark.png) center center / contain no-repeat;
-  transform: skewX(-7deg);
-  opacity: 0.86;
-}
-[data-theme='dark'] .overview .welcome::after {
-  position: absolute;
-  inset: 0;
-  content: '';
-  z-index: -1;
-  background:
-    linear-gradient(180deg, #17161a 0%, transparent 33%),
-    linear-gradient(90deg, #19181a 32%, #19181af0 65%, transparent 90%);
-}
-[data-theme='dark'] .overview .welcome-inner {
-  padding-top: clamp(30px, 3vw, 58px);
-}
-[data-theme='dark'] .overview .welcome h1 {
-  font:
-    550 clamp(46px, 5vw, 86px)/1.05 'Geist Variable',
-    Arial,
-    sans-serif;
-  letter-spacing: -0.065em;
-  margin: 12px 0;
-}
-[data-theme='dark'] .overview .welcome h1 em,
-[data-theme='dark'] .overview .date-label {
-  color: #ffc987;
-  font-style: normal;
-}
-[data-theme='dark'] .overview .metrics {
-  width: 72%;
-  margin-top: 25px;
-  padding: 0;
-  border: 0;
-  grid-auto-columns: minmax(0, 1fr);
-}
-[data-theme='dark'] .overview .metric strong {
-  font-size: clamp(23px, 2vw, 38px);
-}
-[data-theme='dark'] .overview .metric small {
-  color: #c3bdc7;
-}
 .overview-body {
   width: calc(100% - 2 * var(--pad));
   padding: clamp(28px, 2.7vw, 48px) 0 60px;
@@ -401,19 +348,6 @@
   min-width: 79px;
   text-align: right;
 }
-@media (max-width: 1000px) {
-  [data-theme='dark'] .overview .metrics {
-    width: 79%;
-  }
-  [data-theme='dark'] .overview .welcome::before {
-    inset: var(--header) -5% 28% 53%;
-  }
-  [data-theme='dark'] .overview .welcome::after {
-    background:
-      linear-gradient(0deg, #19181a 29%, transparent 58%),
-      linear-gradient(90deg, #19181a 35%, transparent 88%);
-  }
-}
 @media (max-width: 780px) {
   .overview .date-label {
     font-size: 10px;
@@ -433,8 +367,7 @@
   .overview .welcome h1 {
     font-size: clamp(37px, 8.3vw, 58px);
   }
-  .overview .metrics,
-  [data-theme='dark'] .overview .metrics {
+  .overview .metrics {
     width: 100%;
     grid-auto-flow: row;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -452,14 +385,6 @@
   }
   .overview .metric small {
     font-size: 11px;
-  }
-  [data-theme='dark'] .overview .welcome::before {
-    inset: var(--header) -6% 47% 52%;
-  }
-  [data-theme='dark'] .overview .welcome::after {
-    background:
-      linear-gradient(0deg, #19181a 40%, transparent 60%),
-      linear-gradient(90deg, #19181a 35%, transparent 90%);
   }
   .overview-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -499,8 +424,7 @@
   }
 }
 @media (min-width: 620px) and (max-width: 780px) {
-  .overview .metrics,
-  [data-theme='dark'] .overview .metrics {
+  .overview .metrics {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }

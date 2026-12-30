@@ -80,6 +80,12 @@ try {
         ]) {
           await navigateTo(page, section)
           await page.locator('main h1').first().waitFor()
+          if (section === 'Overview') {
+            const banner = page.locator('.overview .welcome')
+            assert.match(await banner.evaluate((el) => getComputedStyle(el).backgroundImage), /morning\.webp/)
+            assert.match(await banner.locator('h1').innerText(), /^Good (morning|afternoon|evening),/i)
+            assert.doesNotMatch(await page.locator('main').innerText(), /\u00c2\u00b7|\u00e2\u20ac/)
+          }
           assert.ok(
             await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
             [theme, width, section, 'overflow'].join(' '),
