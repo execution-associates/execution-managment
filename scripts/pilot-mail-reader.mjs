@@ -9,6 +9,11 @@ try {
   await page.getByText('Start blank', { exact: true }).click()
   await page.locator('.welcome').waitFor()
   const snapshot = await (await page.request.get(url + '/api/workspace')).json()
+  const external = []
+  await page.route('https://tracker.invalid/**', (route) => {
+    external.push(route.request().url())
+    return route.abort()
+  })
   const titles = [
     'Confirming the rehearsal time',
     'Dinner menu updates',
@@ -42,15 +47,39 @@ try {
         'Subject: ' + topic,
         'Date: ' + new Date(Date.now() - (20 - i) * 3600000).toUTCString(),
         'Message-ID: <msg' + i + '@example.org>',
-        '',
-        'Hi Alex,',
-        '',
-        i === 19
-          ? 'The terrace is confirmed for Thursday. Can we meet at 4 to walk through the space before guests arrive?'
-          : 'Following up on ' + topic.toLowerCase() + '.',
-        '',
-        'Thanks,',
-        name,
+        ...(i === 13
+          ? [
+              'MIME-Version: 1.0',
+              'Content-Type: multipart/related; boundary=inline',
+              '',
+              '--inline',
+              'Content-Type: text/html',
+              '',
+              '<div style="background:white!important;color:black"><h2>Budget review</h2>',
+              '<p>Hi Alex,</p><p>The updated figures are ready. <a href="https://example.org/report">View the report</a></p>',
+              '<img src="cid:mark" alt="Team mark"><img src="https://tracker.invalid/open">',
+              '<div class="gmail_quote">Last Thursday, Alex wrote:<blockquote>Please check the numbers.</blockquote></div></div>',
+              '--inline',
+              'Content-Type: image/png; name="mark.png"',
+              'Content-ID: <mark>',
+              'Content-Disposition: inline; filename="mark.png"',
+              'Content-Transfer-Encoding: base64',
+              '',
+              'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aZkAAAAASUVORK5CYII=',
+              '--inline--',
+              '',
+            ]
+          : [
+              '',
+              'Hi Alex,',
+              '',
+              i === 19
+                ? 'The terrace is confirmed for Thursday. Can we meet at 4 to walk through the space before guests arrive?'
+                : 'Following up on ' + topic.toLowerCase() + '.',
+              '',
+              'Thanks,',
+              name,
+            ]),
       ].join('\r\n'),
     })
     assert.equal(result.status(), 200)
@@ -88,6 +117,52 @@ try {
       await page.screenshot({ path: 'test-results/mail-' + label + '.png' })
   }
   await check('desktop')
+  await rows
+    .nth(1)
+    .getByText(/updated figures/)
+    .waitFor()
+  await rows.nth(1).click()
+  const inline = body.getByAltText('Team mark')
+  await inline.waitFor()
+  await inline.evaluate((img) => img.decode())
+  assert.match(await inline.getAttribute('src'), /^blob:/)
+  assert.equal(await body.locator('img').count(), 1)
+  await reader.locator('.mail-sender').getByText('Oliver Wright', { exact: true }).waitFor()
+  await click('Show plain text')
+  await body.getByRole('link', { name: 'https://example.org/report', exact: true }).waitFor()
+  await reader.getByText('Preview mark.png').click()
+  await reader.locator('.mail-file details img').evaluate((img) => img.decode())
+  await click('Show HTML')
+  assert.deepEqual(external, [])
+  assert.equal(await body.locator('details').evaluate((el) => el.open), false)
+  await body.getByText('Earlier messages').click()
+  await body.getByText('Please check the numbers.').waitFor()
+  const card = reader.locator('.mail-reading-card')
+  await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'))
+  await reader.locator('[data-background="dark"]').waitFor()
+  assert.equal(await body.evaluate((el) => getComputedStyle(el).backgroundColor), 'rgb(27, 21, 36)')
+  await click('Expand message')
+  assert.equal(await page.locator('.mail-index').isVisible(), false)
+  await click('Show message list')
+  assert.equal(await page.locator('.mail-index').isVisible(), true)
+  await page.evaluate(() =>
+    Promise.all(
+      document
+        .getAnimations()
+        .filter((a) => a instanceof CSSTransition)
+        .map((a) => a.finished.catch(() => {})),
+    ),
+  )
+  await check('rich')
+  await page.setViewportSize({ width: 390, height: 740 })
+  await check('rich-phone')
+  await click('Use light email background')
+  assert.equal(await body.evaluate((el) => getComputedStyle(el).backgroundColor), 'rgb(255, 252, 248)')
+  await click('Use dark email background')
+  await page.setViewportSize({ width: 1440, height: 920 })
+  await rows.first().click()
+  await reader.locator('.mail-thread').waitFor()
+  assert.equal(await card.getAttribute('data-background'), 'dark')
   await reader.locator('.mail-thread summary').click()
   await reader.locator('.mail-thread-item').first().click()
   await reader
