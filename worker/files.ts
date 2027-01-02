@@ -1,3 +1,4 @@
+import { htmlText } from '../src/mail-plain-text'
 import { routing, resolveMail } from './mail-routes'
 import { notifyMail } from './mail-push'
 import { requireAdmin } from './auth'
@@ -385,7 +386,7 @@ export async function emailPreview(raw: ArrayBuffer, metadata: EmailMetadata) {
       maxHeadersSize: 128 * 1024,
       forceRfc822Attachments: true,
     })
-    const text = !large && mail.text?.trim()
+    const text = !large && (mail.text?.trim() || (mail.html && htmlText(mail.html.slice(0, 128 * 1024))))
     const address = (value?: string) =>
       value && value.length <= 254 && /^[^\s<>@,;]+@[^\s<>@,;]+\.[^\s<>@,;]+$/.test(value) ? value : undefined
     const from = address(mail.from?.address)

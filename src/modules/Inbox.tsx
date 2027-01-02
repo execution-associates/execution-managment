@@ -34,6 +34,7 @@ import { api, Modal } from '../ui'
 import { names, type Provider } from '../providers'
 import { ProviderDialog } from '../ProviderDialog'
 import { downloadDemoFile } from './Files'
+import { avatarTone, useReadingView } from './MailReadingView'
 import { MailReader, MailText, type OpenEmail } from './MailReader'
 import { MailAttachments, attachmentError, storeMailFiles, type MailFile } from './MailAttachments'
 import { RecipientInput, useContactMatch } from './MailRecipients'
@@ -179,6 +180,7 @@ export default function Inbox({
   const [minimized, minimize] = useState(false)
   const [composerSource, setComposerSource] = useState('')
   const [lastReply, setLastReply] = useState('')
+  const readingView = useReadingView()
   const [opened, setOpened] = useState<OpenEmail>()
   const [chosen, setChosen] = useState<MailFile[]>([])
   const uploaded = useRef(new WeakMap<File, string>())
@@ -338,8 +340,11 @@ export default function Inbox({
       : undefined
   const canReplyAll = Boolean(everyone?.cc.length)
   const syncedFrom = message?.sourceFolders && mailSyncNames[message.provider ?? '']
-  const provider =
-    syncedFrom ? syncedFrom : message?.provider === 'gmail' ? 'Gmail' : message?.provider && names[message.provider as Provider]
+  const provider = syncedFrom
+    ? syncedFrom
+    : message?.provider === 'gmail'
+      ? 'Gmail'
+      : message?.provider && names[message.provider as Provider]
   const gmailAvailable = !demo && me.role === 'admin' && hasGmail && !compose?.reply && !compose?.forward
   const gmail = !!(gmailAvailable && compose?.gmail)
   const canSend = gmail || demo || sendingStatus === 'ready'
@@ -808,12 +813,7 @@ export default function Inbox({
           </button>
         )}
         {!demo && (
-          <MailSyncButton
-            sync={mailSync}
-            admin={me.role === 'admin'}
-            notify={notify}
-            onSynced={refresh}
-          />
+          <MailSyncButton sync={mailSync} admin={me.role === 'admin'} notify={notify} onSynced={refresh} />
         )}
         {!demo && <MailDevice />}
         <button
@@ -961,6 +961,7 @@ export default function Inbox({
                 >
                   <span
                     className="work-inbox-avatar"
+                    data-tone={avatarTone(address)}
                     data-channel={item.channel || 'email'}
                     role="img"
                     aria-label={item.channel === 'sms' ? 'Text' : 'Email'}
@@ -1204,11 +1205,12 @@ export default function Inbox({
                 </div>
               )}
             </div>
-            <div className="mail-content">
+            <div className="mail-content" data-wide={readingView.wide}>
               <div className="mail-subject">
                 <h2 title={sms ? undefined : message.subject}>
                   {sms ? 'Text message' : message.subject || '(No subject)'}
                 </h2>
+                {readingView.controls}
                 {!demo && !message.workflow && (
                   <button
                     className="mail-tool mail-star"
@@ -1231,53 +1233,64 @@ export default function Inbox({
                   </button>
                 )}
               </div>
-              <div className="mail-sender">
-                <span className="work-inbox-avatar" aria-hidden="true">
-                  {sms ? <MessageSquare size={15} /> : initials(message.from)}
-                </span>
-                <strong className="work-truncate" title={message.from}>
-                  {message.workflow ? 'Workflow · ' + message.workflow : message.from}
-                </strong>
-                <time dateTime={message.createdAt} title={dateLabel(message.createdAt, true)}>
-                  {dateLabel(message.createdAt, true)}
-                </time>
-                <details className="mail-addresses">
-                  <summary>
-                    <span className="work-truncate">To {message.to}</span>
-                    <ChevronDown size={14} />
-                  </summary>
-                  <div>
-                    {!sms && message.subject && <p>Subject {message.subject}</p>}
-                    <p>From {message.from}</p>
-                    {message.replyTo && <p>Reply to {message.replyTo}</p>}
-                    <p>To {full?.to.length ? full.to.join(', ') : message.to}</p>
-                    {copied.length > 0 && <p>Cc {copied.join(', ')}</p>}
-                    {hidden.length > 0 && <p>Bcc {hidden.join(', ')} · Only you can see Bcc recipients.</p>}
-                    <p>
-                      {sent ? 'Sent' : 'Received'} {dateLabel(message.createdAt, true)}
-                      {provider ? ' · ' + provider : ''}
-                    </p>
-                    {contact && (
-                      <button className="work-text-button" onClick={() => go('Contacts', contact.id)}>
-                        View {contact.name} in Contacts
-                      </button>
+              <section className="mail-reading-card" data-background={readingView.background}>
+                <div className="mail-sender">
+                  <span className="work-inbox-avatar" data-tone={avatarTone(message.from)} aria-hidden="true">
+                    {sms ? <MessageSquare size={15} /> : initials(message.from)}
+                  </span>
+                  <strong className="work-truncate" title={message.from}>
+                    {message.workflow ? (
+                      'Workflow · ' + message.workflow
+                    ) : full?.senderName &&
+                      full.senderAddress?.toLowerCase() === message.from.toLowerCase() ? (
+                      <>
+                        <bdi>{full.senderName}</bdi> <small>{message.from}</small>
+                      </>
+                    ) : (
+                      message.from
                     )}
-                  </div>
-                </details>
-              </div>
-              {message.sourceRole === 'drafts' && (
-                <p className="work-small work-muted">Historical draft · Never sent</p>
-              )}
-              {(message as MailMessage).formatted ? (
-                <div
-                  className="mail-formatted"
-                  dangerouslySetInnerHTML={{ __html: formatMail(message.body) }}
-                />
-              ) : original ? (
-                <MailReader key={message.id} message={message} opened={full} onOpen={setOpened} />
-              ) : (
-                <MailText text={message.body || 'This message has no plain-text preview.'} />
-              )}
+                  </strong>
+                  <time dateTime={message.createdAt} title={dateLabel(message.createdAt, true)}>
+                    {dateLabel(message.createdAt, true)}
+                  </time>
+                  <details className="mail-addresses">
+                    <summary>
+                      <span className="work-truncate">To {message.to}</span>
+                      <ChevronDown size={14} />
+                    </summary>
+                    <div>
+                      {!sms && message.subject && <p>Subject {message.subject}</p>}
+                      <p>From {message.from}</p>
+                      {message.replyTo && <p>Reply to {message.replyTo}</p>}
+                      <p>To {full?.to.length ? full.to.join(', ') : message.to}</p>
+                      {copied.length > 0 && <p>Cc {copied.join(', ')}</p>}
+                      {hidden.length > 0 && <p>Bcc {hidden.join(', ')} · Only you can see Bcc recipients.</p>}
+                      <p>
+                        {sent ? 'Sent' : 'Received'} {dateLabel(message.createdAt, true)}
+                        {provider ? ' · ' + provider : ''}
+                      </p>
+                      {contact && (
+                        <button className="work-text-button" onClick={() => go('Contacts', contact.id)}>
+                          View {contact.name} in Contacts
+                        </button>
+                      )}
+                    </div>
+                  </details>
+                </div>
+                {message.sourceRole === 'drafts' && (
+                  <p className="work-small work-muted">Historical draft · Never sent</p>
+                )}
+                {(message as MailMessage).formatted ? (
+                  <div
+                    className="mail-formatted"
+                    dangerouslySetInnerHTML={{ __html: formatMail(message.body) }}
+                  />
+                ) : original ? (
+                  <MailReader key={message.id} message={message} opened={full} onOpen={setOpened} />
+                ) : (
+                  <MailText text={message.body || 'This message has no plain-text preview.'} />
+                )}
+              </section>
               {message.fileIds.length > 0 && (
                 <div className="work-inline work-inline-wrap">
                   {message.fileIds.some((id) => id !== message.id) && (
@@ -1319,7 +1332,9 @@ export default function Inbox({
               )}
 
               {message.sourceFolders && (
-                <p className="work-small work-muted">{syncedFrom ? 'Synced' : 'Imported'} · {message.sourceFolders.join(' · ')}</p>
+                <p className="work-small work-muted">
+                  {syncedFrom ? 'Synced' : 'Imported'} · {message.sourceFolders.join(' · ')}
+                </p>
               )}
               <MailThread
                 key={lastReply}
@@ -1592,7 +1607,7 @@ export default function Inbox({
               </div>
               {canAttach ? (
                 <MailAttachments
-                  files={data.files.filter(file=>file.shared || file.ownerId===me.id)}
+                  files={data.files.filter((file) => file.shared || file.ownerId === me.id)}
                   originals={compose.forward?.files ?? []}
                   chosen={chosen}
                   disabled={sending}
